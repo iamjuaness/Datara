@@ -6,7 +6,7 @@ Persistence and repositories for metadata (SQLite) and datasets (Parquet).
 
 ## Allowed dependencies
 
-- `datara-domain`, `datara-shared`, `sqlx` (SQLite), `chrono`.
+- `datara-domain`, `datara-shared`, `sqlx` (SQLite), `jiff`.
 
 ## Forbidden dependencies
 

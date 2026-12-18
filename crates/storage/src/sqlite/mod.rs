@@ -8,8 +8,9 @@ mod project_repository;
 use std::path::Path;
 use std::str::FromStr;
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use datara_domain::error::{DomainError, ErrorCode};
+use jiff::Timestamp;
+use jiff::fmt::temporal::DateTimePrinter;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
@@ -74,20 +75,28 @@ fn storage_error(err: &dyn std::fmt::Display) -> DomainError {
     .with_detail(err.to_string())
 }
 
-/// Formats a timestamp so that text order is time order.
-fn format_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Micros, true)
+/// Formats a timestamp in UTC with 6 fraction digits, so that text order is time order.
+fn format_timestamp(value: Timestamp) -> String {
+    DateTimePrinter::new()
+        .precision(Some(6))
+        .timestamp_to_string(&value)
 }
 
-fn parse_timestamp(value: &str) -> Result<DateTime<Utc>, DomainError> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|t| t.with_timezone(&Utc))
-        .map_err(|e| storage_error(&e))
+fn parse_timestamp(value: &str) -> Result<Timestamp, DomainError> {
+    value.parse().map_err(|e| storage_error(&e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamps_have_a_fixed_width_and_round_trip() {
+        let value: Timestamp = "2026-12-18T10:00:00Z".parse().unwrap();
+        let text = format_timestamp(value);
+        assert_eq!(text, "2026-12-18T10:00:00.000000Z");
+        assert_eq!(parse_timestamp(&text).unwrap(), value);
+    }
 
     #[tokio::test]
     async fn file_database_uses_wal_and_keeps_migrations() {

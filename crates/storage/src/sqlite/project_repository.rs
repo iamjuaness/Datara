@@ -96,7 +96,7 @@ fn project_from_row(row: &SqliteRow) -> Result<Project, DomainError> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, TimeZone, Utc};
+    use jiff::{SignedDuration, Timestamp};
 
     use super::*;
     use crate::sqlite::open_in_memory;
@@ -106,8 +106,8 @@ mod tests {
     }
 
     fn project(name: &str, minutes: i64) -> Project {
-        let now =
-            Utc.with_ymd_and_hms(2026, 12, 18, 10, 0, 0).unwrap() + Duration::minutes(minutes);
+        let start: Timestamp = "2026-12-18T10:00:00Z".parse().unwrap();
+        let now = start + SignedDuration::from_mins(minutes);
         Project::new(
             ProjectName::parse(name).unwrap(),
             ProjectDescription::parse("Quarterly sales").unwrap(),

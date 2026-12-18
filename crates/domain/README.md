@@ -6,7 +6,7 @@ Entities, value objects, rules and ports (traits) of the domain.
 
 ## Allowed dependencies
 
-- `datara-shared`, `serde`, `thiserror`, `chrono`.
+- `datara-shared`, `serde`, `thiserror`, `jiff`.
 
 ## Forbidden dependencies
 
@@ -24,11 +24,11 @@ Entities, value objects, rules and ports (traits) of the domain.
 Example:
 
 ```rust
-use chrono::Utc;
+use jiff::Timestamp;
 use datara_domain::project::{Project, ProjectName};
 
 let name = ProjectName::parse("Sales 2026")?;
-let project = Project::new(name, None, Utc::now());
+let project = Project::new(name, None, Timestamp::now());
 ```
 
 ## Tests
