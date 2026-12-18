@@ -1,21 +1,27 @@
 import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
-import { useCsvPreview, useImportCsv, type CsvOptions, type Preview } from "./api";
+import { isWorkbook, useImportDataset, usePreview, useSheets, type ImportOptions, type Preview } from "./api";
 
-const defaultOptions: CsvOptions = { delimiter: "", hasHeader: true, decimalComma: false, nullValues: [] };
+const defaultOptions: ImportOptions = {
+  delimiter: "",
+  hasHeader: true,
+  decimalComma: false,
+  nullValues: [],
+  sheetName: null,
+};
 
-export type ImportCsvDialogProps = {
+export type ImportDialogProps = {
   projectId: string;
   /** The file that the user selected. `null` closes the dialog. */
   path: string | null;
   onClose: () => void;
 };
 
-export function ImportCsvDialog({ projectId, path, onClose }: ImportCsvDialogProps) {
+export function ImportDialog({ projectId, path, onClose }: ImportDialogProps) {
   return (
     <Dialog open={path !== null} onOpenChange={(open) => !open && onClose()}>
       {path !== null && (
-        <DialogContent title="Import CSV" description={path} size="lg">
+        <DialogContent title="Import file" description={path} size="lg">
           <ImportForm projectId={projectId} path={path} onDone={onClose} />
         </DialogContent>
       )}
@@ -25,13 +31,68 @@ export function ImportCsvDialog({ projectId, path, onClose }: ImportCsvDialogPro
 
 function ImportForm({ projectId, path, onDone }: { projectId: string; path: string; onDone: () => void }) {
   const [options, setOptions] = useState(defaultOptions);
-  const [nullText, setNullText] = useState("");
-  const preview = useCsvPreview(path, options);
-  const importCsv = useImportCsv(projectId);
-  const error = importCsv.error ?? preview.error;
+  const workbook = isWorkbook(path);
+  const sheets = useSheets(path);
+  const preview = usePreview(path, options);
+  const importDataset = useImportDataset(projectId);
+  const error = importDataset.error ?? sheets.error ?? preview.error;
 
   return (
     <div className="flex flex-col gap-4">
+      {workbook ? (
+        <div className="flex items-end gap-6">
+          <label className="flex flex-col gap-1.5">
+            <span className="font-medium">Sheet</span>
+            <select
+              className="h-9 min-w-48 rounded-md border border-border bg-bg px-3 text-text"
+              value={options.sheetName ?? sheets.data?.[0] ?? ""}
+              disabled={!sheets.isSuccess}
+              onChange={(e) => setOptions({ ...options, sheetName: e.target.value })}
+            >
+              {sheets.data?.map((sheet) => (
+                <option key={sheet} value={sheet}>
+                  {sheet}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Checkbox
+            label="First row is the header"
+            checked={options.hasHeader}
+            onChange={(hasHeader) => setOptions({ ...options, hasHeader })}
+          />
+        </div>
+      ) : (
+        <CsvFields options={options} setOptions={setOptions} />
+      )}
+
+      {preview.isPending && <p className="text-text-muted">Reading the file…</p>}
+      {preview.data && <PreviewTable preview={preview.data} />}
+      {error && (
+        <p role="alert" className="text-xs text-danger-text">
+          {error.message}
+        </p>
+      )}
+
+      <div className="flex justify-end gap-2">
+        <DialogClose asChild>
+          <Button variant="secondary">Cancel</Button>
+        </DialogClose>
+        <Button
+          disabled={!preview.isSuccess || importDataset.isPending}
+          onClick={() => importDataset.mutate({ path, options }, { onSuccess: onDone })}
+        >
+          {importDataset.isPending ? "Importing…" : "Import"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function CsvFields({ options, setOptions }: { options: ImportOptions; setOptions: (options: ImportOptions) => void }) {
+  const [nullText, setNullText] = useState("");
+  return (
+    <>
       <div className="grid grid-cols-2 gap-4">
         <TextField
           label="Delimiter"
@@ -62,27 +123,7 @@ function ImportForm({ projectId, path, onDone }: { projectId: string; path: stri
           onChange={(decimalComma) => setOptions({ ...options, decimalComma })}
         />
       </div>
-
-      {preview.isPending && <p className="text-text-muted">Reading the file…</p>}
-      {preview.data && <PreviewTable preview={preview.data} />}
-      {error && (
-        <p role="alert" className="text-xs text-danger-text">
-          {error.message}
-        </p>
-      )}
-
-      <div className="flex justify-end gap-2">
-        <DialogClose asChild>
-          <Button variant="secondary">Cancel</Button>
-        </DialogClose>
-        <Button
-          disabled={!preview.isSuccess || importCsv.isPending}
-          onClick={() => importCsv.mutate({ path, options }, { onSuccess: onDone })}
-        >
-          {importCsv.isPending ? "Importing…" : "Import"}
-        </Button>
-      </div>
-    </div>
+    </>
   );
 }
 

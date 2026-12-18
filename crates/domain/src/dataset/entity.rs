@@ -6,6 +6,8 @@ use jiff::Timestamp;
 pub enum SourceType {
     LocalCsv,
     LocalTsv,
+    LocalXlsx,
+    LocalXls,
 }
 
 impl SourceType {
@@ -14,6 +16,8 @@ impl SourceType {
         match self {
             Self::LocalCsv => "local.csv",
             Self::LocalTsv => "local.tsv",
+            Self::LocalXlsx => "local.xlsx",
+            Self::LocalXls => "local.xls",
         }
     }
 
@@ -23,6 +27,8 @@ impl SourceType {
         match value {
             "local.csv" => Some(Self::LocalCsv),
             "local.tsv" => Some(Self::LocalTsv),
+            "local.xlsx" => Some(Self::LocalXlsx),
+            "local.xls" => Some(Self::LocalXls),
             _ => None,
         }
     }

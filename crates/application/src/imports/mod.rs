@@ -1,10 +1,10 @@
-//! Import use cases: preview a CSV file, import it as a dataset, list datasets (spec 11.5).
+//! Import use cases: list sheets, preview a file, import it as a dataset, list datasets (spec 5.5, 11.5).
 
 use std::path::Path;
 
 use datara_domain::dataset::{DataSource, Dataset, DatasetRepository, DatasetVersion, SourceType};
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::import::{CsvOptions, TablePreview, TabularReader};
+use datara_domain::import::{CsvOptions, ExcelOptions, ReadOptions, TablePreview, TabularReader};
 use datara_domain::project::ProjectRepository;
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
@@ -12,14 +12,19 @@ use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
 /// The number of rows in a preview.
 pub const PREVIEW_ROWS: usize = 100;
 
-/// The CSV options that the user sets. The service validates them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CsvInput {
-    /// One ASCII character. `None` uses `,` for CSV files and a tab for TSV files.
+/// The import options that the user sets (spec 5.5). The service validates them.
+/// The file extension selects the format. Options for another format are ignored.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportInput {
+    /// CSV: one ASCII character. `None` uses `,` for CSV files and a tab for TSV files.
     pub delimiter: Option<String>,
     pub has_header: bool,
+    /// CSV: `true` reads `1,5` as one and a half.
     pub decimal_comma: bool,
+    /// CSV: text values to read as null.
     pub null_values: Vec<String>,
+    /// Excel: the sheet to read. `None` reads the first sheet.
+    pub sheet_name: Option<String>,
 }
 
 /// Runs the import use cases.
@@ -48,35 +53,50 @@ where
         }
     }
 
-    /// Reads the first [`PREVIEW_ROWS`] rows of a CSV or TSV file.
+    /// Returns the sheet names of an XLSX or XLS workbook.
+    ///
+    /// # Errors
+    ///
+    /// `INVALID_FILE_FORMAT` for other files or a damaged workbook, `IMPORT_FAILED` if the read fails.
+    pub async fn list_sheets(&self, path: &Path) -> Result<Vec<String>, DomainError> {
+        match source_type(path)? {
+            SourceType::LocalXlsx | SourceType::LocalXls => self.reader.sheet_names(path).await,
+            SourceType::LocalCsv | SourceType::LocalTsv => Err(DomainError::new(
+                ErrorCode::InvalidFileFormat,
+                "Only Excel workbooks have sheets.",
+            )),
+        }
+    }
+
+    /// Reads the first [`PREVIEW_ROWS`] data rows of a file.
     ///
     /// # Errors
     ///
     /// `INVALID_FILE_FORMAT`, `VALIDATION_FAILED` or `IMPORT_FAILED`.
-    pub async fn preview_csv(
+    pub async fn preview(
         &self,
         path: &Path,
-        input: &CsvInput,
+        input: &ImportInput,
     ) -> Result<TablePreview, DomainError> {
-        let options = csv_options(input, source_type(path)?)?;
-        self.reader.preview_csv(path, &options, PREVIEW_ROWS).await
+        let options = self.read_options(path, source_type(path)?, input).await?;
+        self.reader.preview(path, &options, PREVIEW_ROWS).await
     }
 
-    /// Converts a CSV or TSV file to Parquet in the project folder and registers the dataset.
+    /// Converts a CSV, TSV, XLSX or XLS file to Parquet in the project folder and registers the dataset.
     /// The original file is not changed. If a step fails, the dataset folder is removed.
     ///
     /// # Errors
     ///
     /// `INVALID_FILE_FORMAT`, `VALIDATION_FAILED`, `PROJECT_NOT_FOUND`, `IMPORT_FAILED`
     /// or a storage error code.
-    pub async fn import_csv(
+    pub async fn import(
         &self,
         project_id: ProjectId,
         path: &Path,
-        input: &CsvInput,
+        input: &ImportInput,
     ) -> Result<Dataset, DomainError> {
         let source_type = source_type(path)?;
-        let options = csv_options(input, source_type)?;
+        let options = self.read_options(path, source_type, input).await?;
         if self.projects.get(project_id).await?.is_none() {
             return Err(DomainError::new(
                 ErrorCode::ProjectNotFound,
@@ -117,11 +137,11 @@ where
         mut source: DataSource,
         dataset_id: DatasetId,
         path: &Path,
-        options: &CsvOptions,
+        options: &ReadOptions,
         dataset_dir: &Path,
     ) -> Result<Dataset, DomainError> {
         let target = dataset_dir.join("v1.parquet");
-        let summary = self.reader.csv_to_parquet(path, options, &target).await?;
+        let summary = self.reader.to_parquet(path, options, &target).await?;
         // shortcut: the hashes run on the async thread. Move them into the import job (S1.7).
         source.content_hash = Some(self.storage.calculate_hash(path)?);
         let version = DatasetVersion {
@@ -155,6 +175,37 @@ where
     pub async fn list_datasets(&self, project_id: ProjectId) -> Result<Vec<Dataset>, DomainError> {
         self.datasets.list(project_id).await
     }
+
+    async fn read_options(
+        &self,
+        path: &Path,
+        source_type: SourceType,
+        input: &ImportInput,
+    ) -> Result<ReadOptions, DomainError> {
+        match source_type {
+            SourceType::LocalCsv | SourceType::LocalTsv => {
+                Ok(ReadOptions::Csv(csv_options(input, source_type)?))
+            }
+            SourceType::LocalXlsx | SourceType::LocalXls => {
+                let sheet = match &input.sheet_name {
+                    Some(sheet) => sheet.clone(),
+                    None => self
+                        .reader
+                        .sheet_names(path)
+                        .await?
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| {
+                            DomainError::new(ErrorCode::ImportFailed, "The workbook has no sheets.")
+                        })?,
+                };
+                Ok(ReadOptions::Excel(ExcelOptions {
+                    sheet,
+                    has_header: input.has_header,
+                }))
+            }
+        }
+    }
 }
 
 fn source_type(path: &Path) -> Result<SourceType, DomainError> {
@@ -164,19 +215,19 @@ fn source_type(path: &Path) -> Result<SourceType, DomainError> {
     match extension.as_deref() {
         Some("csv") => Ok(SourceType::LocalCsv),
         Some("tsv") => Ok(SourceType::LocalTsv),
+        Some("xlsx") => Ok(SourceType::LocalXlsx),
+        Some("xls") => Ok(SourceType::LocalXls),
         _ => Err(DomainError::new(
             ErrorCode::InvalidFileFormat,
-            "Select a CSV or TSV file.",
+            "Select a CSV, TSV, XLSX or XLS file.",
         )),
     }
 }
 
-fn csv_options(input: &CsvInput, source_type: SourceType) -> Result<CsvOptions, DomainError> {
+fn csv_options(input: &ImportInput, source_type: SourceType) -> Result<CsvOptions, DomainError> {
     let delimiter = match input.delimiter.as_deref() {
-        None | Some("") => match source_type {
-            SourceType::LocalCsv => b',',
-            SourceType::LocalTsv => b'\t',
-        },
+        None | Some("") if source_type == SourceType::LocalTsv => b'\t',
+        None | Some("") => b',',
         Some(text) => match text.as_bytes() {
             [byte] if byte.is_ascii() && !matches!(byte, b'"' | b'\r' | b'\n') => *byte,
             _ => {
@@ -218,12 +269,12 @@ fn dataset_name(path: &Path) -> String {
 mod tests {
     use super::*;
 
-    fn input(delimiter: Option<&str>) -> CsvInput {
-        CsvInput {
+    fn input(delimiter: Option<&str>) -> ImportInput {
+        ImportInput {
             delimiter: delimiter.map(str::to_owned),
             has_header: true,
-            decimal_comma: false,
             null_values: vec![String::new(), "NA".into()],
+            ..ImportInput::default()
         }
     }
 
@@ -237,7 +288,15 @@ mod tests {
             source_type(Path::new("a.tsv")).unwrap(),
             SourceType::LocalTsv
         );
-        let err = source_type(Path::new("a.xlsx")).unwrap_err();
+        assert_eq!(
+            source_type(Path::new("a.XLSX")).unwrap(),
+            SourceType::LocalXlsx
+        );
+        assert_eq!(
+            source_type(Path::new("a.xls")).unwrap(),
+            SourceType::LocalXls
+        );
+        let err = source_type(Path::new("a.json")).unwrap_err();
         assert_eq!(err.code(), ErrorCode::InvalidFileFormat);
     }
 

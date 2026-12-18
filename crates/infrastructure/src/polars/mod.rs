@@ -1,46 +1,56 @@
-//! [`TabularReader`] with Polars.
+//! [`TabularReader`] with Polars. CSV files go through the Polars CSV reader, workbooks through [`crate::excel`].
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::import::{ColumnInfo, CsvOptions, ImportSummary, TablePreview, TabularReader};
+use datara_domain::import::{
+    ColumnInfo, CsvOptions, ImportSummary, ReadOptions, TablePreview, TabularReader,
+};
 use polars::prelude::*;
 use sha2::{Digest, Sha256};
 
-/// Reads CSV files with Polars on the blocking thread pool of Tokio.
+/// Reads CSV files and workbooks on the blocking thread pool of Tokio.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PolarsTabularReader;
 
 impl TabularReader for PolarsTabularReader {
-    async fn preview_csv(
+    async fn sheet_names(&self, path: &Path) -> Result<Vec<String>, DomainError> {
+        let path = path.to_path_buf();
+        run_blocking(move || crate::excel::sheet_names(&path)).await
+    }
+
+    async fn preview(
         &self,
         path: &Path,
-        options: &CsvOptions,
+        options: &ReadOptions,
         max_rows: usize,
     ) -> Result<TablePreview, DomainError> {
         let (path, options) = (path.to_path_buf(), options.clone());
         run_blocking(move || {
-            let df = read_csv(&path, &options, Some(max_rows))?;
+            let df = read(&path, &options, Some(max_rows))?;
             Ok(TablePreview {
                 columns: columns(&df),
-                rows: rows(&df).map_err(|e| read_error(&path, &e))?,
+                rows: rows(&df).map_err(|e| {
+                    DomainError::new(ErrorCode::ImportFailed, "The file could not be read.")
+                        .with_detail(format!("{}: {e}", path.display()))
+                })?,
             })
         })
         .await
     }
 
-    async fn csv_to_parquet(
+    async fn to_parquet(
         &self,
         source: &Path,
-        options: &CsvOptions,
+        options: &ReadOptions,
         target: &Path,
     ) -> Result<ImportSummary, DomainError> {
         let (source, options, target) =
             (source.to_path_buf(), options.clone(), target.to_path_buf());
         run_blocking(move || {
             // shortcut: the whole file is in memory. Use a streaming sink for big files with the Job Manager (S1.7).
-            let mut df = read_csv(&source, &options, None)?;
+            let mut df = read(&source, &options, None)?;
             write_parquet(&mut df, &target)?;
             let columns = columns(&df);
             Ok(ImportSummary {
@@ -50,6 +60,17 @@ impl TabularReader for PolarsTabularReader {
             })
         })
         .await
+    }
+}
+
+fn read(
+    path: &Path,
+    options: &ReadOptions,
+    n_rows: Option<usize>,
+) -> Result<DataFrame, DomainError> {
+    match options {
+        ReadOptions::Csv(csv) => read_csv(path, csv, n_rows),
+        ReadOptions::Excel(excel) => crate::excel::read_sheet(path, excel, n_rows),
     }
 }
 
@@ -68,15 +89,7 @@ fn read_csv(
     n_rows: Option<usize>,
 ) -> Result<DataFrame, DomainError> {
     // Open the file first, so that a missing or locked file gives a clear error.
-    File::open(path).map_err(|e| {
-        let code = if e.kind() == std::io::ErrorKind::PermissionDenied {
-            ErrorCode::FileAccessDenied
-        } else {
-            ErrorCode::ImportFailed
-        };
-        DomainError::new(code, "Datara cannot open the file.")
-            .with_detail(format!("{}: {e}", path.display()))
-    })?;
+    File::open(path).map_err(|e| open_error(path, &e))?;
     let null_values = (!options.null_values.is_empty()).then(|| {
         NullValues::AllColumns(
             options
@@ -97,6 +110,17 @@ fn read_csv(
         .try_into_reader_with_file_path(Some(PathBuf::from(path)))
         .and_then(SerReader::finish)
         .map_err(|e| read_error(path, &e))
+}
+
+/// The error for a file that cannot be opened.
+pub(crate) fn open_error(path: &Path, err: &std::io::Error) -> DomainError {
+    let code = if err.kind() == std::io::ErrorKind::PermissionDenied {
+        ErrorCode::FileAccessDenied
+    } else {
+        ErrorCode::ImportFailed
+    };
+    DomainError::new(code, "Datara cannot open the file.")
+        .with_detail(format!("{}: {err}", path.display()))
 }
 
 fn write_parquet(df: &mut DataFrame, target: &Path) -> Result<(), DomainError> {
@@ -174,6 +198,10 @@ fn schema_hash(columns: &[ColumnInfo]) -> String {
 mod tests {
     use super::*;
 
+    fn csv(options: CsvOptions) -> ReadOptions {
+        ReadOptions::Csv(options)
+    }
+
     fn write(dir: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
         let path = dir.path().join(name);
         fs::write(&path, text).unwrap();
@@ -189,7 +217,7 @@ mod tests {
             "name,age,price,active\nAna,30,1.5,true\nLuis,,2.25,false\n",
         );
         let preview = PolarsTabularReader
-            .preview_csv(&path, &CsvOptions::default(), 10)
+            .preview(&path, &csv(CsvOptions::default()), 10)
             .await
             .unwrap();
         let types: Vec<_> = preview
@@ -207,7 +235,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = write(&dir, "a.csv", "n\n1\n2\n3\n");
         let preview = PolarsTabularReader
-            .preview_csv(&path, &CsvOptions::default(), 2)
+            .preview(&path, &csv(CsvOptions::default()), 2)
             .await
             .unwrap();
         assert_eq!(preview.rows.len(), 2);
@@ -224,7 +252,7 @@ mod tests {
             ..CsvOptions::default()
         };
         let preview = PolarsTabularReader
-            .preview_csv(&path, &options, 10)
+            .preview(&path, &csv(options), 10)
             .await
             .unwrap();
         assert_eq!(preview.columns[0].data_type, "Float64");
@@ -241,7 +269,7 @@ mod tests {
             ..CsvOptions::default()
         };
         let preview = PolarsTabularReader
-            .preview_csv(&path, &options, 10)
+            .preview(&path, &csv(options), 10)
             .await
             .unwrap();
         assert_eq!(preview.rows.len(), 2);
@@ -254,7 +282,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = write(&dir, "a.csv", "d\n01/02/2026\n");
         let preview = PolarsTabularReader
-            .preview_csv(&path, &CsvOptions::default(), 10)
+            .preview(&path, &csv(CsvOptions::default()), 10)
             .await
             .unwrap();
         assert_eq!(preview.columns[0].data_type, "String");
@@ -266,7 +294,7 @@ mod tests {
         let source = write(&dir, "a.csv", "name,age\nAna,30\nLuis,41\n");
         let target = dir.path().join("out").join("v1.parquet");
         let summary = PolarsTabularReader
-            .csv_to_parquet(&source, &CsvOptions::default(), &target)
+            .to_parquet(&source, &csv(CsvOptions::default()), &target)
             .await
             .unwrap();
         assert_eq!(summary.row_count, 2);
@@ -283,14 +311,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bad = write(&dir, "bad.csv", "a,b\n1,2,3,4\n");
         let err = PolarsTabularReader
-            .preview_csv(&bad, &CsvOptions::default(), 10)
+            .preview(&bad, &csv(CsvOptions::default()), 10)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::ImportFailed);
 
         let missing = dir.path().join("missing.csv");
         let err = PolarsTabularReader
-            .preview_csv(&missing, &CsvOptions::default(), 10)
+            .preview(&missing, &csv(CsvOptions::default()), 10)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::ImportFailed);

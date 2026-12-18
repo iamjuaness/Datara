@@ -1,8 +1,8 @@
-//! Import commands: `import_preview_csv`, `import_csv`, `dataset_list`.
+//! Import commands: `import_list_sheets`, `import_preview`, `import_dataset`, `dataset_list`.
 
 use std::path::PathBuf;
 
-use datara_application::imports::{CsvInput, ImportService};
+use datara_application::imports::{ImportInput, ImportService};
 use datara_domain::dataset::Dataset;
 use datara_domain::import::{ColumnInfo, TablePreview};
 use datara_infrastructure::polars::PolarsTabularReader;
@@ -22,23 +22,26 @@ pub type Imports = ImportService<
     PolarsTabularReader,
 >;
 
-/// The CSV options from the import dialog.
+/// The import options from the import dialog. The file extension selects the format.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CsvOptionsDto {
+pub struct ImportOptionsDto {
     pub delimiter: Option<String>,
     pub has_header: bool,
     pub decimal_comma: bool,
     pub null_values: Vec<String>,
+    #[serde(default)]
+    pub sheet_name: Option<String>,
 }
 
-impl From<CsvOptionsDto> for CsvInput {
-    fn from(dto: CsvOptionsDto) -> Self {
+impl From<ImportOptionsDto> for ImportInput {
+    fn from(dto: ImportOptionsDto) -> Self {
         Self {
             delimiter: dto.delimiter,
             has_header: dto.has_header,
             decimal_comma: dto.decimal_comma,
             null_values: dto.null_values,
+            sheet_name: dto.sheet_name,
         }
     }
 }
@@ -98,25 +101,34 @@ impl From<Dataset> for DatasetDto {
     }
 }
 
-/// Reads the first rows of a file that the user selected in the file dialog.
+/// Returns the sheet names of a workbook that the user selected in the file dialog.
 #[tauri::command]
-pub async fn import_preview_csv(
+pub async fn import_list_sheets(
     imports: State<'_, Imports>,
     path: PathBuf,
-    options: CsvOptionsDto,
+) -> Result<Vec<String>, IpcError> {
+    Ok(imports.list_sheets(&path).await?)
+}
+
+/// Reads the first rows of a file that the user selected in the file dialog.
+#[tauri::command]
+pub async fn import_preview(
+    imports: State<'_, Imports>,
+    path: PathBuf,
+    options: ImportOptionsDto,
 ) -> Result<PreviewDto, IpcError> {
-    Ok(imports.preview_csv(&path, &options.into()).await?.into())
+    Ok(imports.preview(&path, &options.into()).await?.into())
 }
 
 #[tauri::command]
-pub async fn import_csv(
+pub async fn import_dataset(
     imports: State<'_, Imports>,
     project_id: ProjectId,
     path: PathBuf,
-    options: CsvOptionsDto,
+    options: ImportOptionsDto,
 ) -> Result<DatasetDto, IpcError> {
     Ok(imports
-        .import_csv(project_id, &path, &options.into())
+        .import(project_id, &path, &options.into())
         .await?
         .into())
 }
@@ -166,8 +178,9 @@ mod tests {
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
                 projects::project_create,
-                import_preview_csv,
-                import_csv,
+                import_list_sheets,
+                import_preview,
+                import_dataset,
                 dataset_list
             ])
             .build(mock_context(noop_assets()))
@@ -217,7 +230,7 @@ mod tests {
 
         let preview = invoke(
             &app,
-            "import_preview_csv",
+            "import_preview",
             json!({ "path": csv, "options": options() }),
         )
         .unwrap();
@@ -226,7 +239,7 @@ mod tests {
 
         let dataset = invoke(
             &app,
-            "import_csv",
+            "import_dataset",
             json!({ "projectId": project_id, "path": csv, "options": options() }),
         )
         .unwrap();
@@ -248,6 +261,53 @@ mod tests {
     }
 
     #[test]
+    fn lists_sheets_and_imports_the_selected_sheet() {
+        let app = app();
+        let xlsx = app.data.path().join("libro.xlsx");
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        workbook.add_worksheet().set_name("Empty").unwrap();
+        let sheet = workbook.add_worksheet().set_name("Data").unwrap();
+        sheet.write(0, 0, "name").unwrap();
+        sheet.write(0, 1, "age").unwrap();
+        sheet.write(1, 0, "Ana").unwrap();
+        sheet.write(1, 1, 30).unwrap();
+        workbook.save(&xlsx).unwrap();
+        let project = invoke(
+            &app,
+            "project_create",
+            json!({ "input": { "name": "Sales", "description": null } }),
+        )
+        .unwrap();
+        let project_id = project["id"].as_str().unwrap();
+
+        let sheets = invoke(&app, "import_list_sheets", json!({ "path": xlsx })).unwrap();
+        assert_eq!(sheets, json!(["Empty", "Data"]));
+
+        let options = json!({ "delimiter": null, "hasHeader": true, "decimalComma": false, "nullValues": [], "sheetName": "Data" });
+        let preview = invoke(
+            &app,
+            "import_preview",
+            json!({ "path": xlsx, "options": options }),
+        )
+        .unwrap();
+        assert_eq!(preview["columns"][1]["data_type"], "Int64");
+
+        let dataset = invoke(
+            &app,
+            "import_dataset",
+            json!({ "projectId": project_id, "path": xlsx, "options": options }),
+        )
+        .unwrap();
+        assert_eq!(dataset["name"], "libro");
+        assert_eq!(dataset["row_count"], 1);
+
+        let csv = app.data.path().join("a.csv");
+        fs::write(&csv, "a\n1\n").unwrap();
+        let err = invoke(&app, "import_list_sheets", json!({ "path": csv })).unwrap_err();
+        assert_eq!(err["code"], "INVALID_FILE_FORMAT");
+    }
+
+    #[test]
     fn errors_have_codes_and_leave_no_files() {
         let app = app();
         let project = invoke(
@@ -258,11 +318,11 @@ mod tests {
         .unwrap();
         let project_id = project["id"].as_str().unwrap();
 
-        let xlsx = app.data.path().join("a.xlsx");
+        let json_file = app.data.path().join("a.json");
         let err = invoke(
             &app,
-            "import_preview_csv",
-            json!({ "path": xlsx, "options": options() }),
+            "import_preview",
+            json!({ "path": json_file, "options": options() }),
         )
         .unwrap_err();
         assert_eq!(err["code"], "INVALID_FILE_FORMAT");
@@ -271,7 +331,7 @@ mod tests {
         fs::write(&bad, "a;b\n1;2;3;4\n").unwrap();
         let err = invoke(
             &app,
-            "import_csv",
+            "import_dataset",
             json!({ "projectId": project_id, "path": bad, "options": options() }),
         )
         .unwrap_err();
@@ -287,7 +347,7 @@ mod tests {
 
         let err = invoke(
             &app,
-            "import_csv",
+            "import_dataset",
             json!({ "projectId": ProjectId::new(), "path": bad, "options": options() }),
         )
         .unwrap_err();

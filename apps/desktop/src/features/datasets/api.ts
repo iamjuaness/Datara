@@ -20,13 +20,22 @@ const previewSchema = z.object({
 export type Dataset = z.infer<typeof datasetSchema>;
 export type Preview = z.infer<typeof previewSchema>;
 
-export type CsvOptions = {
-  /** One character. An empty value uses a comma for CSV files and a tab for TSV files. */
+export type ImportOptions = {
+  /** CSV: one character. An empty value uses a comma for CSV files and a tab for TSV files. */
   delimiter: string;
   hasHeader: boolean;
+  /** CSV only. */
   decimalComma: boolean;
+  /** CSV only. */
   nullValues: string[];
+  /** Excel only. `null` reads the first sheet. */
+  sheetName: string | null;
 };
+
+/** `true` for XLSX and XLS files. */
+export function isWorkbook(path: string): boolean {
+  return /\.(xlsx|xls)$/i.test(path);
+}
 
 const datasetsKey = (projectId: string) => ["projects", projectId, "datasets"] as const;
 
@@ -37,24 +46,33 @@ export function useDatasets(projectId: string) {
   });
 }
 
-export function useCsvPreview(path: string, options: CsvOptions) {
+export function useSheets(path: string) {
+  return useQuery({
+    queryKey: ["import-sheets", path],
+    queryFn: () => invokeCommand("import_list_sheets", z.array(z.string()), { path }),
+    enabled: isWorkbook(path),
+    retry: false,
+  });
+}
+
+export function usePreview(path: string, options: ImportOptions) {
   return useQuery({
     queryKey: ["import-preview", path, options],
-    queryFn: () => invokeCommand("import_preview_csv", previewSchema, { path, options: toArgs(options) }),
+    queryFn: () => invokeCommand("import_preview", previewSchema, { path, options: toArgs(options) }),
     placeholderData: keepPreviousData,
     retry: false,
   });
 }
 
-export function useImportCsv(projectId: string) {
+export function useImportDataset(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ path, options }: { path: string; options: CsvOptions }) =>
-      invokeCommand("import_csv", datasetSchema, { projectId, path, options: toArgs(options) }),
+    mutationFn: ({ path, options }: { path: string; options: ImportOptions }) =>
+      invokeCommand("import_dataset", datasetSchema, { projectId, path, options: toArgs(options) }),
     onSuccess: () => client.invalidateQueries({ queryKey: datasetsKey(projectId) }),
   });
 }
 
-function toArgs(options: CsvOptions) {
+function toArgs(options: ImportOptions) {
   return { ...options, delimiter: options.delimiter === "" ? null : options.delimiter };
 }

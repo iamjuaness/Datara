@@ -20,10 +20,13 @@ const dataset = {
   created_at: "2026-12-18T10:00:00Z",
 };
 
-type Args = { path?: string; options?: { delimiter: string | null; nullValues: string[] } };
+type Args = {
+  path?: string;
+  options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
+};
 
 /** A fake backend. `calls` records the commands with their arguments. */
-function mockBackend() {
+function mockBackend(file = "C:\\data\\ventas.csv") {
   const calls: { cmd: string; args: Args }[] = [];
   let datasets: (typeof dataset)[] = [];
   mockIPC((cmd, args) => {
@@ -36,8 +39,10 @@ function mockBackend() {
       case "dataset_list":
         return datasets;
       case "plugin:dialog|open":
-        return "C:\\data\\ventas.csv";
-      case "import_preview_csv":
+        return file;
+      case "import_list_sheets":
+        return ["Notes", "Sales"];
+      case "import_preview":
         return {
           columns: [
             { name: "producto", data_type: "String" },
@@ -48,7 +53,7 @@ function mockBackend() {
             ["Té", null],
           ],
         };
-      case "import_csv":
+      case "import_dataset":
         datasets = [dataset];
         return dataset;
     }
@@ -64,10 +69,10 @@ describe("datasets", () => {
   it("selects a file, shows the preview and imports it", async () => {
     const calls = mockBackend();
     renderApp(`/projects/${project.id}`);
-    expect(await screen.findByText("No datasets yet. Import a CSV file to start.")).toBeInTheDocument();
+    expect(await screen.findByText("No datasets yet. Import a CSV or Excel file to start.")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
-    const dialog = await screen.findByRole("dialog", { name: "Import CSV" });
+    fireEvent.click(screen.getByRole("button", { name: "Import file" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import file" });
     expect(await within(dialog).findByRole("columnheader", { name: "precio Float64" })).toBeInTheDocument();
     expect(within(dialog).getByText("null")).toBeInTheDocument();
 
@@ -76,17 +81,36 @@ describe("datasets", () => {
 
     expect(await screen.findByText("2 rows · 2 columns")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const imported = calls.find((c) => c.cmd === "import_csv");
+    const imported = calls.find((c) => c.cmd === "import_dataset");
     expect(imported?.args.path).toBe("C:\\data\\ventas.csv");
     expect(imported?.args.options?.delimiter).toBe(";");
+  });
+
+  it("selects a sheet of a workbook and imports it", async () => {
+    const calls = mockBackend("C:\\data\\libro.xlsx");
+    renderApp(`/projects/${project.id}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Import file" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import file" });
+    const sheet = await within(dialog).findByRole("combobox", { name: "Sheet" });
+    await waitFor(() => expect(sheet).toHaveValue("Notes"));
+    expect(within(dialog).queryByLabelText("Delimiter")).not.toBeInTheDocument();
+
+    fireEvent.change(sheet, { target: { value: "Sales" } });
+    await waitFor(() =>
+      expect(calls.some((c) => c.cmd === "import_preview" && c.args.options?.sheetName === "Sales")).toBe(true),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+    expect(await screen.findByText("2 rows · 2 columns")).toBeInTheDocument();
+    const imported = calls.find((c) => c.cmd === "import_dataset");
+    expect(imported?.args.options?.sheetName).toBe("Sales");
   });
 
   it("sends an empty delimiter as null", async () => {
     const calls = mockBackend();
     renderApp(`/projects/${project.id}`);
-    fireEvent.click(await screen.findByRole("button", { name: "Import CSV" }));
-    await screen.findByRole("dialog", { name: "Import CSV" });
-    const previewCall = calls.find((c) => c.cmd === "import_preview_csv");
+    fireEvent.click(await screen.findByRole("button", { name: "Import file" }));
+    await screen.findByRole("dialog", { name: "Import file" });
+    const previewCall = calls.find((c) => c.cmd === "import_preview");
     expect(previewCall?.args.options?.delimiter).toBeNull();
   });
 });
