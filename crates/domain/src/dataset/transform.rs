@@ -65,6 +65,56 @@ pub enum Step {
         #[serde(default)]
         version_id: Option<DatasetVersionId>,
     },
+    /// Replaces the null values of a column (spec 11.12). The column keeps its type.
+    FillNull {
+        column: String,
+        strategy: FillStrategy,
+        /// The new value of the `value` strategy. The other strategies do not use it.
+        #[serde(default)]
+        value: Option<String>,
+    },
+    /// Removes the rows with a null value in one or more of these columns.
+    /// With no columns, it checks all columns.
+    DropNulls {
+        #[serde(default)]
+        columns: Vec<String>,
+    },
+    /// Removes the white space at the start and at the end of the text values of a column.
+    Trim { column: String },
+    /// Changes the text values of a column to lowercase or uppercase.
+    ChangeCase { column: String, case: TextCase },
+    /// Replaces the cells of a column that are equal to `from` with `to`. A `None` `to` makes them null.
+    Replace {
+        column: String,
+        from: String,
+        #[serde(default)]
+        to: Option<String>,
+    },
+    /// Removes the rows with a finite value outside the IQR fences of a number column:
+    /// below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Rows with null, NaN or infinity stay.
+    RemoveOutliers { column: String },
+}
+
+/// How a fill step finds the new value of the null cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FillStrategy {
+    /// The value of the step.
+    Value,
+    /// The mean of the column. A number column only. An integer column gets the mean rounded toward zero.
+    Mean,
+    /// The median of the column. A number column only.
+    Median,
+    /// The most frequent value of the column.
+    Mode,
+}
+
+/// The case of a change case step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextCase {
+    Lower,
+    Upper,
 }
 
 impl Step {
@@ -219,6 +269,13 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
             } if condition.needs_value() && value.is_none() => {
                 return Err(invalid(format!("Step {number}: the filter needs a value.")));
             }
+            Step::FillNull {
+                strategy: FillStrategy::Value,
+                value: None,
+                ..
+            } => {
+                return Err(invalid(format!("Step {number}: the fill needs a value.")));
+            }
             Step::Join { on, .. } if on.is_empty() => {
                 return Err(invalid(format!(
                     "Step {number}: add one or more key columns."
@@ -278,6 +335,14 @@ mod tests {
         );
         assert_eq!(steps[4], Step::Dedupe { columns: vec![] });
         assert!(validate(&steps).is_ok());
+
+        let fill: Step =
+            serde_json::from_str(r#"{"op": "fill_null", "column": "a", "strategy": "value"}"#)
+                .unwrap();
+        assert_eq!(
+            validate(&[fill]).unwrap_err().message(),
+            "Step 1: the fill needs a value."
+        );
     }
 
     #[test]

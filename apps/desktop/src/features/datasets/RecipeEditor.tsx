@@ -5,8 +5,10 @@ import { useApplyRecipe, useDataset, useDatasets, type Step } from "./api";
 import {
   COLUMN_TYPES,
   CONDITIONS,
+  FILL_STRATEGIES,
   FUNCTIONS,
   JOIN_KINDS,
+  TEXT_CASES,
   MAX_STEPS,
   describe,
   needsValue,
@@ -15,7 +17,9 @@ import {
   type Aggregation,
   type ColumnType,
   type Condition,
+  type FillStrategy,
   type JoinKind,
+  type TextCase,
 } from "./steps";
 
 type Op = Step["op"];
@@ -30,6 +34,12 @@ const OPS: Record<Op, string> = {
   aggregate: "Group and summarize",
   join: "Join a dataset",
   union: "Add rows of a dataset",
+  fill_null: "Fill nulls",
+  drop_nulls: "Remove rows with nulls",
+  trim: "Trim white space",
+  change_case: "Change case",
+  replace: "Replace a value",
+  remove_outliers: "Remove outliers",
 };
 
 /**
@@ -137,6 +147,9 @@ function StepForm({
   const [otherId, setOtherId] = useState("");
   const [how, setHow] = useState<JoinKind>("left");
   const [otherColumn, setOtherColumn] = useState("");
+  const [strategy, setStrategy] = useState<FillStrategy>("value");
+  const [textCase, setTextCase] = useState<TextCase>("lower");
+  const [newText, setNewText] = useState("");
   const [error, setError] = useState<string | null>(null);
   // A column that a previous step removed or renamed falls back to the first column.
   const selected = columns.includes(column) ? column : (columns[0] ?? "");
@@ -170,6 +183,20 @@ function StepForm({
       case "filter":
         if (needsValue(condition) && text === "") return "Enter a value.";
         return { op, column: selected, condition, value: needsValue(condition) ? text : null };
+      case "fill_null":
+        if (strategy === "value" && text === "") return "Enter a value.";
+        return { op, column: selected, strategy, value: strategy === "value" ? text : null };
+      case "drop_nulls":
+        return { op, columns: columns.filter((c) => chosen.includes(c)) };
+      case "trim":
+      case "remove_outliers":
+        return { op, column: selected };
+      case "change_case":
+        return { op, column: selected, case: textCase };
+      case "replace":
+        if (text === "") return "Enter the value to replace.";
+        // An empty new value makes the cells null.
+        return { op, column: selected, from: text, to: newText === "" ? null : newText };
     }
   }
 
@@ -193,6 +220,7 @@ function StepForm({
     }
     setError(null);
     setText("");
+    setNewText("");
     setChosen([]);
     setAggregations([]);
     onAdd(step);
@@ -266,6 +294,48 @@ function StepForm({
               <input type="checkbox" checked={descending} onChange={(e) => setDescending(e.target.checked)} />
               Descending
             </label>
+          </>
+        )}
+
+        {(op === "trim" || op === "remove_outliers") && columnSelect}
+        {op === "fill_null" && (
+          <>
+            {columnSelect}
+            <Select label="Fill with" value={strategy} onChange={(value) => setStrategy(value as FillStrategy)}>
+              {Object.entries(FILL_STRATEGIES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            {strategy === "value" && (
+              <TextField label="Value" value={text} onChange={(e) => setText(e.target.value)} className="w-40" />
+            )}
+          </>
+        )}
+        {op === "change_case" && (
+          <>
+            {columnSelect}
+            <Select label="Case" value={textCase} onChange={(value) => setTextCase(value as TextCase)}>
+              {Object.entries(TEXT_CASES).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </>
+        )}
+        {op === "replace" && (
+          <>
+            {columnSelect}
+            <TextField label="Value" value={text} onChange={(e) => setText(e.target.value)} className="w-36" />
+            <TextField
+              label="New value"
+              hint="Empty makes null"
+              value={newText}
+              onChange={(e) => setNewText(e.target.value)}
+              className="w-36"
+            />
           </>
         )}
 
@@ -345,14 +415,16 @@ function StepForm({
         </div>
       )}
 
-      {(op === "select" || op === "dedupe" || op === "aggregate") && (
+      {(op === "select" || op === "dedupe" || op === "aggregate" || op === "drop_nulls") && (
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 font-medium">
             {op === "select"
               ? "Columns to keep"
               : op === "dedupe"
                 ? "Compare these columns (none compares all columns)"
-                : "Group by (none makes one row for all rows)"}
+                : op === "drop_nulls"
+                  ? "Check these columns (none checks all columns)"
+                  : "Group by (none makes one row for all rows)"}
           </legend>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {columns.map((c) => (

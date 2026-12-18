@@ -928,6 +928,53 @@ mod tests {
     }
 
     #[test]
+    fn cleaning_steps_make_a_clean_version() {
+        let app = app();
+        let project_id = create_project(&app);
+        let file = app.data.path().join("messy.csv");
+        fs::write(
+            &file,
+            "name,amount\n Ana ,10\nluis,\nEva,12\nAna,500\n,11\n",
+        )
+        .unwrap();
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &file, csv);
+        let steps = json!([
+            { "op": "trim", "column": "name" },
+            { "op": "change_case", "column": "name", "case": "lower" },
+            { "op": "drop_nulls", "columns": ["name"] },
+            { "op": "fill_null", "column": "amount", "strategy": "median" },
+            { "op": "replace", "column": "name", "from": "eva", "to": "eve" },
+            { "op": "remove_outliers", "column": "amount" }
+        ]);
+        let job = invoke(
+            &app,
+            "dataset_apply_recipe",
+            json!({ "datasetId": dataset["id"], "steps": steps }),
+        )
+        .unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        // The median of 10, 12 and 500 is 12. The row with 500 is an outlier.
+        assert_eq!(
+            rows(&app, &dataset),
+            json!([["ana", "10"], ["luis", "12"], ["eve", "12"]])
+        );
+
+        let bad = json!([{ "op": "trim", "column": "amount" }]);
+        let err = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 10, "steps": bad } }),
+        )
+        .unwrap_err();
+        assert_eq!(
+            err["message"],
+            "Step 1: the column `amount` is not a text column."
+        );
+    }
+
+    #[test]
     fn join_and_union_read_other_datasets_and_pin_their_version() {
         let app = app();
         let project_id = create_project(&app);
