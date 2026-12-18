@@ -5,6 +5,7 @@ import { Button, Dialog, DialogClose, DialogContent, DialogTrigger } from "../..
 import { useDeleteProject, useProject, useUpdateProject, type Project } from "./api";
 import { useDatasets } from "../datasets/api";
 import { DatasetsCard } from "../datasets/DatasetsCard";
+import { JobsCard } from "../jobs/JobsCard";
 import { ProjectForm } from "./ProjectForm";
 
 export function ProjectPage() {
@@ -27,6 +28,7 @@ export function ProjectPage() {
         <>
           <ProjectHeader project={project.data} />
           <DatasetsCard projectId={project.data.id} />
+          <JobsCard projectId={project.data.id} />
         </>
       )}
     </div>

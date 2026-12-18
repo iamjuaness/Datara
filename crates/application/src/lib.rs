@@ -2,6 +2,7 @@
 
 pub mod datasets;
 pub mod imports;
+pub mod jobs;
 pub mod projects;
 
 use jiff::Timestamp;

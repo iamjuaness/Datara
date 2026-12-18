@@ -21,10 +21,13 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `project_delete` | `{ "projectId" }` | `null` |
 | `import_list_sheets` | `{ "path" }` | `string[]`, sheet names of an XLSX or XLS file |
 | `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
-| `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Dataset` |
+| `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Job`. The command checks the request, then the import runs in the job. The job `result_ref` is the dataset ID. |
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
 | `dataset_get` | `{ "datasetId" }` | `DatasetDetail` |
 | `dataset_delete` | `{ "datasetId" }` | `null`. Deletes the records and the Parquet files. The original file stays. |
+| `job_get` | `{ "jobId" }` | `Job` |
+| `job_list` | `{ "projectId" }` | `Job[]`, the newest 50, newest first |
+| `job_cancel` | `{ "jobId" }` | `null`. A pending job stops at once. A running job stops at its next step and removes its partial results. `VALIDATION_FAILED` for a finished job. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
@@ -34,9 +37,26 @@ A `null` delimiter uses a comma for `.csv` and a tab for `.tsv`. A `null` sheet 
 In a workbook, empty cells and Excel errors are null, and dates are ISO 8601 text.
 `Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.
 `Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.
+`Job` has `id`, `project_id`, `operation` (for example `dataset.import`), `label`, `status` (`pending`, `running`, `completed`, `failed`, `cancelled`), `progress` (0 to 1, or `null` before the start), `message` (the current step, or the error message), `error_code`, `result_ref`, `created_at`, `started_at` and `finished_at`.
+
 `DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.
 Argument names are camelCase. Tauri converts them to the snake_case parameters of the command.
+
+## Events
+
+The backend sends these events to the webview. Events only update the UI. The `jobs` table keeps the job state.
+
+| Event | Payload | When |
+| ----- | ------- | ---- |
+| `job:started` | `Job` | A job leaves the queue and starts. |
+| `job:progress` | `Job` | A running job reports a new step. |
+| `job:completed` | `Job` | A job ends without an error. |
+| `job:failed` | `Job` | A job ends with an error. `error_code` and `message` tell the cause. |
+| `job:cancelled` | `Job` | A job stops after a `job_cancel`. |
+| `dataset:created` | `{ "project_id", "dataset_id" }` | An import job registers a dataset. |
+
+At start, the app marks the jobs of the previous run that did not finish as `failed` with `INTERNAL_ERROR`.
 
 ## Error format
 

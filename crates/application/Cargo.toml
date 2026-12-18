@@ -11,9 +11,10 @@ publish.workspace = true
 datara-domain.workspace = true
 datara-shared.workspace = true
 jiff.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
 
 [lints]
 workspace = true

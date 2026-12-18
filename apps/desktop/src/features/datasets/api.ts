@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { invokeCommand } from "../../lib/ipc";
+import { jobSchema, jobsKey } from "../jobs/api";
 
 // Keep in sync with src-tauri/src/commands/imports.rs and datasets.rs.
 const columnSchema = z.object({ name: z.string(), data_type: z.string() });
@@ -104,8 +105,9 @@ export function useImportDataset(projectId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: ({ path, options }: { path: string; options: ImportOptions }) =>
-      invokeCommand("import_dataset", datasetSchema, { projectId, path, options: toArgs(options) }),
-    onSuccess: () => client.invalidateQueries({ queryKey: datasetsKey(projectId) }),
+      invokeCommand("import_dataset", jobSchema, { projectId, path, options: toArgs(options) }),
+    // The import runs in a job. The job events refresh the datasets when it completes.
+    onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });
 }
 

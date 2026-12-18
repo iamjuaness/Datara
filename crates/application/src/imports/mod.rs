@@ -1,6 +1,6 @@
 //! Import use cases: list sheets, preview a file, import it as a dataset (spec 5.5, 11.5).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use datara_domain::dataset::{DataSource, Dataset, DatasetRepository, DatasetVersion, SourceType};
 use datara_domain::error::{DomainError, ErrorCode};
@@ -8,6 +8,11 @@ use datara_domain::import::{CsvOptions, ExcelOptions, ReadOptions, TablePreview,
 use datara_domain::project::ProjectRepository;
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
+
+use crate::jobs::JobContext;
+
+/// The job operation of an import.
+pub const IMPORT_OPERATION: &str = "dataset.import";
 
 /// The number of rows in a preview.
 pub const PREVIEW_ROWS: usize = 100;
@@ -25,6 +30,27 @@ pub struct ImportInput {
     pub null_values: Vec<String>,
     /// Excel: the sheet to read. `None` reads the first sheet.
     pub sheet_name: Option<String>,
+}
+
+/// An import request with checked options. [`ImportService::prepare`] makes it and
+/// [`ImportService::run`] runs it, usually in a job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedImport {
+    project_id: ProjectId,
+    path: PathBuf,
+    source_type: SourceType,
+    options: ReadOptions,
+}
+
+impl PreparedImport {
+    /// Returns the name of the file to import, for example `ventas.csv`.
+    #[must_use]
+    pub fn file_name(&self) -> String {
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
 }
 
 /// Runs the import use cases.
@@ -82,19 +108,18 @@ where
         self.reader.preview(path, &options, PREVIEW_ROWS).await
     }
 
-    /// Converts a CSV, TSV, XLSX or XLS file to Parquet in the project folder and registers the dataset.
-    /// The original file is not changed. If a step fails, the dataset folder is removed.
+    /// Checks an import request: the file type, the options and the project.
+    /// It reads only the sheet names of a workbook, not the data.
     ///
     /// # Errors
     ///
-    /// `INVALID_FILE_FORMAT`, `VALIDATION_FAILED`, `PROJECT_NOT_FOUND`, `IMPORT_FAILED`
-    /// or a storage error code.
-    pub async fn import(
+    /// `INVALID_FILE_FORMAT`, `VALIDATION_FAILED`, `PROJECT_NOT_FOUND` or `IMPORT_FAILED`.
+    pub async fn prepare(
         &self,
         project_id: ProjectId,
         path: &Path,
         input: &ImportInput,
-    ) -> Result<Dataset, DomainError> {
+    ) -> Result<PreparedImport, DomainError> {
         let source_type = source_type(path)?;
         let options = self.read_options(path, source_type, input).await?;
         if self.projects.get(project_id).await?.is_none() {
@@ -103,27 +128,46 @@ where
                 "The project does not exist.",
             ));
         }
+        Ok(PreparedImport {
+            project_id,
+            path: path.to_owned(),
+            source_type,
+            options,
+        })
+    }
 
+    /// Converts the file to Parquet in the project folder and registers the dataset.
+    /// The original file is not changed. If a step fails or the job is cancelled,
+    /// the dataset folder is removed.
+    ///
+    /// # Errors
+    ///
+    /// `IMPORT_FAILED`, `JOB_CANCELLED` or a storage error code.
+    pub async fn run(
+        &self,
+        request: PreparedImport,
+        job: &JobContext,
+    ) -> Result<Dataset, DomainError>
+    where
+        S: Clone + 'static,
+    {
         let source = DataSource {
             id: SourceId::new(),
-            project_id,
-            source_type,
-            original_name: path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            original_path: Some(path.display().to_string()),
+            project_id: request.project_id,
+            source_type: request.source_type,
+            original_name: request.file_name(),
+            original_path: Some(request.path.display().to_string()),
             content_hash: None,
             imported_at: crate::now(),
         };
         let dataset_id = DatasetId::new();
         let dataset_dir = self
             .storage
-            .project_root(project_id)
+            .project_root(request.project_id)
             .join("datasets")
             .join(dataset_id.to_string());
         let result = self
-            .import_into(source, dataset_id, path, &options, &dataset_dir)
+            .import_into(source, dataset_id, &request, &dataset_dir, job)
             .await;
         if result.is_err() {
             // Ignore a failed cleanup: the import error is the error to report.
@@ -136,19 +180,33 @@ where
         &self,
         mut source: DataSource,
         dataset_id: DatasetId,
-        path: &Path,
-        options: &ReadOptions,
+        request: &PreparedImport,
         dataset_dir: &Path,
-    ) -> Result<Dataset, DomainError> {
+        job: &JobContext,
+    ) -> Result<Dataset, DomainError>
+    where
+        S: Clone + 'static,
+    {
+        let path = request.path.as_path();
+        job.report(0.0, "Reading the source file");
+        source.content_hash = Some(self.hash(path).await?);
+        job.check_cancelled()?;
+
+        job.report(0.1, "Converting to Parquet");
         let target = dataset_dir.join("v1.parquet");
-        let summary = self.reader.to_parquet(path, options, &target).await?;
-        // shortcut: the hashes run on the async thread. Move them into the import job (S1.7).
-        source.content_hash = Some(self.storage.calculate_hash(path)?);
+        // shortcut: the conversion cannot stop halfway. A cancel takes effect after it.
+        let summary = self
+            .reader
+            .to_parquet(path, &request.options, &target)
+            .await?;
+        job.check_cancelled()?;
+
+        job.report(0.8, "Checking the result");
         let version = DatasetVersion {
             id: DatasetVersionId::new(),
             dataset_id,
             version_number: 1,
-            content_hash: self.storage.calculate_hash(&target)?,
+            content_hash: self.hash(&target).await?,
             storage_uri: format!("datasets/{dataset_id}/v1.parquet"),
             created_at: source.imported_at,
         };
@@ -163,10 +221,31 @@ where
             current_version_id: Some(version.id),
             created_at: source.imported_at,
         };
+        job.check_cancelled()?;
+
+        job.report(0.9, "Saving the dataset");
         self.datasets
             .register(&source, &dataset, &version, &summary.columns)
             .await?;
         Ok(dataset)
+    }
+
+    /// Calculates a file hash on a blocking thread.
+    async fn hash(&self, path: &Path) -> Result<String, DomainError>
+    where
+        S: Clone + 'static,
+    {
+        let storage = self.storage.clone();
+        let path = path.to_owned();
+        tokio::task::spawn_blocking(move || storage.calculate_hash(&path))
+            .await
+            .map_err(|e| {
+                DomainError::new(
+                    ErrorCode::InternalError,
+                    "The file hash could not be calculated.",
+                )
+                .with_detail(e.to_string())
+            })?
     }
 
     async fn read_options(
