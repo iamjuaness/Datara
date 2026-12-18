@@ -1826,7 +1826,7 @@ Objetivo: transformar datasets sin modificar los archivos originales. Cada trans
 
 \- Recetas declarativas: una lista ordenada de pasos (seleccionar, renombrar, cambiar tipo, filtrar, ordenar, quitar duplicados).\
 \- Vista previa de una receta sobre la página del Data Explorer, sin escribir archivos.\
-\- Versiones de dataset: \`vN.parquet\`, la versión padre y la receta en SQLite.\
+\- Versiones de dataset: un archivo Parquet por versión, con la versión padre y la receta en SQLite.\
 \- Agregaciones (group-by), joins y unions entre datasets del mismo proyecto.\
 \- Exportar una versión a CSV, Parquet o XLSX.
 
@@ -1840,7 +1840,9 @@ Objetivo: transformar datasets sin modificar los archivos originales. Cada trans
 \- Polars ejecuta las recetas con la API lazy.\
 \- La receta es un dato del dominio. La lógica de negocio no depende de Polars.\
 \- Un paso inválido da \`VALIDATION\_FAILED\` con el número del paso.\
-\- Una receta tiene un máximo de 50 pasos.
+\- Una receta tiene un máximo de 50 pasos.\
+\- La versión importada se guarda en \`v1.parquet\`. Cada versión nueva se guarda en \`<versionId>.parquet\`: dos jobs del mismo dataset nunca escriben el mismo archivo.\
+\- La versión nueva es la versión actual. Las versiones anteriores no cambian.
 
 \*\*Criterios de aceptación\*\*
 

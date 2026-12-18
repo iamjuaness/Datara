@@ -174,6 +174,10 @@ mod tests {
             unimplemented!()
         }
 
+        fn delete_file(&self, _path: &Path) -> Result<(), DomainError> {
+            unimplemented!()
+        }
+
         fn write_atomic(&self, _path: &Path, _contents: &[u8]) -> Result<(), DomainError> {
             unimplemented!()
         }

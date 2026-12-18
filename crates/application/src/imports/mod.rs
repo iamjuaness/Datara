@@ -208,6 +208,9 @@ where
             version_number: 1,
             content_hash: self.hash(&target).await?,
             storage_uri: format!("datasets/{dataset_id}/v1.parquet"),
+            row_count: Some(summary.row_count),
+            parent_version_id: None,
+            steps: Vec::new(),
             created_at: source.imported_at,
         };
         let dataset = Dataset {
@@ -235,17 +238,7 @@ where
     where
         S: Clone + 'static,
     {
-        let storage = self.storage.clone();
-        let path = path.to_owned();
-        tokio::task::spawn_blocking(move || storage.calculate_hash(&path))
-            .await
-            .map_err(|e| {
-                DomainError::new(
-                    ErrorCode::InternalError,
-                    "The file hash could not be calculated.",
-                )
-                .with_detail(e.to_string())
-            })?
+        crate::hash(&self.storage, path).await
     }
 
     async fn read_options(

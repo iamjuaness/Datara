@@ -67,15 +67,11 @@ pub(super) fn apply(mut frame: LazyFrame, steps: &[Step]) -> Result<LazyFrame, D
                         .fill_null(lit(false)),
                     compare => {
                         // A value that does not convert would compare as null and remove all rows.
-                        if Series::new(PlSmallStr::EMPTY, [value.as_str()])
-                            .strict_cast(&column_type)
-                            .is_err()
-                        {
-                            return Err(invalid(format!(
+                        let other = literal(&value, &column_type).ok_or_else(|| {
+                            invalid(format!(
                                 "the value `{value}` is not a valid {column_type:?}."
-                            )));
-                        }
-                        let other = lit(value).cast(column_type);
+                            ))
+                        })?;
                         match compare {
                             Condition::Equals => cell.eq(other),
                             Condition::NotEquals => cell.neq(other),
@@ -109,6 +105,23 @@ pub(super) fn apply(mut frame: LazyFrame, steps: &[Step]) -> Result<LazyFrame, D
         };
     }
     Ok(frame)
+}
+
+/// Converts the text of a filter value to the type of the column. Returns `None` if it does not
+/// convert: a null value would make the filter remove all rows.
+fn literal(value: &str, column_type: &DataType) -> Option<Expr> {
+    if column_type == &DataType::Boolean {
+        // Polars does not cast text to Boolean.
+        return match value.trim().to_ascii_lowercase().as_str() {
+            "true" => Some(lit(true)),
+            "false" => Some(lit(false)),
+            _ => None,
+        };
+    }
+    Series::new(PlSmallStr::EMPTY, [value])
+        .strict_cast(column_type)
+        .ok()
+        .map(|_| lit(value.to_owned()).cast(column_type.clone()))
 }
 
 fn data_type(column_type: ColumnType) -> DataType {
@@ -193,6 +206,17 @@ mod tests {
         assert_eq!(
             texts(&df, "product"),
             [Some("Coffee".into()), Some("Cocoa".into())]
+        );
+
+        let flags = df!("flag" => [true, false, true]).unwrap().lazy();
+        let only_true = [filter("flag", Condition::Equals, Some("True"))];
+        assert_eq!(
+            apply(flags, &only_true)
+                .unwrap()
+                .collect()
+                .unwrap()
+                .height(),
+            2
         );
 
         let df = run(&[filter("product", Condition::Contains, Some("COFFEE"))]);

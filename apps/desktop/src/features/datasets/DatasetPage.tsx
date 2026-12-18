@@ -1,12 +1,16 @@
 import { ArrowLeft, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Card, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
-import { useDataset, useDeleteDataset, type DatasetDetail } from "./api";
+import { useJobEvents } from "../jobs/api";
+import { useDataset, useDeleteDataset, type DatasetDetail, type Version } from "./api";
 import { DataExplorer } from "./DataExplorer";
+import { VersionsCard } from "./VersionsCard";
 
 export function DatasetPage() {
   const { projectId = "", datasetId = "" } = useParams();
   const dataset = useDataset(datasetId);
+  useJobEvents(projectId);
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
@@ -29,10 +33,12 @@ export function DatasetPage() {
 }
 
 function DatasetView({ dataset }: { dataset: DatasetDetail }) {
+  // The version that the Data card shows. `null` is the current version.
+  const [shown, setShown] = useState<Version | null>(null);
   const facts: [string, string][] = [
     ["Rows", dataset.row_count?.toLocaleString() ?? "Unknown"],
     ["Columns", dataset.column_count.toLocaleString()],
-    ["Version", String(dataset.version_number)],
+    ["Current version", String(dataset.version_number)],
     ["Imported", formatDate(dataset.source.imported_at)],
     ["Source file", dataset.source.original_path ?? dataset.source.original_name],
     ["Source type", dataset.source.source_type],
@@ -56,9 +62,15 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
         </dl>
       </Card>
 
-      <DataExplorer dataset={dataset} />
+      <DataExplorer
+        key={`${shown?.id ?? "current"}-${dataset.version_number}`}
+        dataset={dataset}
+        version={shown ?? undefined}
+      />
 
-      <Card title="Schema" description={`${dataset.columns.length} columns`}>
+      <VersionsCard datasetId={dataset.id} shown={shown?.id ?? null} onOpen={setShown} />
+
+      <Card title="Schema" description={`${dataset.columns.length} columns in the current version`}>
         <table className="w-full border-collapse text-left">
           <thead>
             <tr className="text-text-muted">

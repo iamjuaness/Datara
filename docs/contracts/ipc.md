@@ -25,7 +25,9 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
 | `dataset_get` | `{ "datasetId" }` | `DatasetDetail` |
 | `dataset_preview` | `{ "datasetId", "page": PageRequest }` | `Page`: `columns`, `rows` and `total_rows`. A `null` cell is a null value. |
-| `dataset_delete` | `{ "datasetId" }` | `null`. Deletes the records and the Parquet files. The original file stays. |
+| `dataset_delete` | `{ "datasetId" }` | `null`. Deletes the records and the Parquet files of all versions. The original file stays. |
+| `dataset_versions` | `{ "datasetId" }` | `Version[]`, newest first. The first version is the current version. |
+| `dataset_apply_recipe` | `{ "datasetId", "steps": Step[] }` | `Job` with the operation `dataset.transform`. The job applies the steps to the current version and saves the result as the new current version. The job result is the version ID. An empty recipe gives `VALIDATION_FAILED` at once. A step that does not match the schema fails the job with `VALIDATION_FAILED`. A failed or cancelled job leaves no new version. |
 | `job_get` | `{ "jobId" }` | `Job` |
 | `job_list` | `{ "projectId" }` | `Job[]`, the newest 50, newest first |
 | `job_cancel` | `{ "jobId" }` | `null`. A pending job stops at once. A running job stops at its next step and removes its partial results. `VALIDATION_FAILED` for a finished job. |
@@ -41,6 +43,7 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 `Job` has `id`, `project_id`, `operation` (for example `dataset.import`), `label`, `status` (`pending`, `running`, `completed`, `failed`, `cancelled`), `progress` (0 to 1, or `null` before the start), `message` (the current step, or the error message), `error_code`, `result_ref`, `created_at`, `started_at` and `finished_at`.
 
 `PageRequest` has `offset`, `limit` (1 to 500), `sortColumn` (`null` keeps the file order), `sortDescending` and `search`. The search keeps the rows that contain the text in one or more cells and ignores case. Nulls sort last. A page has at most the first 200 columns. `total_rows` counts the rows that match the search.
+`PageRequest` also has `versionId`. `null` reads the current version. An unknown version gives `DATASET_NOT_FOUND`.
 `PageRequest` also has `steps`, a transformation recipe (spec 11.11). The backend applies the steps in order, before the search and the sort. The stored file does not change. Each step is an object with an `op` field:
 
 | `op` | Fields | Effect |
@@ -53,6 +56,8 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
 
 A recipe has a maximum of 50 steps. A bad step gives `VALIDATION_FAILED` with the step number, for example "Step 2: the column `price` does not exist.".
+
+`Version` is `{ "id", "version_number", "row_count", "parent_version_id", "steps", "content_hash", "created_at" }`. An imported version has no parent and no steps. A recipe version keeps the recipe that made it from its parent.
 
 `DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.

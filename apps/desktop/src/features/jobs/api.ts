@@ -43,7 +43,7 @@ export function useCancelJob() {
   });
 }
 
-/** Refreshes the jobs, and the datasets after an import, when the backend sends a job event. */
+/** Refreshes the jobs, and the datasets after a completed job, when the backend sends a job event. */
 export function useJobEvents(projectId: string) {
   const client = useQueryClient();
   useEffect(() => {
@@ -54,6 +54,8 @@ export function useJobEvents(projectId: string) {
         void client.invalidateQueries({ queryKey: jobsKey(projectId) });
         if (name === "job:completed") {
           void client.invalidateQueries({ queryKey: ["projects", projectId, "datasets"] });
+          // A recipe job changes the current version of a dataset.
+          void client.invalidateQueries({ queryKey: ["datasets"] });
         }
       }),
     );

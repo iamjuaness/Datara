@@ -181,6 +181,8 @@ mod tests {
                 datasets::dataset_get,
                 datasets::dataset_preview,
                 datasets::dataset_delete,
+                datasets::dataset_versions,
+                datasets::dataset_apply_recipe,
                 jobs::job_get,
                 jobs::job_list,
                 jobs::job_cancel
@@ -677,6 +679,109 @@ mod tests {
             err["message"],
             "Step 1: the column `missing` does not exist."
         );
+    }
+
+    #[test]
+    fn a_recipe_makes_a_new_current_version_with_its_lineage() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &fixture("sales_small.csv"), csv);
+        let dataset_dir = app
+            .data
+            .path()
+            .join("projects")
+            .join(&project_id)
+            .join("datasets")
+            .join(dataset["id"].as_str().unwrap());
+        let steps = json!([
+            { "op": "filter", "column": "quantity", "condition": "greater_or_equal", "value": "3" },
+            { "op": "select", "columns": ["product"] }
+        ]);
+        let apply = |steps: &Value| {
+            invoke(
+                &app,
+                "dataset_apply_recipe",
+                json!({ "datasetId": dataset["id"], "steps": steps }),
+            )
+        };
+
+        let job = finished(&app, &apply(&steps).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        assert_eq!(job["operation"], "dataset.transform");
+        let versions = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        let (second, first) = (&versions[0], &versions[1]);
+        assert_eq!(job["result_ref"], second["id"]);
+        assert_eq!(second["version_number"], 2);
+        assert_eq!(second["row_count"], 3);
+        assert_eq!(second["parent_version_id"], first["id"]);
+        assert_eq!(second["steps"], steps);
+        assert_eq!(
+            (first["version_number"].clone(), first["steps"].clone()),
+            (json!(1), json!([]))
+        );
+        assert!(
+            dataset_dir
+                .join(format!("{}.parquet", second["id"].as_str().unwrap()))
+                .is_file()
+        );
+        assert!(dataset_dir.join("v1.parquet").is_file());
+
+        let detail = invoke(&app, "dataset_get", json!({ "datasetId": dataset["id"] })).unwrap();
+        assert_eq!(
+            (detail["row_count"].clone(), detail["column_count"].clone()),
+            (json!(3), json!(1))
+        );
+        assert_eq!(detail["version_number"], 2);
+        assert_eq!(
+            rows(&app, &dataset),
+            json!([["Coffee"], ["Cocoa"], ["Water"]])
+        );
+        let old = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 10, "versionId": first["id"] } }),
+        )
+        .unwrap();
+        assert_eq!(old["total_rows"], 5);
+
+        // A step that does not match the schema fails the job and leaves no new file or version.
+        let bad = json!([{ "op": "sort", "column": "price", "descending": false }]);
+        let job = finished(&app, &apply(&bad).unwrap());
+        assert_eq!(job["status"], "failed");
+        assert_eq!(job["error_code"], "VALIDATION_FAILED");
+        assert_eq!(fs::read_dir(&dataset_dir).unwrap().count(), 2);
+        let versions = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        assert_eq!(versions.as_array().unwrap().len(), 2);
+
+        let err = apply(&json!([])).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+        let err = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 10, "versionId": dataset["id"] } }),
+        )
+        .unwrap_err();
+        assert_eq!(err["code"], "DATASET_NOT_FOUND");
+
+        invoke(
+            &app,
+            "dataset_delete",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        assert!(!dataset_dir.exists());
     }
 
     #[test]

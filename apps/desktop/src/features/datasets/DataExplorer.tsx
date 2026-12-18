@@ -1,19 +1,25 @@
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button, Card, TextField } from "../../components/ui";
-import { useDatasetPage, type DatasetDetail, type PageRequest } from "./api";
+import { useDatasetPage, type DatasetDetail, type PageRequest, type Version } from "./api";
 
 const PAGE_SIZES = [25, 50, 100];
 
-/** Shows one page of a dataset with sort, text search and paging (spec 11.6). */
-export function DataExplorer({ dataset }: { dataset: DatasetDetail }) {
+/**
+ * Shows one page of a dataset version with sort, text search and paging (spec 11.6).
+ * With no `version`, it shows the current version.
+ */
+export function DataExplorer({ dataset, version }: { dataset: DatasetDetail; version?: Version }) {
   const [request, setRequest] = useState<PageRequest>({
     offset: 0,
     limit: 50,
     sortColumn: null,
     sortDescending: false,
     search: null,
+    versionId: version?.id ?? null,
   });
+  const rowCount = version ? version.row_count : dataset.row_count;
+  const versionNumber = version?.version_number ?? dataset.version_number;
   const [searchText, setSearchText] = useState("");
   const page = useDatasetPage(dataset.id, request);
   const total = page.data?.total_rows ?? 0;
@@ -36,7 +42,7 @@ export function DataExplorer({ dataset }: { dataset: DatasetDetail }) {
   }
 
   return (
-    <Card title="Data" description={`${dataset.row_count?.toLocaleString() ?? "?"} rows · ${dataset.column_count} columns`}>
+    <Card title="Data" description={`Version ${versionNumber} · ${rowCount?.toLocaleString() ?? "?"} rows`}>
       <div className="flex flex-col gap-3">
         <form onSubmit={search} className="flex items-end gap-2" role="search">
           <div className="w-72">
@@ -104,7 +110,7 @@ export function DataExplorer({ dataset }: { dataset: DatasetDetail }) {
               {page.data.rows.length === 0 && <p className="p-3 text-text-muted">No rows match the search.</p>}
             </div>
 
-            {shownColumns < dataset.column_count && (
+            {!version && shownColumns < dataset.column_count && (
               <p className="text-xs text-text-muted">
                 Showing the first {shownColumns} of {dataset.column_count} columns.
               </p>

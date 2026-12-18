@@ -59,6 +59,14 @@ impl StorageProvider for LocalStorageProvider {
         }
     }
 
+    fn delete_file(&self, path: &Path) -> Result<(), DomainError> {
+        self.check_inside_root(path)?;
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_error(path, &e)),
+            _ => Ok(()),
+        }
+    }
+
     fn write_atomic(&self, path: &Path, contents: &[u8]) -> Result<(), DomainError> {
         self.check_inside_root(path)?;
         let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {

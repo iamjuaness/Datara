@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::dataset::transform::Step;
 use crate::error::DomainError;
-use crate::import::ColumnInfo;
+use crate::import::{ColumnInfo, ImportSummary};
 
 /// A sort on one column.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub struct TablePage {
     pub total_rows: u64,
 }
 
-/// The port that reads pages of a stored dataset version.
+/// The port that reads pages of stored dataset versions and writes new versions.
 pub trait DatasetReader: Send + Sync {
     /// Reads one page of a Parquet file. It reads only the first `max_columns` columns.
     fn page(
@@ -43,4 +43,13 @@ pub trait DatasetReader: Send + Sync {
         request: &PageRequest,
         max_columns: usize,
     ) -> impl Future<Output = Result<TablePage, DomainError>> + Send;
+
+    /// Applies a recipe to a Parquet file and writes the result to `target`.
+    /// A failed write leaves no file at `target`.
+    fn write_version(
+        &self,
+        source: &Path,
+        steps: &[Step],
+        target: &Path,
+    ) -> impl Future<Output = Result<ImportSummary, DomainError>> + Send;
 }

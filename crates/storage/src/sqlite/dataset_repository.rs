@@ -9,9 +9,17 @@ use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::ColumnInfo;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 use sqlx::sqlite::SqliteRow;
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 
 use super::{format_timestamp, parse_timestamp, storage_error};
+
+/// The columns of `dataset_versions` that [`version_from_row`] reads.
+macro_rules! version_columns {
+    () => {
+        "id, dataset_id, version_number, content_hash, storage_uri, row_count, \
+         parent_version_id, recipe, created_at"
+    };
+}
 
 /// Stores datasets in the `data_sources`, `datasets` and `dataset_versions` tables.
 #[derive(Debug, Clone)]
@@ -70,34 +78,50 @@ impl DatasetRepository for SqliteDatasetRepository {
         .execute(&mut *tx)
         .await
         .map_err(|e| storage_error(&e))?;
+        insert_version(&mut tx, version, columns).await?;
+        tx.commit().await.map_err(|e| storage_error(&e))
+    }
+
+    async fn add_version(
+        &self,
+        version: &DatasetVersion,
+        columns: &[ColumnInfo],
+        schema_hash: &str,
+    ) -> Result<(), DomainError> {
+        let mut tx = self.pool.begin().await.map_err(|e| storage_error(&e))?;
+        insert_version(&mut tx, version, columns).await?;
         sqlx::query(
-            "INSERT INTO dataset_versions \
-             (id, dataset_id, version_number, content_hash, storage_uri, created_at) \
-             VALUES (?, ?, ?, ?, ?, ?)",
+            "UPDATE datasets SET current_version_id = ?, row_count = ?, column_count = ?, \
+             schema_hash = ? WHERE id = ?",
         )
         .bind(version.id.to_string())
+        .bind(
+            version
+                .row_count
+                .map(|n| i64::try_from(n).unwrap_or(i64::MAX)),
+        )
+        .bind(i64::try_from(columns.len()).unwrap_or(i64::MAX))
+        .bind(schema_hash)
         .bind(version.dataset_id.to_string())
-        .bind(i64::from(version.version_number))
-        .bind(&version.content_hash)
-        .bind(&version.storage_uri)
-        .bind(format_timestamp(version.created_at))
         .execute(&mut *tx)
         .await
         .map_err(|e| storage_error(&e))?;
-        for (position, column) in (0_i64..).zip(columns) {
-            sqlx::query(
-                "INSERT INTO dataset_columns (dataset_version_id, position, name, data_type) \
-                 VALUES (?, ?, ?, ?)",
-            )
-            .bind(version.id.to_string())
-            .bind(position)
-            .bind(&column.name)
-            .bind(&column.data_type)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| storage_error(&e))?;
-        }
         tx.commit().await.map_err(|e| storage_error(&e))
+    }
+
+    async fn versions(&self, id: DatasetId) -> Result<Vec<DatasetVersion>, DomainError> {
+        sqlx::query(concat!(
+            "SELECT ",
+            version_columns!(),
+            " FROM dataset_versions WHERE dataset_id = ? ORDER BY version_number DESC"
+        ))
+        .bind(id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?
+        .iter()
+        .map(version_from_row)
+        .collect()
     }
 
     async fn list(&self, project_id: ProjectId) -> Result<Vec<Dataset>, DomainError> {
@@ -219,30 +243,86 @@ impl SqliteDatasetRepository {
         let version_id: DatasetVersionId = dataset.current_version_id.ok_or_else(|| {
             storage_error(&format!("dataset {} has no current version", dataset.id))
         })?;
-        let row = sqlx::query(
-            "SELECT id, dataset_id, version_number, content_hash, storage_uri, created_at \
-             FROM dataset_versions WHERE id = ?",
-        )
+        let row = sqlx::query(concat!(
+            "SELECT ",
+            version_columns!(),
+            " FROM dataset_versions WHERE id = ?"
+        ))
         .bind(version_id.to_string())
         .fetch_one(&self.pool)
         .await
         .map_err(|e| storage_error(&e))?;
-        let text = |name: &str| {
-            row.try_get::<String, _>(name)
-                .map_err(|e| storage_error(&e))
-        };
-        let number: i64 = row
-            .try_get("version_number")
-            .map_err(|e| storage_error(&e))?;
-        Ok(DatasetVersion {
-            id: parse(&text("id")?)?,
-            dataset_id: parse(&text("dataset_id")?)?,
-            version_number: u32::try_from(number).map_err(|e| storage_error(&e))?,
-            content_hash: text("content_hash")?,
-            storage_uri: text("storage_uri")?,
-            created_at: parse_timestamp(&text("created_at")?)?,
-        })
+        version_from_row(&row)
     }
+}
+
+fn version_from_row(row: &SqliteRow) -> Result<DatasetVersion, DomainError> {
+    let text = |name: &str| {
+        row.try_get::<String, _>(name)
+            .map_err(|e| storage_error(&e))
+    };
+    let number: i64 = row
+        .try_get("version_number")
+        .map_err(|e| storage_error(&e))?;
+    let row_count: Option<i64> = row.try_get("row_count").map_err(|e| storage_error(&e))?;
+    let parent: Option<String> = row
+        .try_get("parent_version_id")
+        .map_err(|e| storage_error(&e))?;
+    Ok(DatasetVersion {
+        id: parse(&text("id")?)?,
+        dataset_id: parse(&text("dataset_id")?)?,
+        version_number: u32::try_from(number).map_err(|e| storage_error(&e))?,
+        content_hash: text("content_hash")?,
+        storage_uri: text("storage_uri")?,
+        row_count: row_count.and_then(|n| u64::try_from(n).ok()),
+        parent_version_id: parent.as_deref().map(parse).transpose()?,
+        steps: serde_json::from_str(&text("recipe")?).map_err(|e| storage_error(&e))?,
+        created_at: parse_timestamp(&text("created_at")?)?,
+    })
+}
+
+/// Inserts a version and its schema in a transaction.
+async fn insert_version(
+    tx: &mut Transaction<'_, Sqlite>,
+    version: &DatasetVersion,
+    columns: &[ColumnInfo],
+) -> Result<(), DomainError> {
+    let recipe = serde_json::to_string(&version.steps).map_err(|e| storage_error(&e))?;
+    sqlx::query(
+        "INSERT INTO dataset_versions (id, dataset_id, version_number, content_hash, \
+         storage_uri, row_count, parent_version_id, recipe, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(version.id.to_string())
+    .bind(version.dataset_id.to_string())
+    .bind(i64::from(version.version_number))
+    .bind(&version.content_hash)
+    .bind(&version.storage_uri)
+    .bind(
+        version
+            .row_count
+            .map(|n| i64::try_from(n).unwrap_or(i64::MAX)),
+    )
+    .bind(version.parent_version_id.map(|id| id.to_string()))
+    .bind(recipe)
+    .bind(format_timestamp(version.created_at))
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| storage_error(&e))?;
+    for (position, column) in (0_i64..).zip(columns) {
+        sqlx::query(
+            "INSERT INTO dataset_columns (dataset_version_id, position, name, data_type) \
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(version.id.to_string())
+        .bind(position)
+        .bind(&column.name)
+        .bind(&column.data_type)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| storage_error(&e))?;
+    }
+    Ok(())
 }
 
 fn dataset_from_row(row: &SqliteRow) -> Result<Dataset, DomainError> {
@@ -274,6 +354,7 @@ fn parse<T: FromStr<Err: std::fmt::Display>>(value: &str) -> Result<T, DomainErr
 
 #[cfg(test)]
 mod tests {
+    use datara_domain::dataset::transform::Step;
     use datara_domain::project::{Project, ProjectName, ProjectRepository};
     use datara_shared::ids::SourceId;
     use jiff::Timestamp;
@@ -317,6 +398,9 @@ mod tests {
             version_number: 1,
             content_hash: "sha256:bb".into(),
             storage_uri: format!("datasets/{dataset_id}/v1.parquet"),
+            row_count: Some(42),
+            parent_version_id: None,
+            steps: vec![],
             created_at: now,
         };
         let dataset = Dataset {
@@ -385,6 +469,62 @@ mod tests {
         assert_eq!(detail.version, version);
         assert_eq!(detail.columns, columns());
         assert_eq!(f.datasets.get(DatasetId::new()).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn add_version_makes_it_current_and_keeps_the_lineage() {
+        let f = fixture().await;
+        let (source, dataset, first) = records(f.project.id);
+        f.datasets
+            .register(&source, &dataset, &first, &columns())
+            .await
+            .unwrap();
+        let second = DatasetVersion {
+            id: DatasetVersionId::new(),
+            version_number: 2,
+            content_hash: "sha256:dd".into(),
+            storage_uri: format!("datasets/{}/v2.parquet", dataset.id),
+            row_count: Some(7),
+            parent_version_id: Some(first.id),
+            steps: vec![Step::Dedupe { columns: vec![] }],
+            ..first.clone()
+        };
+        let one_column = &columns()[..1];
+        f.datasets
+            .add_version(&second, one_column, "sha256:ee")
+            .await
+            .unwrap();
+
+        let detail = f.datasets.get(dataset.id).await.unwrap().unwrap();
+        assert_eq!(detail.version, second);
+        assert_eq!(detail.columns, one_column);
+        assert_eq!(
+            (detail.dataset.row_count, detail.dataset.column_count),
+            (Some(7), 1)
+        );
+        assert_eq!(detail.dataset.schema_hash, "sha256:ee");
+        assert_eq!(
+            f.datasets.versions(dataset.id).await.unwrap(),
+            vec![second.clone(), first]
+        );
+
+        // The same version number again fails, and the current version stays.
+        let again = DatasetVersion {
+            id: DatasetVersionId::new(),
+            ..second.clone()
+        };
+        let err = f
+            .datasets
+            .add_version(&again, one_column, "sha256:ff")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::StorageError);
+        let detail = f.datasets.get(dataset.id).await.unwrap().unwrap();
+        assert_eq!(detail.version, second);
+
+        // A dataset delete removes all its versions.
+        f.datasets.delete(dataset.id).await.unwrap();
+        assert!(f.datasets.versions(dataset.id).await.unwrap().is_empty());
     }
 
     #[tokio::test]

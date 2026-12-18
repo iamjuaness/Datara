@@ -35,6 +35,13 @@ pub trait StorageProvider: Send + Sync {
     /// `VALIDATION_FAILED` if `path` is outside the data folder, else an I/O error code.
     fn delete_directory(&self, path: &Path) -> Result<(), DomainError>;
 
+    /// Removes one file in the data folder. A missing file is not an error.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` if `path` is outside the data folder, else an I/O error code.
+    fn delete_file(&self, path: &Path) -> Result<(), DomainError>;
+
     /// Writes a file so that readers see the old contents or the new contents, never a part.
     ///
     /// # Errors

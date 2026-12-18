@@ -61,9 +61,40 @@ type Job = Omit<typeof job, "status" | "progress" | "message" | "error_code" | "
   result_ref: string | null;
 };
 
+const versions = [
+  {
+    id: "019b2c4e-0000-7000-8000-0000000000v2",
+    version_number: 2,
+    row_count: 1,
+    parent_version_id: "019b2c4e-0000-7000-8000-0000000000v1",
+    steps: [
+      { op: "filter", column: "precio", condition: "greater_or_equal", value: "1" },
+      { op: "select", columns: ["producto"] },
+    ],
+    content_hash: "sha256:dd",
+    created_at: "2026-12-18T11:00:00Z",
+  },
+  {
+    id: "019b2c4e-0000-7000-8000-0000000000v1",
+    version_number: 1,
+    row_count: 2,
+    parent_version_id: null,
+    steps: [],
+    content_hash: "sha256:bb",
+    created_at: "2026-12-18T10:00:00Z",
+  },
+];
+
 type Args = {
   jobId?: string;
-  page?: { offset: number; limit: number; sortColumn: string | null; sortDescending: boolean; search: string | null };
+  page?: {
+    offset: number;
+    limit: number;
+    sortColumn: string | null;
+    sortDescending: boolean;
+    search: string | null;
+    versionId: string | null;
+  };
   path?: string;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
 };
@@ -128,6 +159,8 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
       case "dataset_delete":
         datasets = [];
         return null;
+      case "dataset_versions":
+        return versions;
     }
     },
     { shouldMockEvents: true },
@@ -215,6 +248,26 @@ describe("datasets", () => {
     fireEvent.change(screen.getByLabelText("Search"), { target: { value: " caf " } });
     fireEvent.submit(screen.getByRole("search"));
     await waitFor(() => expect(lastPage()?.search).toBe("caf"));
+  });
+
+  it("lists the versions with their recipe and opens an older version", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const lastPage = () => calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+
+    const card = within((await screen.findByText("Versions")).closest("section") ?? document.body);
+    expect(await card.findByText("Version 2")).toBeInTheDocument();
+    expect(card.getByText("Current")).toBeInTheDocument();
+    expect(card.getByText('Keep the rows where precio is greater than or equal to "1"')).toBeInTheDocument();
+    expect(card.getByText("Keep the columns producto")).toBeInTheDocument();
+    expect(card.getByText(/Made from version 1 with 2 steps/)).toBeInTheDocument();
+    expect(card.getByText("Imported from the source file.")).toBeInTheDocument();
+    await waitFor(() => expect(lastPage()?.versionId).toBeNull());
+
+    fireEvent.click(card.getByRole("button", { name: "Open version 1" }));
+    await waitFor(() => expect(lastPage()).toMatchObject({ offset: 0, versionId: versions[1].id }));
+    expect(card.getByRole("button", { name: "Open version 1" })).toBeDisabled();
+    expect(screen.getByText(/^Version 1 · 2 rows/)).toBeInTheDocument();
   });
 
   it("warns about dependent datasets before a project delete (PR-009)", async () => {

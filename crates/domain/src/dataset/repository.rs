@@ -15,6 +15,22 @@ pub trait DatasetRepository: Send + Sync {
         columns: &[ColumnInfo],
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
+    /// Saves a new version and its schema, then makes it the current version of its dataset.
+    /// The dataset gets the row count, column count and schema hash of the version.
+    /// A version number that already exists is a `STORAGE_ERROR`.
+    fn add_version(
+        &self,
+        version: &DatasetVersion,
+        columns: &[ColumnInfo],
+        schema_hash: &str,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Returns the versions of a dataset. The newest version is first.
+    fn versions(
+        &self,
+        id: DatasetId,
+    ) -> impl Future<Output = Result<Vec<DatasetVersion>, DomainError>> + Send;
+
     /// Returns the datasets of a project. The newest dataset is first.
     fn list(
         &self,
