@@ -90,6 +90,8 @@ pub fn run() {
             commands::datasets::dataset_versions,
             commands::datasets::dataset_apply_recipe,
             commands::datasets::dataset_export,
+            commands::datasets::dataset_profile,
+            commands::datasets::dataset_profile_run,
             commands::jobs::job_get,
             commands::jobs::job_list,
             commands::jobs::job_cancel,

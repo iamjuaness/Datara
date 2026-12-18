@@ -1,0 +1,66 @@
+//! The profile of a dataset version: statistics for each column (spec 11.12).
+
+use serde::{Deserialize, Serialize};
+
+/// The maximum number of columns in a profile. Wider datasets get a profile of their first columns.
+pub const MAX_PROFILE_COLUMNS: usize = 200;
+
+/// The maximum number of frequent values in a column profile.
+pub const TOP_VALUES: usize = 10;
+
+/// The number of bins in the histogram of a numeric column.
+pub const HISTOGRAM_BINS: usize = 20;
+
+/// The statistics of one dataset version. A version does not change, so its profile stays valid.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DatasetProfile {
+    pub row_count: u64,
+    /// The profiles of the first [`MAX_PROFILE_COLUMNS`] columns, in schema order.
+    pub columns: Vec<ColumnProfile>,
+}
+
+/// The statistics of one column. Null values are not in the counts of values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColumnProfile {
+    pub name: String,
+    pub data_type: String,
+    pub null_count: u64,
+    /// The number of different values that are not null.
+    pub distinct_count: u64,
+    /// The smallest value as text. `None` for a column with no values or no order.
+    pub min: Option<String>,
+    /// The largest value as text. `None` for a column with no values or no order.
+    pub max: Option<String>,
+    /// The statistics of a numeric column. `None` for other types.
+    pub numeric: Option<NumericStats>,
+    /// The most frequent values, most frequent first. Equal counts are in value order.
+    pub top_values: Vec<ValueCount>,
+    /// The histogram of a numeric column. Empty for other types and for columns with no values.
+    pub histogram: Vec<HistogramBin>,
+}
+
+/// The statistics of the finite values of a numeric column. A field is `None` if there are no finite values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NumericStats {
+    pub mean: Option<f64>,
+    /// The sample standard deviation. `None` for fewer than two values.
+    pub std: Option<f64>,
+    pub q1: Option<f64>,
+    pub median: Option<f64>,
+    pub q3: Option<f64>,
+}
+
+/// A value and the number of rows that have it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueCount {
+    pub value: String,
+    pub count: u64,
+}
+
+/// The number of values from `start` to `end`. The last bin includes `end`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistogramBin {
+    pub start: f64,
+    pub end: f64,
+    pub count: u64,
+}

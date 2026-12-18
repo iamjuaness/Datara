@@ -185,6 +185,8 @@ mod tests {
                 datasets::dataset_versions,
                 datasets::dataset_apply_recipe,
                 datasets::dataset_export,
+                datasets::dataset_profile,
+                datasets::dataset_profile_run,
                 jobs::job_get,
                 jobs::job_list,
                 jobs::job_cancel
@@ -866,6 +868,61 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_job_saves_the_statistics_of_a_version() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &fixture("sales_small.csv"), csv);
+        let args = json!({ "datasetId": dataset["id"], "versionId": null });
+        assert_eq!(
+            invoke(&app, "dataset_profile", args.clone()).unwrap(),
+            Value::Null
+        );
+
+        let job = invoke(&app, "dataset_profile_run", args.clone()).unwrap();
+        assert_eq!(job["operation"], "dataset.profile");
+        assert_eq!(job["label"], "Profile sales_small version 1");
+        let job = finished(&app, &job);
+        assert_eq!(job["status"], "completed");
+        let versions = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        assert_eq!(job["result_ref"], versions[0]["id"]);
+
+        let profile = invoke(&app, "dataset_profile", args).unwrap();
+        assert_eq!(profile["row_count"], 5);
+        let quantity = &profile["columns"][1];
+        assert_eq!(quantity["name"], "quantity");
+        assert_eq!(quantity["data_type"], "Int64");
+        assert_eq!(quantity["distinct_count"], 5);
+        assert_eq!(
+            (&quantity["min"], &quantity["max"]),
+            (&json!("1"), &json!("10"))
+        );
+        assert_eq!(quantity["numeric"]["median"], 3.0);
+        assert_eq!(quantity["histogram"].as_array().unwrap().len(), 20);
+        assert_eq!(
+            profile["columns"][0]["top_values"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+
+        let err = invoke(
+            &app,
+            "dataset_profile_run",
+            json!({ "datasetId": dataset["id"], "versionId": project_id }),
+        )
+        .unwrap_err();
+        assert_eq!(err["code"], "DATASET_NOT_FOUND");
+    }
+
+    #[test]
     fn join_and_union_read_other_datasets_and_pin_their_version() {
         let app = app();
         let project_id = create_project(&app);
@@ -1020,6 +1077,16 @@ mod tests {
         .unwrap();
         println!("last page: {:?}", start.elapsed());
         assert_eq!(page["rows"].as_array().unwrap().len(), 50);
+
+        // Stage 3 (spec 11.12): the profile of all columns, with an ID column of 1,000,000 values.
+        let start = Instant::now();
+        let args = json!({ "datasetId": dataset["id"], "versionId": null });
+        let job = invoke(&app, "dataset_profile_run", args.clone()).unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        println!("profile: {:?}", start.elapsed());
+        let profile = invoke(&app, "dataset_profile", args).unwrap();
+        assert_eq!(profile["columns"][0]["distinct_count"], 1_000_000);
+        assert_eq!(profile["columns"][1]["distinct_count"], 997);
 
         // Stage 2 (spec 11.11, criterion 9): a recipe preview takes less than 1 s, without search.
         let preview = |steps: Value| {

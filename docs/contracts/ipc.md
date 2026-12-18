@@ -29,6 +29,8 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `dataset_versions` | `{ "datasetId" }` | `Version[]`, newest first. The first version is the current version. |
 | `dataset_apply_recipe` | `{ "datasetId", "steps": Step[] }` | `Job` with the operation `dataset.transform`. The job applies the steps to the current version and saves the result as the new current version. The job result is the version ID. An empty recipe gives `VALIDATION_FAILED` at once. A step that does not match the schema fails the job with `VALIDATION_FAILED`. A failed or cancelled job leaves no new version. |
 | `dataset_export` | `{ "datasetId", "versionId": string \| null, "format": "csv" \| "parquet" \| "xlsx", "path" }` | `Job` with the operation `dataset.export`. The job writes the version to `path`. A `null` `versionId` exports the current version. `path` must be a full path with the extension of the format, or the command gives `VALIDATION_FAILED` at once. An existing file at `path` is replaced only when the export succeeds. XLSX holds a maximum of 1 048 575 rows and 16 384 columns; a bigger version fails the job with `VALIDATION_FAILED`. Numbers and booleans keep their cell type in XLSX; dates are text. Parquet is a copy of the stored file. The job has no result reference. |
+| `dataset_profile` | `{ "datasetId", "versionId": string \| null }` | `Profile`, or `null` if no job made the profile of this version. A `null` `versionId` reads the current version. |
+| `dataset_profile_run` | `{ "datasetId", "versionId": string \| null }` | `Job` with the operation `dataset.profile`. The job computes the profile of the version and saves it. It replaces an older profile of the same version. The job result is the version ID. A failed or cancelled job saves no profile. |
 | `job_get` | `{ "jobId" }` | `Job` |
 | `job_list` | `{ "projectId" }` | `Job[]`, the newest 50, newest first |
 | `job_cancel` | `{ "jobId" }` | `null`. A pending job stops at once. A running job stops at its next step and removes its partial results. `VALIDATION_FAILED` for a finished job. |
@@ -64,6 +66,15 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 A recipe has a maximum of 50 steps. A bad step gives `VALIDATION_FAILED` with the step number, for example "Step 2: the column `price` does not exist.".
 
 `Version` is `{ "id", "version_number", "row_count", "parent_version_id", "steps", "content_hash", "created_at" }`. An imported version has no parent and no steps. A recipe version keeps the recipe that made it from its parent.
+
+`Profile` is `{ "row_count", "columns": ColumnProfile[] }`, for the first 200 columns in file order. `ColumnProfile` has these fields:
+
+- `name`, `data_type`.
+- `null_count`, and `distinct_count`: the number of different values that are not null.
+- `min`, `max`: text, or `null` for a column with no values or no order. Numbers, dates, text and booleans have an order.
+- `numeric`: `{ "mean", "std", "q1", "median", "q3" }` for a number column, else `null`. NaN and infinity are not in these values. A field is `null` if there are no finite values. `std` is the sample standard deviation.
+- `top_values`: `[{ "value", "count" }]`, the 10 most frequent values that are not null. Equal counts are in value order.
+- `histogram`: `[{ "start", "end", "count" }]`, 20 bins of equal width for a number column. A column with one value has one bin. Other columns have none.
 
 `DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.

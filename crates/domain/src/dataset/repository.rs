@@ -1,6 +1,6 @@
-use datara_shared::ids::{DatasetId, ProjectId};
+use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 
-use super::{DataSource, Dataset, DatasetDetail, DatasetVersion};
+use super::{DataSource, Dataset, DatasetDetail, DatasetProfile, DatasetVersion};
 use crate::error::DomainError;
 use crate::import::ColumnInfo;
 
@@ -42,6 +42,19 @@ pub trait DatasetRepository: Send + Sync {
         &self,
         id: DatasetId,
     ) -> impl Future<Output = Result<Option<DatasetDetail>, DomainError>> + Send;
+
+    /// Returns the saved profile of a version, or `None` if there is no profile.
+    fn profile(
+        &self,
+        version_id: DatasetVersionId,
+    ) -> impl Future<Output = Result<Option<DatasetProfile>, DomainError>> + Send;
+
+    /// Saves the profile of a version. It replaces an older profile of the same version.
+    fn save_profile(
+        &self,
+        version_id: DatasetVersionId,
+        profile: &DatasetProfile,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     /// Deletes a dataset with its versions and schema. Deletes its source record
     /// if no other dataset uses it. Returns `DATASET_NOT_FOUND` if it does not exist.
