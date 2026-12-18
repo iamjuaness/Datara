@@ -20,12 +20,15 @@ allow = [
   "CC0-1.0",
 ]
 confidence-threshold = 0.9
+unused-allowed-license = "allow"
 # Our crates are proprietary. Set `publish = false` in each crate so this rule ignores them.
 private = { ignore = true }
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Internal path dependencies have no version. They are not published.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
