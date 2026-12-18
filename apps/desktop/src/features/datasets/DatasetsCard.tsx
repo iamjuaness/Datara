@@ -3,7 +3,7 @@ import { Table2, Upload } from "lucide-react";
 import { useState } from "react";
 import { Button, Card } from "../../components/ui";
 import { useDatasets } from "./api";
-import { ImportCsvDialog } from "./ImportCsvDialog";
+import { ImportDialog } from "./ImportDialog";
 
 export function DatasetsCard({ projectId }: { projectId: string }) {
   const datasets = useDatasets(projectId);
@@ -13,7 +13,7 @@ export function DatasetsCard({ projectId }: { projectId: string }) {
     const selected = await open({
       multiple: false,
       directory: false,
-      filters: [{ name: "CSV or TSV", extensions: ["csv", "tsv"] }],
+      filters: [{ name: "Data files", extensions: ["csv", "tsv", "xlsx", "xls"] }],
     });
     setPath(selected);
   }
@@ -27,7 +27,7 @@ export function DatasetsCard({ projectId }: { projectId: string }) {
         <div>
           <Button variant="secondary" onClick={() => void selectFile()}>
             <Upload size={14} aria-hidden />
-            Import CSV
+            Import file
           </Button>
         </div>
         {datasets.isError && (
@@ -36,7 +36,7 @@ export function DatasetsCard({ projectId }: { projectId: string }) {
           </p>
         )}
         {datasets.isSuccess && datasets.data.length === 0 && (
-          <p className="text-text-muted">No datasets yet. Import a CSV file to start.</p>
+          <p className="text-text-muted">No datasets yet. Import a CSV or Excel file to start.</p>
         )}
         {datasets.isSuccess && datasets.data.length > 0 && (
           <ul className="-mx-2 flex flex-col">
@@ -52,7 +52,7 @@ export function DatasetsCard({ projectId }: { projectId: string }) {
           </ul>
         )}
       </div>
-      <ImportCsvDialog projectId={projectId} path={path} onClose={() => setPath(null)} />
+      <ImportDialog projectId={projectId} path={path} onClose={() => setPath(null)} />
     </Card>
   );
 }

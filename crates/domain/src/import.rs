@@ -50,21 +50,41 @@ pub struct ImportSummary {
     pub schema_hash: String,
 }
 
+/// The options to read one sheet of a workbook (XLSX or XLS).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExcelOptions {
+    pub sheet: String,
+    pub has_header: bool,
+}
+
+/// The options for one file format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadOptions {
+    Csv(CsvOptions),
+    Excel(ExcelOptions),
+}
+
 /// Reads tabular files. The implementation runs the file work outside the async runtime.
 pub trait TabularReader: Send + Sync {
-    /// Reads the first `max_rows` rows of a CSV file.
-    fn preview_csv(
+    /// Returns the sheet names of a workbook, in workbook order.
+    fn sheet_names(
         &self,
         path: &Path,
-        options: &CsvOptions,
+    ) -> impl Future<Output = Result<Vec<String>, DomainError>> + Send;
+
+    /// Reads the first `max_rows` data rows of a file.
+    fn preview(
+        &self,
+        path: &Path,
+        options: &ReadOptions,
         max_rows: usize,
     ) -> impl Future<Output = Result<TablePreview, DomainError>> + Send;
 
-    /// Reads a whole CSV file and writes it to `target` as Parquet. Creates the folder of `target`.
-    fn csv_to_parquet(
+    /// Reads a whole file and writes it to `target` as Parquet. Creates the folder of `target`.
+    fn to_parquet(
         &self,
         source: &Path,
-        options: &CsvOptions,
+        options: &ReadOptions,
         target: &Path,
     ) -> impl Future<Output = Result<ImportSummary, DomainError>> + Send;
 }

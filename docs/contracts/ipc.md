@@ -19,13 +19,17 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `project_get` | `{ "projectId" }` | `Project` |
 | `project_update` | `{ "projectId", "input": ProjectInput }` | `Project` |
 | `project_delete` | `{ "projectId" }` | `null` |
-| `import_preview_csv` | `{ "path", "options": CsvOptions }` | `Preview`, first 100 rows |
-| `import_csv` | `{ "projectId", "path", "options": CsvOptions }` | `Dataset` |
+| `import_list_sheets` | `{ "path" }` | `string[]`, sheet names of an XLSX or XLS file |
+| `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
+| `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Dataset` |
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
-`CsvOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[] }`. A `null` delimiter uses a comma for `.csv` and a tab for `.tsv`.
+`ImportOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[], "sheetName": string | null }`.
+The file extension selects the format: `.csv`, `.tsv`, `.xlsx` or `.xls`. The backend ignores the options of the other format.
+A `null` delimiter uses a comma for `.csv` and a tab for `.tsv`. A `null` sheet name reads the first sheet.
+In a workbook, empty cells and Excel errors are null, and dates are ISO 8601 text.
 `Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.
 `Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.
