@@ -126,6 +126,7 @@ pub async fn import_dataset(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -183,6 +184,7 @@ mod tests {
                 datasets::dataset_delete,
                 datasets::dataset_versions,
                 datasets::dataset_apply_recipe,
+                datasets::dataset_export,
                 jobs::job_get,
                 jobs::job_list,
                 jobs::job_cancel
@@ -802,6 +804,65 @@ mod tests {
         )
         .unwrap();
         assert!(!dataset_dir.exists());
+    }
+
+    #[test]
+    fn export_writes_a_version_in_each_format() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &fixture("sales_small.csv"), csv);
+        let filter = json!([{ "op": "filter", "column": "quantity", "condition": "greater_or_equal", "value": "3" }]);
+        let job = invoke(
+            &app,
+            "dataset_apply_recipe",
+            json!({ "datasetId": dataset["id"], "steps": filter }),
+        )
+        .unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        let versions = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        let export = |version: &Value, format: &str, path: &Path| {
+            invoke(
+                &app,
+                "dataset_export",
+                json!({ "datasetId": dataset["id"], "versionId": version, "format": format, "path": path }),
+            )
+        };
+
+        // The current version has 3 rows. Version 1 has 5 rows.
+        let current = app.data.path().join("current.csv");
+        let job = export(&Value::Null, "csv", &current).unwrap();
+        assert_eq!(job["operation"], "dataset.export");
+        assert_eq!(job["label"], "Export sales_small version 2 as CSV");
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        assert_eq!(fs::read_to_string(&current).unwrap().lines().count(), 4);
+
+        let first = app.data.path().join("first.XLSX");
+        let job = export(&versions[1]["id"], "xlsx", &first).unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        assert!(fs::metadata(&first).unwrap().len() > 0);
+
+        let parquet = app.data.path().join("first.parquet");
+        let job = export(&versions[1]["id"], "parquet", &parquet).unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        assert!(fs::metadata(&parquet).unwrap().len() > 0);
+
+        let err = export(&Value::Null, "csv", &app.data.path().join("wrong.xlsx")).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+        assert_eq!(
+            err["message"],
+            "Select a full file path that ends with .csv."
+        );
+        let err = export(&Value::Null, "csv", Path::new("relative.csv")).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+        let err = export(&json!(project_id), "csv", &current).unwrap_err();
+        assert_eq!(err["code"], "DATASET_NOT_FOUND");
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! [`TabularReader`] with Polars. CSV files go through the Polars CSV reader, workbooks through [`crate::excel`].
 
 mod explorer;
+mod export;
 mod transform;
 
 pub use explorer::PolarsDatasetReader;

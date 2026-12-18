@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::path::Path;
 
 use datara_domain::dataset::transform::{Step, StepInputs};
-use datara_domain::dataset::{DatasetReader, PageRequest, TablePage};
+use datara_domain::dataset::{DatasetReader, ExportFormat, PageRequest, TablePage};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::ImportSummary;
 use polars::prelude::*;
@@ -41,6 +41,16 @@ impl DatasetReader for PolarsDatasetReader {
             target.to_owned(),
         );
         run_blocking(move || write_version(&source, &steps, &inputs, &target)).await
+    }
+
+    async fn export(
+        &self,
+        source: &Path,
+        format: ExportFormat,
+        target: &Path,
+    ) -> Result<u64, DomainError> {
+        let (source, target) = (source.to_owned(), target.to_owned());
+        run_blocking(move || super::export::export(&source, format, &target)).await
     }
 }
 

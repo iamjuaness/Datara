@@ -1844,7 +1844,8 @@ Objetivo: transformar datasets sin modificar los archivos originales. Cada trans
 \- La versión importada se guarda en \`v1.parquet\`. Cada versión nueva se guarda en \`<versionId>.parquet\`: dos jobs del mismo dataset nunca escriben el mismo archivo.\
 \- La versión nueva es la versión actual. Las versiones anteriores no cambian.\
 \- Una agregación (group-by) es un paso de receta. Su resultado es una versión nueva del mismo dataset, con su linaje.\
-\- Join y union son pasos de receta que leen otro dataset del mismo proyecto. La receta guardada fija la versión que leyó.
+\- Join y union son pasos de receta que leen otro dataset del mismo proyecto. La receta guardada fija la versión que leyó.\
+\- Una exportación es un job. Escribe la versión en el archivo que elige el usuario. Un fallo no cambia un archivo existente.
 
 \*\*Criterios de aceptación\*\*
 
