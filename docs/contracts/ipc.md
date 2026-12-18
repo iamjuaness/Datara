@@ -27,7 +27,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 
 - `code` is a stable value of `ErrorCode` (`crates/domain/src/error.rs`). Do not rename a code.
 - `message` is safe to show to the user. For `INTERNAL_ERROR`, the message is always "An internal error occurred."
-- `trace_id` is a UUID v7. Use it to find the error in the logs.
+- `trace_id` is a UUID v7. The backend logs each error with its `trace_id`. Read `docs/development/logging.md`.
 - Paths, credentials and backtraces never go to the frontend.
 - The frontend converts an unknown error or an invalid response into `INTERNAL_ERROR`.
 

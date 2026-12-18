@@ -21,6 +21,9 @@ datara-shared.workspace = true
 serde.workspace = true
 # Keep the major.minor of `tauri` equal to `@tauri-apps/api` in package.json.
 tauri.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

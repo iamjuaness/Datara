@@ -2,6 +2,7 @@
 
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_shared::ids::TraceId;
+use datara_shared::redact::redact_home;
 use serde::Serialize;
 
 /// The message for internal errors. Internal details never go to the frontend.
@@ -16,16 +17,25 @@ pub struct IpcError {
 }
 
 impl From<DomainError> for IpcError {
+    /// Logs the full error with a new `trace_id`, then keeps only the safe part for the frontend.
     fn from(err: DomainError) -> Self {
-        // shortcut: the trace_id is not logged yet. Log it with the error in S0.5.
-        let message = match err.code() {
-            ErrorCode::InternalError => INTERNAL_MESSAGE.to_owned(),
-            _ => err.message().to_owned(),
+        let trace_id = TraceId::new();
+        let code = err.code();
+        let logged = redact_home(err.message(), std::env::home_dir().as_deref());
+        let message = match code {
+            ErrorCode::InternalError => {
+                tracing::error!(%trace_id, ?code, detail = %logged, "IPC command failed");
+                INTERNAL_MESSAGE.to_owned()
+            }
+            _ => {
+                tracing::warn!(%trace_id, ?code, detail = %logged, "IPC command failed");
+                err.message().to_owned()
+            }
         };
         Self {
-            code: err.code(),
+            code,
             message,
-            trace_id: TraceId::new(),
+            trace_id,
         }
     }
 }
@@ -48,6 +58,38 @@ mod tests {
         );
         assert_eq!(json["trace_id"], err.trace_id.to_string());
         assert_eq!(json.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn logs_the_error_with_its_trace_id() {
+        let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || TestWriter(writer.clone()))
+            .finish();
+
+        let err = tracing::subscriber::with_default(subscriber, || {
+            IpcError::from(DomainError::new(ErrorCode::StorageError, "disk is full"))
+        });
+
+        let output = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+        assert!(output.contains(&err.trace_id.to_string()));
+        assert!(output.contains("StorageError"));
+        assert!(output.contains("disk is full"));
+    }
+
+    struct TestWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for TestWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     #[test]
