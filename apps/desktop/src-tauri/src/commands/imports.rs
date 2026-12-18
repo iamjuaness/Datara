@@ -1020,5 +1020,55 @@ mod tests {
         .unwrap();
         println!("last page: {:?}", start.elapsed());
         assert_eq!(page["rows"].as_array().unwrap().len(), 50);
+
+        // Stage 2 (spec 11.11, criterion 9): a recipe preview takes less than 1 s, without search.
+        let preview = |steps: Value| {
+            let start = Instant::now();
+            let page = invoke(
+                &app,
+                "dataset_preview",
+                json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 50, "steps": steps } }),
+            )
+            .unwrap();
+            (page, start.elapsed())
+        };
+        let (page, time) = preview(json!([
+            { "op": "filter", "column": "quantity", "condition": "greater_or_equal", "value": "10" },
+            { "op": "cast", "column": "price", "to": "String" },
+            { "op": "sort", "column": "id", "descending": true },
+            { "op": "select", "columns": ["id", "product", "price"] }
+        ]));
+        println!("recipe preview: {time:?}");
+        assert_eq!(page["total_rows"], 800_000);
+        assert!(time.as_secs_f64() < 1.0, "recipe preview took {time:?}");
+        let (page, time) = preview(json!([{ "op": "aggregate", "by": ["product"],
+            "aggregations": [{ "function": "count" }, { "function": "mean", "column": "price" }] }]));
+        println!("aggregate preview: {time:?}");
+        assert_eq!(page["total_rows"], 997);
+        assert!(time.as_secs_f64() < 1.0, "aggregate preview took {time:?}");
+
+        let start = Instant::now();
+        let filter =
+            json!([{ "op": "filter", "column": "quantity", "condition": "less", "value": "5" }]);
+        let job = invoke(
+            &app,
+            "dataset_apply_recipe",
+            json!({ "datasetId": dataset["id"], "steps": filter }),
+        )
+        .unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        println!("apply recipe: {:?}", start.elapsed());
+
+        let start = Instant::now();
+        let csv = app.data.path().join("export.csv");
+        let job = invoke(
+            &app,
+            "dataset_export",
+            json!({ "datasetId": dataset["id"], "versionId": null, "format": "csv", "path": csv }),
+        )
+        .unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        println!("export 100,000 rows to CSV: {:?}", start.elapsed());
+        assert_eq!(fs::read_to_string(&csv).unwrap().lines().count(), 100_001);
     }
 }
