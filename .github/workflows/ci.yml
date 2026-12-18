@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: rust
+    runs-on: windows-latest
+    # shortcut: steps skip until the Cargo workspace exists, remove the guards in S0.2.
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detect the Cargo workspace
+        id: ws
+        shell: bash
+        run: echo "exists=$([ -f Cargo.toml ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Install the pinned toolchain
+        if: steps.ws.outputs.exists == 'true'
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ws.outputs.exists == 'true'
+      - if: steps.ws.outputs.exists == 'true'
+        run: cargo fmt --all --check
+      - if: steps.ws.outputs.exists == 'true'
+        run: cargo check --workspace --all-targets --locked
+      - if: steps.ws.outputs.exists == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: steps.ws.outputs.exists == 'true'
+        run: cargo test --workspace --locked
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install with the lockfile
+        run: pnpm install --frozen-lockfile
+      - run: pnpm -r --if-present run typecheck
+      - run: pnpm -r --if-present run lint
+      - run: pnpm -r --if-present run test
+      - run: pnpm -r --if-present run build
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Audit npm dependencies
+        run: pnpm audit --audit-level high
+      - name: Check Rust dependencies
+        if: hashFiles('Cargo.toml') != ''
+        uses: EmbarkStudios/cargo-deny-action@v2
