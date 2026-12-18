@@ -1,5 +1,6 @@
 import { Button, Card } from "../../components/ui";
-import { useVersions, type Step, type Version } from "./api";
+import { useVersions, type Version } from "./api";
+import { describe } from "./steps";
 
 /** Lists the versions of a dataset with their lineage (spec 11.11). The first version is the current version. */
 export function VersionsCard({
@@ -69,36 +70,6 @@ export function VersionsCard({
       </ol>
     </Card>
   );
-}
-
-const CONDITIONS: Record<string, string> = {
-  equals: "is",
-  not_equals: "is not",
-  greater: "is greater than",
-  greater_or_equal: "is greater than or equal to",
-  less: "is less than",
-  less_or_equal: "is less than or equal to",
-  contains: "contains",
-};
-
-/** One line of text for a step. */
-function describe(step: Step): string {
-  switch (step.op) {
-    case "select":
-      return `Keep the columns ${step.columns.join(", ")}`;
-    case "rename":
-      return `Rename ${step.from} to ${step.to}`;
-    case "cast":
-      return `Change the type of ${step.column} to ${step.to}`;
-    case "filter":
-      if (step.condition === "is_null") return `Keep the rows where ${step.column} is null`;
-      if (step.condition === "is_not_null") return `Keep the rows where ${step.column} is not null`;
-      return `Keep the rows where ${step.column} ${CONDITIONS[step.condition]} "${step.value ?? ""}"`;
-    case "sort":
-      return `Sort by ${step.column}${step.descending ? ", descending" : ""}`;
-    case "dedupe":
-      return step.columns.length ? `Remove duplicate rows by ${step.columns.join(", ")}` : "Remove duplicate rows";
-  }
 }
 
 function formatDate(value: string): string {

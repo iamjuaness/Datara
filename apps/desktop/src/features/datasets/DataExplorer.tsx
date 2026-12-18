@@ -1,15 +1,26 @@
 import { ArrowDown, ArrowUp, Search } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button, Card, TextField } from "../../components/ui";
-import { useDatasetPage, type DatasetDetail, type PageRequest, type Version } from "./api";
+import { useDatasetPage, type DatasetDetail, type PageRequest, type Step, type Version } from "./api";
 
 const PAGE_SIZES = [25, 50, 100];
 
 /**
  * Shows one page of a dataset version with sort, text search and paging (spec 11.6).
- * With no `version`, it shows the current version.
+ * With no `version`, it shows the current version. With `steps`, it shows the result of the recipe.
  */
-export function DataExplorer({ dataset, version }: { dataset: DatasetDetail; version?: Version }) {
+export function DataExplorer({
+  dataset,
+  version,
+  steps = [],
+  onColumns,
+}: {
+  dataset: DatasetDetail;
+  version?: Version;
+  steps?: Step[];
+  /** Receives the column names of each page, after the steps. */
+  onColumns?: (columns: string[]) => void;
+}) {
   const [request, setRequest] = useState<PageRequest>({
     offset: 0,
     limit: 50,
@@ -21,7 +32,11 @@ export function DataExplorer({ dataset, version }: { dataset: DatasetDetail; ver
   const rowCount = version ? version.row_count : dataset.row_count;
   const versionNumber = version?.version_number ?? dataset.version_number;
   const [searchText, setSearchText] = useState("");
-  const page = useDatasetPage(dataset.id, request);
+  const page = useDatasetPage(dataset.id, { ...request, steps });
+  const columnNames = page.data?.columns.map((c) => c.name).join("\n");
+  useEffect(() => {
+    if (columnNames !== undefined) onColumns?.(columnNames ? columnNames.split("\n") : []);
+  }, [columnNames, onColumns]);
   const total = page.data?.total_rows ?? 0;
   const shownColumns = page.data?.columns.length ?? 0;
 
@@ -42,7 +57,14 @@ export function DataExplorer({ dataset, version }: { dataset: DatasetDetail; ver
   }
 
   return (
-    <Card title="Data" description={`Version ${versionNumber} · ${rowCount?.toLocaleString() ?? "?"} rows`}>
+    <Card
+      title="Data"
+      description={
+        steps.length
+          ? `Preview of version ${versionNumber} with ${steps.length} recipe ${steps.length === 1 ? "step" : "steps"}`
+          : `Version ${versionNumber} · ${rowCount?.toLocaleString() ?? "?"} rows`
+      }
+    >
       <div className="flex flex-col gap-3">
         <form onSubmit={search} className="flex items-end gap-2" role="search">
           <div className="w-72">
@@ -110,7 +132,7 @@ export function DataExplorer({ dataset, version }: { dataset: DatasetDetail; ver
               {page.data.rows.length === 0 && <p className="p-3 text-text-muted">No rows match the search.</p>}
             </div>
 
-            {!version && shownColumns < dataset.column_count && (
+            {!version && !steps.length && shownColumns < dataset.column_count && (
               <p className="text-xs text-text-muted">
                 Showing the first {shownColumns} of {dataset.column_count} columns.
               </p>

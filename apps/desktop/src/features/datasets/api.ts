@@ -93,6 +93,8 @@ export type PageRequest = {
   search: string | null;
   /** `null` reads the current version. */
   versionId: string | null;
+  /** A recipe to preview. The stored file does not change. */
+  steps?: Step[];
 };
 export type DatasetDetail = z.infer<typeof datasetDetailSchema>;
 export type Preview = z.infer<typeof previewSchema>;
@@ -146,6 +148,17 @@ export function useVersions(datasetId: string) {
     queryKey: ["datasets", datasetId, "versions"],
     queryFn: () => invokeCommand("dataset_versions", z.array(versionSchema), { datasetId }),
     retry: false,
+  });
+}
+
+/** Starts a job that saves the result of a recipe as a new version. */
+export function useApplyRecipe(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ datasetId, steps }: { datasetId: string; steps: Step[] }) =>
+      invokeCommand("dataset_apply_recipe", jobSchema, { datasetId, steps }),
+    // The job events refresh the dataset when the job completes.
+    onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });
 }
 

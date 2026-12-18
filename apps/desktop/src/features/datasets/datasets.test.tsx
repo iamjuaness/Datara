@@ -94,7 +94,9 @@ type Args = {
     sortDescending: boolean;
     search: string | null;
     versionId: string | null;
+    steps?: unknown[];
   };
+  steps?: unknown[];
   path?: string;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
 };
@@ -161,6 +163,9 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
         return null;
       case "dataset_versions":
         return versions;
+      case "dataset_apply_recipe":
+        jobs = [{ ...job, operation: "dataset.transform", label: "Transform ventas", status: "running", progress: 0.1, message: "Applying the recipe" }];
+        return jobs[0];
     }
     },
     { shouldMockEvents: true },
@@ -268,6 +273,42 @@ describe("datasets", () => {
     await waitFor(() => expect(lastPage()).toMatchObject({ offset: 0, versionId: versions[1].id }));
     expect(card.getByRole("button", { name: "Open version 1" })).toBeDisabled();
     expect(screen.getByText(/^Version 1 · 2 rows/)).toBeInTheDocument();
+  });
+
+  it("builds a recipe with a live preview and applies it as a job", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const lastPage = () => calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+    const form = within(await screen.findByRole("form", { name: "Add a step" }));
+    await waitFor(() => expect(form.getByLabelText("Column")).toHaveValue("producto"));
+
+    // A filter without a value is not added.
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Enter a value.");
+
+    fireEvent.change(form.getByLabelText("Column"), { target: { value: "precio" } });
+    fireEvent.change(form.getByLabelText("Condition"), { target: { value: "greater" } });
+    fireEvent.change(form.getByLabelText("Value"), { target: { value: "1" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    const filter = { op: "filter", column: "precio", condition: "greater", value: "1" };
+    await waitFor(() => expect(lastPage()?.steps).toEqual([filter]));
+    expect(screen.getByText('Keep the rows where precio is greater than "1"')).toBeInTheDocument();
+    expect(screen.getByText("Preview of version 1 with 1 recipe step")).toBeInTheDocument();
+
+    fireEvent.change(form.getByLabelText("Step"), { target: { value: "sort" } });
+    fireEvent.click(form.getByLabelText("Descending"));
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    const sort = { op: "sort", column: "precio", descending: true };
+    await waitFor(() => expect(lastPage()?.steps).toEqual([filter, sort]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove step 1" }));
+    await waitFor(() => expect(lastPage()?.steps).toEqual([sort]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply as new version" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "dataset_apply_recipe")?.args.steps).toEqual([sort]));
+    expect(await screen.findByRole("status")).toHaveTextContent("The recipe runs in a job.");
+    expect(await screen.findByText("Transform ventas")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Recipe steps" })).not.toBeInTheDocument();
   });
 
   it("warns about dependent datasets before a project delete (PR-009)", async () => {
