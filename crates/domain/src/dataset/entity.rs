@@ -1,6 +1,7 @@
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
 use jiff::Timestamp;
 
+use crate::dataset::transform::Step;
 use crate::import::ColumnInfo;
 
 /// The format of a data source. The text form goes to storage, for example `local.csv`.
@@ -71,6 +72,11 @@ pub struct DatasetVersion {
     pub content_hash: String,
     /// The path of the Parquet file, relative to the project folder, with `/` separators.
     pub storage_uri: String,
+    pub row_count: Option<u64>,
+    /// The version that the recipe read. An imported version has no parent.
+    pub parent_version_id: Option<DatasetVersionId>,
+    /// The recipe that made this version from its parent. An imported version has no steps.
+    pub steps: Vec<Step>,
     pub created_at: Timestamp,
 }
 

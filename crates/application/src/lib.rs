@@ -5,7 +5,29 @@ pub mod imports;
 pub mod jobs;
 pub mod projects;
 
+use std::path::Path;
+
+use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::storage::StorageProvider;
 use jiff::Timestamp;
+
+/// Calculates the hash of a file on the blocking thread pool.
+async fn hash<S: StorageProvider + Clone + 'static>(
+    storage: &S,
+    path: &Path,
+) -> Result<String, DomainError> {
+    let storage = storage.clone();
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || storage.calculate_hash(&path))
+        .await
+        .map_err(|e| {
+            DomainError::new(
+                ErrorCode::InternalError,
+                "The file hash could not be calculated.",
+            )
+            .with_detail(e.to_string())
+        })?
+}
 
 /// The current time in microseconds, the precision that storage keeps.
 /// A value that a command returns is then equal to the value that a later read returns.

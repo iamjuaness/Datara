@@ -1,11 +1,19 @@
-//! Dataset use cases: list, get, delete (spec 11.4) and read pages (spec 11.6).
+//! Dataset use cases: list, get, delete (spec 11.4), read pages (spec 11.6)
+//! and apply recipes as new versions (spec 11.11).
 
+use datara_domain::dataset::transform::{self, Step};
 use datara_domain::dataset::{
-    Dataset, DatasetDetail, DatasetReader, DatasetRepository, PageRequest, TablePage,
+    Dataset, DatasetDetail, DatasetReader, DatasetRepository, DatasetVersion, PageRequest,
+    TablePage,
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::storage::StorageProvider;
-use datara_shared::ids::{DatasetId, ProjectId};
+use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
+
+use crate::jobs::JobContext;
+
+/// The job operation of a recipe that makes a new version.
+pub const TRANSFORM_OPERATION: &str = "dataset.transform";
 
 /// The maximum number of rows in one page.
 pub const MAX_PAGE_ROWS: u32 = 500;
@@ -31,14 +39,17 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         }
     }
 
-    /// Reads one page of the current version of a dataset. The UI never receives the full dataset.
+    /// Reads one page of a dataset version. `None` reads the current version.
+    /// The UI never receives the full dataset.
     ///
     /// # Errors
     ///
-    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` for a bad limit, sort column or recipe, or `STORAGE_ERROR`.
+    /// `DATASET_NOT_FOUND` for an unknown dataset or version, `VALIDATION_FAILED` for a bad
+    /// limit, sort column or recipe, or `STORAGE_ERROR`.
     pub async fn page(
         &self,
         id: DatasetId,
+        version: Option<DatasetVersionId>,
         request: &PageRequest,
     ) -> Result<TablePage, DomainError> {
         if !(1..=MAX_PAGE_ROWS).contains(&request.limit) {
@@ -47,13 +58,120 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
                 format!("The page size must be from 1 to {MAX_PAGE_ROWS} rows."),
             ));
         }
-        datara_domain::dataset::transform::validate(&request.steps)?;
+        transform::validate(&request.steps)?;
         let detail = self.get(id).await?;
+        let storage_uri = match version {
+            None => detail.version.storage_uri,
+            Some(version) => {
+                self.versions(id)
+                    .await?
+                    .into_iter()
+                    .find(|v| v.id == version)
+                    .ok_or_else(|| {
+                        DomainError::new(ErrorCode::DatasetNotFound, "The version does not exist.")
+                    })?
+                    .storage_uri
+            }
+        };
         let path = self
             .storage
             .project_root(detail.dataset.project_id)
-            .join(&detail.version.storage_uri);
+            .join(storage_uri);
         self.reader.page(&path, request, MAX_PAGE_COLUMNS).await
+    }
+
+    /// Returns the versions of a dataset, newest first.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND` or `STORAGE_ERROR`.
+    pub async fn versions(&self, id: DatasetId) -> Result<Vec<DatasetVersion>, DomainError> {
+        self.get(id).await?;
+        self.datasets.versions(id).await
+    }
+
+    /// Checks a recipe before its job starts. The recipe applies to the current version.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for an empty or bad recipe, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
+    pub async fn prepare_recipe(
+        &self,
+        id: DatasetId,
+        steps: Vec<Step>,
+    ) -> Result<PreparedRecipe, DomainError> {
+        if steps.is_empty() {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Add one or more steps to the recipe.",
+            ));
+        }
+        transform::validate(&steps)?;
+        Ok(PreparedRecipe {
+            detail: self.get(id).await?,
+            steps,
+        })
+    }
+
+    /// Applies a recipe to its parent version and saves the result as the new current version.
+    /// Runs in a job. A failed or cancelled job leaves no new file and no new record.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a step that does not match the schema, `JOB_CANCELLED`, or a storage error code.
+    pub async fn apply_recipe(
+        &self,
+        request: PreparedRecipe,
+        job: &JobContext,
+    ) -> Result<DatasetVersion, DomainError>
+    where
+        S: Clone + 'static,
+    {
+        let PreparedRecipe { detail, steps } = request;
+        let dataset_id = detail.dataset.id;
+        let root = self.storage.project_root(detail.dataset.project_id);
+        job.report(0.0, "Reading the dataset versions");
+        let number = self
+            .datasets
+            .versions(dataset_id)
+            .await?
+            .first()
+            .map_or(1, |v| v.version_number + 1);
+        job.check_cancelled()?;
+
+        job.report(0.1, "Applying the recipe");
+        let id = DatasetVersionId::new();
+        // The file name uses the version ID: two jobs on one dataset never write the same file.
+        let storage_uri = format!("datasets/{dataset_id}/{id}.parquet");
+        let target = root.join(&storage_uri);
+        let source = root.join(&detail.version.storage_uri);
+        let summary = self.reader.write_version(&source, &steps, &target).await?;
+        let result = async {
+            job.check_cancelled()?;
+            job.report(0.8, "Checking the result");
+            let version = DatasetVersion {
+                id,
+                dataset_id,
+                version_number: number,
+                content_hash: crate::hash(&self.storage, &target).await?,
+                storage_uri,
+                row_count: Some(summary.row_count),
+                parent_version_id: Some(detail.version.id),
+                steps,
+                created_at: crate::now(),
+            };
+            job.check_cancelled()?;
+            job.report(0.9, "Saving the version");
+            self.datasets
+                .add_version(&version, &summary.columns, &summary.schema_hash)
+                .await?;
+            Ok(version)
+        }
+        .await;
+        if result.is_err() {
+            let _ = self.storage.delete_file(&target);
+        }
+        result
     }
 
     /// Returns the datasets of a project, newest first.
@@ -99,5 +217,24 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             )
             .with_detail(detail)
         })
+    }
+}
+
+/// A recipe that [`DatasetService::prepare_recipe`] checked.
+#[derive(Debug, Clone)]
+pub struct PreparedRecipe {
+    detail: DatasetDetail,
+    steps: Vec<Step>,
+}
+
+impl PreparedRecipe {
+    #[must_use]
+    pub fn project_id(&self) -> ProjectId {
+        self.detail.dataset.project_id
+    }
+
+    #[must_use]
+    pub fn dataset_name(&self) -> &str {
+        &self.detail.dataset.name
     }
 }

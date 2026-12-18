@@ -1,13 +1,15 @@
 //! Reads pages of a stored Parquet dataset with Polars lazy scans (spec 11.6).
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::path::Path;
 
+use datara_domain::dataset::transform::Step;
 use datara_domain::dataset::{DatasetReader, PageRequest, TablePage};
 use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::import::ImportSummary;
 use polars::prelude::*;
 
-use super::{columns, rows, run_blocking, transform};
+use super::{columns, rows, run_blocking, schema_hash, transform, write_parquet};
 
 /// Reads pages of Parquet files. The scan reads only the rows and columns that it needs.
 #[derive(Debug, Clone, Copy, Default)]
@@ -24,6 +26,67 @@ impl DatasetReader for PolarsDatasetReader {
         let request = request.clone();
         run_blocking(move || read_page(&path, &request, max_columns)).await
     }
+
+    async fn write_version(
+        &self,
+        source: &Path,
+        steps: &[Step],
+        target: &Path,
+    ) -> Result<ImportSummary, DomainError> {
+        let (source, steps, target) = (source.to_owned(), steps.to_vec(), target.to_owned());
+        run_blocking(move || write_version(&source, &steps, &target)).await
+    }
+}
+
+fn write_version(
+    source: &Path,
+    steps: &[Step],
+    target: &Path,
+) -> Result<ImportSummary, DomainError> {
+    let frame = transform::apply(scan(source)?, steps)?;
+    // shortcut: the result is in memory before the write. Use a streaming sink if versions get bigger than memory.
+    let mut df = frame
+        .collect()
+        .map_err(|e| read_error(source, &e.to_string()))?;
+    // Write a temporary file, then rename it: a failed write leaves no file at `target`.
+    let partial = target.with_extension("parquet.partial");
+    let written = write_parquet(&mut df, &partial).and_then(|()| {
+        fs::rename(&partial, target).map_err(|e| {
+            DomainError::new(
+                ErrorCode::StorageError,
+                "The dataset file could not be saved.",
+            )
+            .with_detail(format!("{}: {e}", target.display()))
+        })
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    written?;
+    let columns = columns(&df);
+    Ok(ImportSummary {
+        schema_hash: schema_hash(&columns),
+        row_count: df.height() as u64,
+        columns,
+    })
+}
+
+fn read_error(path: &Path, detail: &str) -> DomainError {
+    DomainError::new(
+        ErrorCode::StorageError,
+        "The dataset file could not be read.",
+    )
+    .with_detail(format!("{}: {detail}", path.display()))
+}
+
+/// Opens a lazy scan of a Parquet file. A missing file is a `STORAGE_ERROR`.
+fn scan(path: &Path) -> Result<LazyFrame, DomainError> {
+    File::open(path).map_err(|e| read_error(path, &e.to_string()))?;
+    let text = path
+        .to_str()
+        .ok_or_else(|| read_error(path, "the path is not UTF-8"))?;
+    LazyFrame::scan_parquet(PlRefPath::new(text), ScanArgsParquet::default())
+        .map_err(|e| read_error(path, &e.to_string()))
 }
 
 fn read_page(
@@ -31,20 +94,8 @@ fn read_page(
     request: &PageRequest,
     max_columns: usize,
 ) -> Result<TablePage, DomainError> {
-    let error = |detail: String| {
-        DomainError::new(
-            ErrorCode::StorageError,
-            "The dataset file could not be read.",
-        )
-        .with_detail(format!("{}: {detail}", path.display()))
-    };
-    File::open(path).map_err(|e| error(e.to_string()))?;
-    let text = path
-        .to_str()
-        .ok_or_else(|| error("the path is not UTF-8".into()))?;
-    let frame = LazyFrame::scan_parquet(PlRefPath::new(text), ScanArgsParquet::default())
-        .map_err(|e| error(e.to_string()))?;
-    let mut frame = transform::apply(frame, &request.steps)?;
+    let error = |detail: String| read_error(path, &detail);
+    let mut frame = transform::apply(scan(path)?, &request.steps)?;
     let schema = frame.collect_schema().map_err(|e| error(e.to_string()))?;
     let names: Vec<PlSmallStr> = schema.iter_names().cloned().collect();
 
@@ -244,6 +295,64 @@ mod tests {
             .unwrap();
         assert_eq!(page.columns.len(), 2);
         assert_eq!(page.rows[0].len(), 2);
+    }
+
+    #[tokio::test]
+    async fn write_version_applies_the_recipe_and_keeps_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = parquet(&dir);
+        let target = dir.path().join("v2.parquet");
+        let steps = [
+            Step::Filter {
+                column: "flag".into(),
+                condition: datara_domain::dataset::transform::Condition::Equals,
+                value: Some("true".into()),
+            },
+            Step::Select {
+                columns: vec!["name".into()],
+            },
+        ];
+        let summary = PolarsDatasetReader
+            .write_version(&source, &steps, &target)
+            .await
+            .unwrap();
+        assert_eq!(summary.row_count, 3);
+        assert_eq!(summary.columns.len(), 1);
+        let page = PolarsDatasetReader
+            .page(&target, &request(0, 10), 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            first_column(&page),
+            [
+                Some("Ana".into()),
+                Some("Carla".into()),
+                Some("anabel".into())
+            ]
+        );
+        let source_page = PolarsDatasetReader
+            .page(&source, &request(0, 10), 10)
+            .await
+            .unwrap();
+        assert_eq!(source_page.total_rows, 5);
+
+        // A bad step writes no file.
+        let bad = dir.path().join("v3.parquet");
+        let err = PolarsDatasetReader
+            .write_version(
+                &source,
+                &[Step::Select {
+                    columns: vec!["none".into()],
+                }],
+                &bad,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ValidationFailed);
+        assert!(
+            std::fs::read_dir(dir.path()).unwrap().count() == 2,
+            "only v1 and v2"
+        );
     }
 
     #[tokio::test]

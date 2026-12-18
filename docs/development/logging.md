@@ -21,7 +21,7 @@ The default level is `info`. Set `DATARA_LOG` to change it:
 
 ```powershell
 $env:DATARA_LOG = "debug"
-pnpm --filter @datara/desktop tauri dev
+pnpm --filter @datara/desktop tauri:dev
 ```
 
 ## Rules

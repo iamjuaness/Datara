@@ -40,6 +40,47 @@ const pageSchema = z.object({
   total_rows: z.number(),
 });
 
+// Keep in sync with crates/domain/src/dataset/transform.rs.
+const stepSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("select"), columns: z.array(z.string()) }),
+  z.object({ op: z.literal("rename"), from: z.string(), to: z.string() }),
+  z.object({
+    op: z.literal("cast"),
+    column: z.string(),
+    to: z.enum(["String", "Int64", "Float64", "Boolean", "Date", "Datetime"]),
+  }),
+  z.object({
+    op: z.literal("filter"),
+    column: z.string(),
+    condition: z.enum([
+      "equals",
+      "not_equals",
+      "greater",
+      "greater_or_equal",
+      "less",
+      "less_or_equal",
+      "contains",
+      "is_null",
+      "is_not_null",
+    ]),
+    value: z.string().nullable().optional(),
+  }),
+  z.object({ op: z.literal("sort"), column: z.string(), descending: z.boolean() }),
+  z.object({ op: z.literal("dedupe"), columns: z.array(z.string()) }),
+]);
+
+const versionSchema = z.object({
+  id: z.string(),
+  version_number: z.number(),
+  row_count: z.number().nullable(),
+  parent_version_id: z.string().nullable(),
+  steps: z.array(stepSchema),
+  content_hash: z.string(),
+  created_at: z.string(),
+});
+
+export type Step = z.infer<typeof stepSchema>;
+export type Version = z.infer<typeof versionSchema>;
 export type Dataset = z.infer<typeof datasetSchema>;
 export type DatasetPageData = z.infer<typeof pageSchema>;
 
@@ -50,6 +91,8 @@ export type PageRequest = {
   sortColumn: string | null;
   sortDescending: boolean;
   search: string | null;
+  /** `null` reads the current version. */
+  versionId: string | null;
 };
 export type DatasetDetail = z.infer<typeof datasetDetailSchema>;
 export type Preview = z.infer<typeof previewSchema>;
@@ -93,6 +136,15 @@ export function useDatasetPage(datasetId: string, page: PageRequest) {
     queryKey: ["datasets", datasetId, "page", page],
     queryFn: () => invokeCommand("dataset_preview", pageSchema, { datasetId, page }),
     placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+/** The versions of a dataset, newest first. The first version is the current version. */
+export function useVersions(datasetId: string) {
+  return useQuery({
+    queryKey: ["datasets", datasetId, "versions"],
+    queryFn: () => invokeCommand("dataset_versions", z.array(versionSchema), { datasetId }),
     retry: false,
   });
 }

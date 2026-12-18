@@ -1,16 +1,20 @@
-//! Dataset commands: `dataset_list`, `dataset_get`, `dataset_preview`, `dataset_delete`.
+//! Dataset commands: `dataset_list`, `dataset_get`, `dataset_preview`, `dataset_delete`,
+//! `dataset_versions` and `dataset_apply_recipe`. `dataset_apply_recipe` runs in a job.
 
-use datara_application::datasets::DatasetService;
+use datara_application::datasets::{DatasetService, TRANSFORM_OPERATION};
 use datara_domain::dataset::transform::Step;
-use datara_domain::dataset::{Dataset, DatasetDetail, PageRequest, Sort, TablePage};
+use datara_domain::dataset::{
+    Dataset, DatasetDetail, DatasetVersion, PageRequest, Sort, TablePage,
+};
 use datara_infrastructure::polars::PolarsDatasetReader;
-use datara_shared::ids::{DatasetId, ProjectId};
+use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteDatasetRepository;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::imports::ColumnDto;
+use crate::commands::jobs::{JobDto, Jobs};
 use crate::error::IpcError;
 
 /// The dataset service that the app keeps in its state.
@@ -97,6 +101,9 @@ pub struct PageRequestDto {
     /// The transformation recipe to preview. The stored dataset does not change.
     #[serde(default)]
     pub steps: Vec<Step>,
+    /// The version to read. `None` reads the current version.
+    #[serde(default)]
+    pub version_id: Option<DatasetVersionId>,
 }
 
 impl From<PageRequestDto> for PageRequest {
@@ -156,7 +163,74 @@ pub async fn dataset_preview(
     dataset_id: DatasetId,
     page: PageRequestDto,
 ) -> Result<PageDto, IpcError> {
-    Ok(datasets.page(dataset_id, &page.into()).await?.into())
+    let version = page.version_id;
+    Ok(datasets
+        .page(dataset_id, version, &page.into())
+        .await?
+        .into())
+}
+
+/// One version of a dataset. An imported version has no parent and no steps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VersionDto {
+    pub id: String,
+    pub version_number: u32,
+    pub row_count: Option<u64>,
+    pub parent_version_id: Option<String>,
+    pub steps: Vec<Step>,
+    pub content_hash: String,
+    pub created_at: String,
+}
+
+impl From<DatasetVersion> for VersionDto {
+    fn from(version: DatasetVersion) -> Self {
+        Self {
+            id: version.id.to_string(),
+            version_number: version.version_number,
+            row_count: version.row_count,
+            parent_version_id: version.parent_version_id.map(|id| id.to_string()),
+            steps: version.steps,
+            content_hash: version.content_hash,
+            created_at: version.created_at.to_string(),
+        }
+    }
+}
+
+/// Returns the versions of a dataset, newest first. The first version is the current version.
+#[tauri::command]
+pub async fn dataset_versions(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+) -> Result<Vec<VersionDto>, IpcError> {
+    let versions = datasets.versions(dataset_id).await?;
+    Ok(versions.into_iter().map(VersionDto::from).collect())
+}
+
+/// Checks a recipe, then starts a job that saves its result as a new version.
+/// The job result is the version ID.
+#[tauri::command]
+pub async fn dataset_apply_recipe(
+    datasets: State<'_, Datasets>,
+    jobs: State<'_, Jobs>,
+    dataset_id: DatasetId,
+    steps: Vec<Step>,
+) -> Result<JobDto, IpcError> {
+    let request = datasets.prepare_recipe(dataset_id, steps).await?;
+    let label = format!("Transform {}", request.dataset_name());
+    let project_id = request.project_id();
+    let service = datasets.inner().clone();
+    let job = jobs
+        .submit(
+            project_id,
+            TRANSFORM_OPERATION,
+            &label,
+            move |job| async move {
+                let version = service.apply_recipe(request, &job).await?;
+                Ok(Some(version.id.to_string()))
+            },
+        )
+        .await?;
+    Ok(job.into())
 }
 
 /// Deletes the dataset records and its Parquet files. The original file is not changed.
