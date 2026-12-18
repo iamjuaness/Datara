@@ -57,4 +57,4 @@ jobs:
       - name: Check Rust dependencies
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          rust-version: "1.93.1"
+          rust-version: "1.100.1"

@@ -24,7 +24,7 @@ It requests the import through a contract. The infrastructure selects the adapte
 
 ## Crate graph
 
-| Crate | Depends on |
+| Crate | Allowed internal dependencies |
 | --- | --- |
 | `datara-shared` | No internal crate |
 | `datara-domain` | `datara-shared` |
@@ -33,6 +33,7 @@ It requests the import through a contract. The infrastructure selects the adapte
 | `datara-storage` | `datara-domain`, `datara-shared` |
 | `datara-infrastructure` | `datara-application`, `datara-domain`, `datara-shared` |
 
+Add a dependency to `Cargo.toml` only when the code uses it. Cargo warns about unused dependencies.
 Cargo rejects circular dependencies. Do a review of each new internal dependency against this table.
 
 ## Lints

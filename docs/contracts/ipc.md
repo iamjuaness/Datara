@@ -33,4 +33,6 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 
 ## Error codes
 
-`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `INTERNAL_ERROR`.
+`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `VALIDATION_FAILED`, `INTERNAL_ERROR`.
+
+`VALIDATION_FAILED` means that the user input is not valid. The message tells the user what to correct.

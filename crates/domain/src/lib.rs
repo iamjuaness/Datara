@@ -3,3 +3,4 @@
 //! This crate does not depend on infrastructure, storage or Tauri.
 
 pub mod error;
+pub mod project;

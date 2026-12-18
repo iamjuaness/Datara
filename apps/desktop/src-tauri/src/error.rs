@@ -21,7 +21,10 @@ impl From<DomainError> for IpcError {
     fn from(err: DomainError) -> Self {
         let trace_id = TraceId::new();
         let code = err.code();
-        let logged = redact_home(err.message(), std::env::home_dir().as_deref());
+        let logged = redact_home(
+            err.detail().unwrap_or_else(|| err.message()),
+            std::env::home_dir().as_deref(),
+        );
         let message = match code {
             ErrorCode::InternalError => {
                 tracing::error!(%trace_id, ?code, detail = %logged, "IPC command failed");
@@ -77,6 +80,27 @@ mod tests {
         assert!(output.contains(&err.trace_id.to_string()));
         assert!(output.contains("StorageError"));
         assert!(output.contains("disk is full"));
+    }
+
+    #[test]
+    fn logs_the_detail_and_sends_only_the_message() {
+        let logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || TestWriter(writer.clone()))
+            .finish();
+
+        let err = tracing::subscriber::with_default(subscriber, || {
+            IpcError::from(
+                DomainError::new(ErrorCode::StorageError, "The data could not be saved.")
+                    .with_detail("database is locked"),
+            )
+        });
+
+        let output = String::from_utf8(logs.lock().unwrap().clone()).unwrap();
+        assert!(output.contains("database is locked"));
+        assert_eq!(err.message, "The data could not be saved.");
     }
 
     struct TestWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
