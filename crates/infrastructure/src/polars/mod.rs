@@ -160,9 +160,18 @@ fn columns(df: &DataFrame) -> Vec<ColumnInfo> {
         .iter()
         .map(|c| ColumnInfo {
             name: c.name().to_string(),
-            data_type: format!("{:?}", c.dtype()),
+            data_type: type_name(c.dtype()),
         })
         .collect()
+}
+
+/// The type name for the UI and the stored schema, for example `Int64`. Polars prints
+/// `Datetime('μs')`: the time unit is an internal detail, so it is left out.
+fn type_name(dtype: &DataType) -> String {
+    match dtype {
+        DataType::Datetime(_, _) => "Datetime".to_owned(),
+        other => format!("{other:?}"),
+    }
 }
 
 fn rows(df: &DataFrame) -> PolarsResult<Vec<Vec<Option<String>>>> {
@@ -217,6 +226,16 @@ mod tests {
         let path = dir.path().join(name);
         fs::write(&path, text).unwrap();
         path
+    }
+
+    #[test]
+    fn type_names_leave_out_the_time_unit() {
+        assert_eq!(
+            type_name(&DataType::Datetime(TimeUnit::Microseconds, None)),
+            "Datetime"
+        );
+        assert_eq!(type_name(&DataType::Date), "Date");
+        assert_eq!(type_name(&DataType::Int64), "Int64");
     }
 
     #[test]

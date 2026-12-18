@@ -2,6 +2,7 @@
 //!
 //! Calamine finds the used range of the sheet. Empty cells and Excel errors such as
 //! `#N/A` become null. A column gets the narrowest type that fits all its values.
+//! Cells with a date format become `Date`, or `Datetime` if one of them has a time.
 
 use std::path::Path;
 
@@ -29,6 +30,12 @@ pub(crate) fn read_sheet(
         DomainError::new(ErrorCode::ImportFailed, "The sheet could not be read.")
             .with_detail(format!("{} [{}]: {e}", path.display(), options.sheet))
     })?;
+    if range.is_empty() {
+        return Err(DomainError::new(
+            ErrorCode::ImportFailed,
+            "The sheet is empty.",
+        ));
+    }
     to_dataframe(&range, options.has_header, n_rows).map_err(|e| {
         DomainError::new(ErrorCode::ImportFailed, "The sheet could not be read.")
             .with_detail(format!("{} [{}]: {e}", path.display(), options.sheet))
@@ -65,7 +72,7 @@ fn to_dataframe(
                 .collect();
             to_column(name, &cells)
         })
-        .collect();
+        .collect::<PolarsResult<_>>()?;
     DataFrame::new(data.len(), columns)
 }
 
@@ -96,6 +103,8 @@ enum Kind {
     Bool,
     Int,
     Float,
+    Date,
+    DateTime,
     Text,
 }
 
@@ -109,21 +118,27 @@ fn kind(cells: &[&Data]) -> Kind {
             Data::Int(_) => Kind::Int,
             Data::Float(f) if as_integer(*f).is_some() => Kind::Int,
             Data::Float(_) => Kind::Float,
+            Data::DateTime(dt) if dt.is_datetime() => match excel_micros(dt.as_f64()) {
+                Some(micros) if micros % MICROS_PER_DAY == 0 => Kind::Date,
+                Some(_) => Kind::DateTime,
+                None => Kind::Text,
+            },
             _ => Kind::Text,
         };
         result = Some(match (result, cell_kind) {
             (None, k) => k,
             (Some(a), b) if a == b => a,
             (Some(Kind::Int | Kind::Float), Kind::Int | Kind::Float) => Kind::Float,
+            (Some(Kind::Date | Kind::DateTime), Kind::Date | Kind::DateTime) => Kind::DateTime,
             _ => Kind::Text,
         });
     }
     result.unwrap_or(Kind::Text)
 }
 
-fn to_column(name: String, cells: &[&Data]) -> Column {
+fn to_column(name: String, cells: &[&Data]) -> PolarsResult<Column> {
     let name = PlSmallStr::from(name);
-    match kind(cells) {
+    Ok(match kind(cells) {
         Kind::Bool => Column::new(
             name,
             cells
@@ -157,8 +172,45 @@ fn to_column(name: String, cells: &[&Data]) -> Column {
                 })
                 .collect::<Vec<_>>(),
         ),
+        Kind::Date => {
+            let days: Vec<Option<i32>> = cells
+                .iter()
+                .map(|c| match c {
+                    Data::DateTime(dt) => excel_micros(dt.as_f64())
+                        .and_then(|micros| i32::try_from(micros.div_euclid(MICROS_PER_DAY)).ok()),
+                    _ => None,
+                })
+                .collect();
+            Column::new(name, days).cast(&DataType::Date)?
+        }
+        Kind::DateTime => {
+            let micros: Vec<Option<i64>> = cells
+                .iter()
+                .map(|c| match c {
+                    Data::DateTime(dt) => excel_micros(dt.as_f64()),
+                    _ => None,
+                })
+                .collect();
+            Column::new(name, micros).cast(&DataType::Datetime(TimeUnit::Microseconds, None))?
+        }
         Kind::Text => Column::new(name, cells.iter().map(|c| cell_text(c)).collect::<Vec<_>>()),
-    }
+    })
+}
+
+const MICROS_PER_DAY: i64 = 86_400_000_000;
+
+/// The Excel date serial of 1970-01-01. Serials count days after 1899-12-30.
+const UNIX_EPOCH_SERIAL: f64 = 25_569.0;
+
+/// Converts an Excel date serial to microseconds after 1970-01-01, rounded to milliseconds,
+/// because Excel keeps times as a fraction of a day. `None` outside the `i64` range.
+fn excel_micros(serial: f64) -> Option<i64> {
+    let millis = ((serial - UNIX_EPOCH_SERIAL) * 86_400_000.0).round();
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the range is checked before the cast"
+    )]
+    (millis.is_finite() && millis.abs() < 9.0e15).then(|| millis as i64 * 1000)
 }
 
 /// `Some` if the float is a whole number in the `i64` range.
@@ -171,7 +223,8 @@ fn as_integer(value: f64) -> Option<i64> {
     (value.fract() == 0.0 && value.abs() < 9.0e15).then_some(integer)
 }
 
-/// The text form of a cell. Dates become ISO 8601 text.
+/// The text form of a cell, for header cells and for columns with mixed types.
+/// Dates become ISO 8601 text.
 fn cell_text(cell: &Data) -> Option<String> {
     match cell {
         Data::Empty | Data::Error(_) => None,
@@ -186,7 +239,6 @@ fn cell_text(cell: &Data) -> Option<String> {
 
 /// Converts an Excel date serial (days after 1899-12-30) to ISO 8601 text.
 /// A value at midnight gives only the date, for example `2026-02-01`.
-// shortcut: dates are text, not a Polars Datetime column. Add typed dates when the Polars temporal features are on.
 fn excel_date_text(serial: f64) -> String {
     const EPOCH: DateTime = Date::constant(1899, 12, 30).at(0, 0, 0, 0);
     // Round to milliseconds: Excel keeps times as a fraction of a day.
@@ -270,12 +322,13 @@ mod tests {
         let types: Vec<_> = df.dtypes().iter().map(|t| format!("{t:?}")).collect();
         assert_eq!(
             types,
-            ["String", "Int64", "Float64", "Boolean", "String", "String"]
+            ["String", "Int64", "Float64", "Boolean", "Date", "String"]
         );
         assert_eq!(
-            df.column("date").unwrap().get(0).unwrap(),
-            AnyValue::String("2026-02-01")
+            df.column("date").unwrap().get(0).unwrap().to_string(),
+            "2026-02-01"
         );
+        assert!(df.column("date").unwrap().get(1).unwrap().is_null());
         assert!(df.column("age").unwrap().get(1).unwrap().is_null());
     }
 
@@ -303,6 +356,60 @@ mod tests {
             sheet_names(&fake).unwrap_err().code(),
             ErrorCode::InvalidFileFormat
         );
+    }
+
+    #[test]
+    fn a_time_makes_a_datetime_column_and_mixed_cells_make_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dates.xlsx");
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet().set_name("Dates").unwrap();
+        let format = Format::new().set_num_format("yyyy-mm-dd hh:mm");
+        for (col, header) in ["when", "mixed"].iter().enumerate() {
+            sheet
+                .write(0, u16::try_from(col).unwrap(), *header)
+                .unwrap();
+        }
+        let day = ExcelDateTime::from_ymd(2026, 2, 1).unwrap();
+        let time = ExcelDateTime::parse_from_str("2026-02-15 10:30:00").unwrap();
+        sheet
+            .write_datetime_with_format(1, 0, &day, &format)
+            .unwrap();
+        sheet
+            .write_datetime_with_format(2, 0, &time, &format)
+            .unwrap();
+        sheet
+            .write_datetime_with_format(1, 1, &day, &format)
+            .unwrap();
+        sheet.write(2, 1, "01/02/2026").unwrap();
+        workbook.save(&path).unwrap();
+
+        let df = read_sheet(&path, &options("Dates", true), None).unwrap();
+        let types: Vec<_> = df.dtypes().iter().map(|t| format!("{t:?}")).collect();
+        assert_eq!(types, ["Datetime('μs')", "String"]);
+        assert_eq!(
+            df.column("when").unwrap().get(1).unwrap().to_string(),
+            "2026-02-15 10:30:00"
+        );
+        // Text that looks like a date stays text: `01/02/2026` is ambiguous (spec 11.5).
+        assert_eq!(
+            df.column("mixed").unwrap().get(1).unwrap(),
+            AnyValue::String("01/02/2026")
+        );
+    }
+
+    #[test]
+    fn an_empty_sheet_is_an_import_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = read_sheet(&workbook(&dir), &options("Notes", true), None);
+        assert!(err.is_ok(), "a sheet with one cell is not empty");
+        let path = dir.path().join("empty.xlsx");
+        let mut workbook = Workbook::new();
+        workbook.add_worksheet().set_name("Empty").unwrap();
+        workbook.save(&path).unwrap();
+        let err = read_sheet(&path, &options("Empty", true), None).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ImportFailed);
+        assert_eq!(err.message(), "The sheet is empty.");
     }
 
     #[test]
