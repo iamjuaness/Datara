@@ -18,6 +18,7 @@ allow = [
   "Unicode-3.0",
   "MPL-2.0",
   "CC0-1.0",
+  # Boost 1.0: permissive. Binaries need no notice. Used by xxhash-rust (Polars).
 ]
 confidence-threshold = 0.9
 unused-allowed-license = "allow"
