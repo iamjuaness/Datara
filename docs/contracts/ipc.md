@@ -54,6 +54,7 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `filter` | `column`, `condition`, `value` | Keeps the rows that meet the condition. `condition` is `equals`, `not_equals`, `greater`, `greater_or_equal`, `less`, `less_or_equal`, `contains`, `is_null` or `is_not_null`. `is_null` and `is_not_null` do not use `value`. A null cell does not meet a comparison. `contains` ignores case. |
 | `sort` | `column`, `descending` | Sorts the rows. Nulls go last. Equal rows keep their order. |
 | `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
+| `aggregate` | `by: string[]`, `aggregations: [{ function, column }]` | Makes one row for each group of the `by` columns, in the order of the first row of each group. An empty `by` makes one row for all rows. `function` is `count`, `sum`, `mean`, `min` or `max`. `count` counts the rows and does not use `column`. The result columns are the `by` columns, then `count` or `<column>_<function>`, for example `price_sum`. `sum` and `mean` need a number column. Nulls do not count. |
 
 A recipe has a maximum of 50 steps. A bad step gives `VALIDATION_FAILED` with the step number, for example "Step 2: the column `price` does not exist.".
 

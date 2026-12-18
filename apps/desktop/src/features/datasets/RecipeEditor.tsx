@@ -2,7 +2,19 @@ import { Plus, X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button, Card, TextField } from "../../components/ui";
 import { useApplyRecipe, type Step } from "./api";
-import { COLUMN_TYPES, CONDITIONS, MAX_STEPS, describe, needsValue, type ColumnType, type Condition } from "./steps";
+import {
+  COLUMN_TYPES,
+  CONDITIONS,
+  FUNCTIONS,
+  MAX_STEPS,
+  describe,
+  needsValue,
+  outputName,
+  type AggregateFunction,
+  type Aggregation,
+  type ColumnType,
+  type Condition,
+} from "./steps";
 
 type Op = Step["op"];
 
@@ -13,6 +25,7 @@ const OPS: Record<Op, string> = {
   cast: "Change a type",
   sort: "Sort rows",
   dedupe: "Remove duplicates",
+  aggregate: "Group and summarize",
 };
 
 /**
@@ -100,6 +113,8 @@ function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) =
   const [condition, setCondition] = useState<Condition>("equals");
   const [type, setType] = useState<ColumnType>("String");
   const [descending, setDescending] = useState(false);
+  const [aggregations, setAggregations] = useState<Aggregation[]>([]);
+  const [fn, setFn] = useState<AggregateFunction>("count");
   const [error, setError] = useState<string | null>(null);
   // A column that a previous step removed or renamed falls back to the first column.
   const selected = columns.includes(column) ? column : (columns[0] ?? "");
@@ -110,6 +125,10 @@ function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) =
         return chosen.length ? { op, columns: columns.filter((c) => chosen.includes(c)) } : "Select one or more columns.";
       case "dedupe":
         return { op, columns: columns.filter((c) => chosen.includes(c)) };
+      case "aggregate":
+        return aggregations.length
+          ? { op, by: columns.filter((c) => chosen.includes(c)), aggregations }
+          : "Add one or more summaries.";
       case "rename":
         return text.trim() ? { op, from: selected, to: text.trim() } : "Enter the new name.";
       case "cast":
@@ -122,6 +141,17 @@ function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) =
     }
   }
 
+  function addSummary() {
+    const aggregation: Aggregation = fn === "count" ? { function: fn, column: null } : { function: fn, column: selected };
+    const name = outputName(aggregation);
+    if (aggregations.some((a) => outputName(a) === name)) {
+      setError(`The summary ${name} is already in the list.`);
+      return;
+    }
+    setError(null);
+    setAggregations([...aggregations, aggregation]);
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const step = build();
@@ -132,6 +162,7 @@ function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) =
     setError(null);
     setText("");
     setChosen([]);
+    setAggregations([]);
     onAdd(step);
   }
 
@@ -206,16 +237,61 @@ function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) =
           </>
         )}
 
+        {op === "aggregate" && (
+          <>
+            <Select label="Summary" value={fn} onChange={(value) => setFn(value as AggregateFunction)}>
+              {Object.entries(FUNCTIONS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+            {fn !== "count" && columnSelect}
+            <Button variant="secondary" onClick={addSummary}>
+              Add summary
+            </Button>
+          </>
+        )}
+
         <Button type="submit" variant="secondary" disabled={columns.length === 0}>
           <Plus size={14} aria-hidden />
           Add step
         </Button>
       </div>
 
-      {(op === "select" || op === "dedupe") && (
+      {op === "aggregate" && (
+        <div className="flex flex-col gap-1.5">
+          <span className="font-medium">Summaries</span>
+          {aggregations.length === 0 ? (
+            <p className="text-xs text-text-muted">No summaries yet. Add one or more.</p>
+          ) : (
+            <ul aria-label="Summaries" className="flex flex-wrap gap-2">
+              {aggregations.map((a, i) => (
+                <li key={i} className="flex items-center gap-1 rounded-md border border-border py-0.5 pr-0.5 pl-2 text-xs">
+                  {outputName(a)}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Remove summary ${outputName(a)}`}
+                    onClick={() => setAggregations(aggregations.filter((_, j) => j !== i))}
+                  >
+                    <X size={12} aria-hidden />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {(op === "select" || op === "dedupe" || op === "aggregate") && (
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 font-medium">
-            {op === "select" ? "Columns to keep" : "Compare these columns (none compares all columns)"}
+            {op === "select"
+              ? "Columns to keep"
+              : op === "dedupe"
+                ? "Compare these columns (none compares all columns)"
+                : "Group by (none makes one row for all rows)"}
           </legend>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {columns.map((c) => (

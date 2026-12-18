@@ -36,7 +36,7 @@ export function VersionsCard({
                   <span className="font-medium">Version {version.version_number}</span>
                   {current && <span className="ml-2 text-xs text-success">Current</span>}
                   <span className="ml-2 text-text-muted">
-                    {version.row_count?.toLocaleString() ?? "?"} rows · {formatDate(version.created_at)}
+                    {version.row_count?.toLocaleString() ?? "?"} {version.row_count === 1 ? "row" : "rows"} · {formatDate(version.created_at)}
                   </span>
                 </p>
                 {version.steps.length === 0 ? (

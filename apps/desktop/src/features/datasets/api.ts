@@ -67,6 +67,16 @@ const stepSchema = z.discriminatedUnion("op", [
   }),
   z.object({ op: z.literal("sort"), column: z.string(), descending: z.boolean() }),
   z.object({ op: z.literal("dedupe"), columns: z.array(z.string()) }),
+  z.object({
+    op: z.literal("aggregate"),
+    by: z.array(z.string()),
+    aggregations: z.array(
+      z.object({
+        function: z.enum(["count", "sum", "mean", "min", "max"]),
+        column: z.string().nullable().optional(),
+      }),
+    ),
+  }),
 ]);
 
 const versionSchema = z.object({

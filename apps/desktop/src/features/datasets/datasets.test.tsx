@@ -301,6 +301,29 @@ describe("datasets", () => {
     const sort = { op: "sort", column: "precio", descending: true };
     await waitFor(() => expect(lastPage()?.steps).toEqual([filter, sort]));
 
+    fireEvent.change(form.getByLabelText("Step"), { target: { value: "aggregate" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Add one or more summaries.");
+    fireEvent.click(form.getByRole("button", { name: "Add summary" }));
+    fireEvent.change(form.getByLabelText("Summary"), { target: { value: "sum" } });
+    fireEvent.change(form.getByLabelText("Column"), { target: { value: "precio" } });
+    fireEvent.click(form.getByRole("button", { name: "Add summary" }));
+    fireEvent.click(form.getByRole("button", { name: "Add summary" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("The summary precio_sum is already in the list.");
+    fireEvent.click(form.getByLabelText("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    const aggregate = {
+      op: "aggregate",
+      by: ["producto"],
+      aggregations: [
+        { function: "count", column: null },
+        { function: "sum", column: "precio" },
+      ],
+    };
+    await waitFor(() => expect(lastPage()?.steps).toEqual([filter, sort, aggregate]));
+    expect(screen.getByText("Group by producto with count, precio_sum")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove step 3" }));
+
     fireEvent.click(screen.getByRole("button", { name: "Remove step 1" }));
     await waitFor(() => expect(lastPage()?.steps).toEqual([sort]));
 
