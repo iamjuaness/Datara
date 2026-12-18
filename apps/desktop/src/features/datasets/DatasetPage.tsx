@@ -87,7 +87,7 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
         />
       )}
 
-      <VersionsCard datasetId={dataset.id} shown={shown?.id ?? null} onOpen={setShown} />
+      <VersionsCard datasetId={dataset.id} projectId={dataset.project_id} shown={shown?.id ?? null} onOpen={setShown} />
 
       <JobsCard projectId={dataset.project_id} />
 

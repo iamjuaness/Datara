@@ -2,13 +2,19 @@
 //!
 //! Each step adds to the lazy plan. Polars reads and changes the data only when the caller collects.
 
-use datara_domain::dataset::transform::{AggregateFunction, ColumnType, Condition, Step};
+use datara_domain::dataset::transform::{
+    AggregateFunction, ColumnType, Condition, JoinKind, Step, StepInputs,
+};
 use datara_domain::error::{DomainError, ErrorCode};
 use polars::prelude::*;
 
 /// Adds the steps to the plan, in order. It checks each column name against the schema
 /// that the previous steps make.
-pub(super) fn apply(mut frame: LazyFrame, steps: &[Step]) -> Result<LazyFrame, DomainError> {
+pub(super) fn apply(
+    mut frame: LazyFrame,
+    steps: &[Step],
+    inputs: &StepInputs,
+) -> Result<LazyFrame, DomainError> {
     for (index, step) in steps.iter().enumerate() {
         let invalid = |message: String| {
             DomainError::new(
@@ -151,6 +157,74 @@ pub(super) fn apply(mut frame: LazyFrame, steps: &[Step]) -> Result<LazyFrame, D
                     frame.group_by_stable(keys).agg(results)
                 }
             }
+            Step::Join { how, on, .. } => {
+                let mut other = input(step, inputs)?;
+                let other_schema = other.collect_schema().map_err(|e| {
+                    DomainError::new(
+                        ErrorCode::StorageError,
+                        "The other dataset could not be read.",
+                    )
+                    .with_detail(e.to_string())
+                })?;
+                for key in on {
+                    let left = dtype(&key.left)?;
+                    let right = other_schema.get(&key.right).ok_or_else(|| {
+                        invalid(format!(
+                            "the column `{}` does not exist in the other dataset.",
+                            key.right
+                        ))
+                    })?;
+                    if &left != right {
+                        return Err(invalid(format!(
+                            "the key columns have different types: `{}` is {left:?}, `{}` is {right:?}.",
+                            key.left, key.right
+                        )));
+                    }
+                }
+                let left_on: Vec<Expr> = on.iter().map(|k| col(k.left.as_str())).collect();
+                let right_on: Vec<Expr> = on.iter().map(|k| col(k.right.as_str())).collect();
+                let kind = match how {
+                    JoinKind::Inner => JoinType::Inner,
+                    JoinKind::Left => JoinType::Left,
+                };
+                frame.join(
+                    other,
+                    left_on,
+                    right_on,
+                    JoinArgs::new(kind).with_coalesce(JoinCoalesce::CoalesceColumns),
+                )
+            }
+            Step::Union { .. } => {
+                let mut other = input(step, inputs)?;
+                let other_schema = other.collect_schema().map_err(|e| {
+                    DomainError::new(
+                        ErrorCode::StorageError,
+                        "The other dataset could not be read.",
+                    )
+                    .with_detail(e.to_string())
+                })?;
+                let names: Vec<&str> = schema.iter_names().map(|n| n.as_str()).collect();
+                let mut other_names: Vec<&str> =
+                    other_schema.iter_names().map(|n| n.as_str()).collect();
+                let mut sorted = names.clone();
+                sorted.sort_unstable();
+                other_names.sort_unstable();
+                if sorted != other_names {
+                    return Err(invalid(format!(
+                        "the other dataset must have the same columns: {}.",
+                        names.join(", ")
+                    )));
+                }
+                let other = other.select(names.iter().map(|n| col(*n)).collect::<Vec<_>>());
+                concat(
+                    [frame, other],
+                    UnionArgs {
+                        to_supertypes: true,
+                        ..UnionArgs::default()
+                    },
+                )
+                .map_err(|e| invalid(format!("the rows could not be added: {e}")))?
+            }
         };
     }
     Ok(frame)
@@ -171,6 +245,21 @@ fn literal(value: &str, column_type: &DataType) -> Option<Expr> {
         .strict_cast(column_type)
         .ok()
         .map(|_| lit(value.to_owned()).cast(column_type.clone()))
+}
+
+/// Opens the other dataset of a join or union step. The service resolves its file before the engine runs.
+fn input(step: &Step, inputs: &StepInputs) -> Result<LazyFrame, DomainError> {
+    let path = step
+        .input()
+        .and_then(|(_, version)| version)
+        .and_then(|version| inputs.get(&version))
+        .ok_or_else(|| {
+            DomainError::new(
+                ErrorCode::InternalError,
+                "The file of the other dataset is not known.",
+            )
+        })?;
+    super::explorer::scan(path)
 }
 
 fn data_type(column_type: ColumnType) -> DataType {
@@ -201,7 +290,10 @@ mod tests {
     }
 
     fn run(steps: &[Step]) -> DataFrame {
-        apply(sales(), steps).unwrap().collect().unwrap()
+        apply(sales(), steps, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap()
     }
 
     fn texts(df: &DataFrame, name: &str) -> Vec<Option<String>> {
@@ -225,7 +317,7 @@ mod tests {
     }
 
     fn error(steps: &[Step]) -> DomainError {
-        apply(sales(), steps).err().unwrap()
+        apply(sales(), steps, &StepInputs::new()).err().unwrap()
     }
 
     #[test]
@@ -262,7 +354,7 @@ mod tests {
         let flags = df!("flag" => [true, false, true]).unwrap().lazy();
         let only_true = [filter("flag", Condition::Equals, Some("True"))];
         assert_eq!(
-            apply(flags, &only_true)
+            apply(flags, &only_true, &StepInputs::new())
                 .unwrap()
                 .collect()
                 .unwrap()
@@ -385,6 +477,130 @@ mod tests {
         assert_eq!(
             err.message(),
             "Step 1: the column `missing` does not exist."
+        );
+    }
+
+    /// Writes `df` as a Parquet file and returns a step input for it.
+    fn input_file(
+        dir: &tempfile::TempDir,
+        mut df: DataFrame,
+    ) -> (datara_shared::ids::DatasetVersionId, StepInputs) {
+        let path = dir.path().join("other.parquet");
+        ParquetWriter::new(std::fs::File::create(&path).unwrap())
+            .finish(&mut df)
+            .unwrap();
+        let version = datara_shared::ids::DatasetVersionId::new();
+        (version, StepInputs::from([(version, path)]))
+    }
+
+    fn join(version: datara_shared::ids::DatasetVersionId, how: JoinKind, right: &str) -> Step {
+        Step::Join {
+            dataset_id: datara_shared::ids::DatasetId::new(),
+            version_id: Some(version),
+            how,
+            on: vec![datara_domain::dataset::transform::JoinKey {
+                left: "product".into(),
+                right: right.into(),
+            }],
+        }
+    }
+
+    #[test]
+    fn join_adds_the_columns_of_the_other_dataset() {
+        let dir = tempfile::tempdir().unwrap();
+        let prices = df!(
+            "name" => ["Coffee", "Tea", "Juice"],
+            "price" => [4.5, 2.25, 1.0],
+            "quantity" => [10_i64, 20, 30],
+        )
+        .unwrap();
+        let (version, inputs) = input_file(&dir, prices);
+
+        let df = apply(sales(), &[join(version, JoinKind::Inner, "name")], &inputs)
+            .unwrap()
+            .collect()
+            .unwrap();
+        let names: Vec<&str> = df.get_column_names().iter().map(|n| n.as_str()).collect();
+        assert_eq!(
+            names,
+            ["product", "quantity", "sold_on", "price", "quantity_right"]
+        );
+        assert_eq!(
+            texts(&df, "product"),
+            [
+                Some("Coffee".into()),
+                Some("Tea".into()),
+                Some("Tea".into())
+            ]
+        );
+        assert_eq!(texts(&df, "price")[1].as_deref(), Some("2.25"));
+
+        let df = apply(sales(), &[join(version, JoinKind::Left, "name")], &inputs)
+            .unwrap()
+            .collect()
+            .unwrap();
+        assert_eq!(df.height(), 5);
+        assert_eq!(texts(&df, "price")[4], None, "Cocoa has no match");
+
+        let err = apply(sales(), &[join(version, JoinKind::Inner, "price")], &inputs)
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.message(),
+            "Step 1: the key columns have different types: `product` is String, `price` is Float64."
+        );
+        let err = apply(sales(), &[join(version, JoinKind::Inner, "id")], &inputs)
+            .err()
+            .unwrap();
+        assert_eq!(
+            err.message(),
+            "Step 1: the column `id` does not exist in the other dataset."
+        );
+    }
+
+    #[test]
+    fn union_adds_rows_with_the_same_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let more = df!(
+            "sold_on" => ["2026-03-01"],
+            "quantity" => [Some(7_i64)],
+            "product" => ["Juice"],
+        )
+        .unwrap();
+        let (version, inputs) = input_file(&dir, more);
+        let union = Step::Union {
+            dataset_id: datara_shared::ids::DatasetId::new(),
+            version_id: Some(version),
+        };
+        let df = apply(sales(), std::slice::from_ref(&union), &inputs)
+            .unwrap()
+            .collect()
+            .unwrap();
+        let names: Vec<&str> = df.get_column_names().iter().map(|n| n.as_str()).collect();
+        assert_eq!(names, ["product", "quantity", "sold_on"]);
+        assert_eq!(df.height(), 6);
+        assert_eq!(texts(&df, "product")[5].as_deref(), Some("Juice"));
+        // The page total counts rows with `len()` after a union. Polars needs `dtype-u128` for it.
+        let counted = apply(
+            sales(),
+            &[
+                union.clone(),
+                aggregate(&[], &[(AggregateFunction::Count, None)]),
+            ],
+            &inputs,
+        )
+        .unwrap()
+        .collect()
+        .unwrap();
+        assert_eq!(texts(&counted, "count")[0].as_deref(), Some("6"));
+
+        let select = Step::Select {
+            columns: vec!["product".into()],
+        };
+        let err = apply(sales(), &[select, union], &inputs).err().unwrap();
+        assert_eq!(
+            err.message(),
+            "Step 2: the other dataset must have the same columns: product."
         );
     }
 

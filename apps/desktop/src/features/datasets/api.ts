@@ -77,6 +77,14 @@ const stepSchema = z.discriminatedUnion("op", [
       }),
     ),
   }),
+  z.object({
+    op: z.literal("join"),
+    dataset_id: z.string(),
+    version_id: z.string().nullable().optional(),
+    how: z.enum(["inner", "left"]),
+    on: z.array(z.object({ left: z.string(), right: z.string() })),
+  }),
+  z.object({ op: z.literal("union"), dataset_id: z.string(), version_id: z.string().nullable().optional() }),
 ]);
 
 const versionSchema = z.object({

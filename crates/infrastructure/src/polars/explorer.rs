@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::path::Path;
 
-use datara_domain::dataset::transform::Step;
+use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{DatasetReader, PageRequest, TablePage};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::ImportSummary;
@@ -31,19 +31,26 @@ impl DatasetReader for PolarsDatasetReader {
         &self,
         source: &Path,
         steps: &[Step],
+        inputs: &StepInputs,
         target: &Path,
     ) -> Result<ImportSummary, DomainError> {
-        let (source, steps, target) = (source.to_owned(), steps.to_vec(), target.to_owned());
-        run_blocking(move || write_version(&source, &steps, &target)).await
+        let (source, steps, inputs, target) = (
+            source.to_owned(),
+            steps.to_vec(),
+            inputs.clone(),
+            target.to_owned(),
+        );
+        run_blocking(move || write_version(&source, &steps, &inputs, &target)).await
     }
 }
 
 fn write_version(
     source: &Path,
     steps: &[Step],
+    inputs: &StepInputs,
     target: &Path,
 ) -> Result<ImportSummary, DomainError> {
-    let frame = transform::apply(scan(source)?, steps)?;
+    let frame = transform::apply(scan(source)?, steps, inputs)?;
     // shortcut: the result is in memory before the write. Use a streaming sink if versions get bigger than memory.
     let mut df = frame
         .collect()
@@ -80,7 +87,7 @@ fn read_error(path: &Path, detail: &str) -> DomainError {
 }
 
 /// Opens a lazy scan of a Parquet file. A missing file is a `STORAGE_ERROR`.
-fn scan(path: &Path) -> Result<LazyFrame, DomainError> {
+pub(super) fn scan(path: &Path) -> Result<LazyFrame, DomainError> {
     File::open(path).map_err(|e| read_error(path, &e.to_string()))?;
     let text = path
         .to_str()
@@ -95,7 +102,7 @@ fn read_page(
     max_columns: usize,
 ) -> Result<TablePage, DomainError> {
     let error = |detail: String| read_error(path, &detail);
-    let mut frame = transform::apply(scan(path)?, &request.steps)?;
+    let mut frame = transform::apply(scan(path)?, &request.steps, &request.inputs)?;
     let schema = frame.collect_schema().map_err(|e| error(e.to_string()))?;
     let names: Vec<PlSmallStr> = schema.iter_names().cloned().collect();
 
@@ -313,7 +320,7 @@ mod tests {
             },
         ];
         let summary = PolarsDatasetReader
-            .write_version(&source, &steps, &target)
+            .write_version(&source, &steps, &StepInputs::new(), &target)
             .await
             .unwrap();
         assert_eq!(summary.row_count, 3);
@@ -344,6 +351,7 @@ mod tests {
                 &[Step::Select {
                     columns: vec!["none".into()],
                 }],
+                &StepInputs::new(),
                 &bad,
             )
             .await

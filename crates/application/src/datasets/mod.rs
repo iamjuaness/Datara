@@ -1,7 +1,7 @@
 //! Dataset use cases: list, get, delete (spec 11.4), read pages (spec 11.6)
 //! and apply recipes as new versions (spec 11.11).
 
-use datara_domain::dataset::transform::{self, Step};
+use datara_domain::dataset::transform::{self, Step, StepInputs};
 use datara_domain::dataset::{
     Dataset, DatasetDetail, DatasetReader, DatasetRepository, DatasetVersion, PageRequest,
     TablePage,
@@ -77,7 +77,15 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             .storage
             .project_root(detail.dataset.project_id)
             .join(storage_uri);
-        self.reader.page(&path, request, MAX_PAGE_COLUMNS).await
+        let (steps, inputs) = self
+            .resolve(detail.dataset.project_id, &request.steps)
+            .await?;
+        let request = PageRequest {
+            steps,
+            inputs,
+            ..request.clone()
+        };
+        self.reader.page(&path, &request, MAX_PAGE_COLUMNS).await
     }
 
     /// Returns the versions of a dataset, newest first.
@@ -107,10 +115,61 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             ));
         }
         transform::validate(&steps)?;
+        let detail = self.get(id).await?;
+        let (steps, inputs) = self.resolve(detail.dataset.project_id, &steps).await?;
         Ok(PreparedRecipe {
-            detail: self.get(id).await?,
+            detail,
             steps,
+            inputs,
         })
+    }
+
+    /// Finds the file of each other dataset that a step reads. A step with no version gets
+    /// the current version, so a saved recipe names the exact version that it read.
+    async fn resolve(
+        &self,
+        project_id: ProjectId,
+        steps: &[Step],
+    ) -> Result<(Vec<Step>, StepInputs), DomainError> {
+        let root = self.storage.project_root(project_id);
+        let mut steps = steps.to_vec();
+        let mut inputs = StepInputs::new();
+        for (index, step) in steps.iter_mut().enumerate() {
+            let Some((dataset_id, version_id)) = step.input() else {
+                continue;
+            };
+            let number = index + 1;
+            let not_found = |what: &str| {
+                DomainError::new(
+                    ErrorCode::DatasetNotFound,
+                    format!("Step {number}: the {what} does not exist."),
+                )
+            };
+            let other = self
+                .datasets
+                .get(dataset_id)
+                .await?
+                .ok_or_else(|| not_found("other dataset"))?;
+            if other.dataset.project_id != project_id {
+                return Err(DomainError::new(
+                    ErrorCode::ValidationFailed,
+                    format!("Step {number}: the other dataset is in another project."),
+                ));
+            }
+            let version = match version_id {
+                None => other.version,
+                Some(version_id) => self
+                    .datasets
+                    .versions(dataset_id)
+                    .await?
+                    .into_iter()
+                    .find(|v| v.id == version_id)
+                    .ok_or_else(|| not_found("version of the other dataset"))?,
+            };
+            step.set_input_version(version.id);
+            inputs.insert(version.id, root.join(&version.storage_uri));
+        }
+        Ok((steps, inputs))
     }
 
     /// Applies a recipe to its parent version and saves the result as the new current version.
@@ -127,7 +186,11 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     where
         S: Clone + 'static,
     {
-        let PreparedRecipe { detail, steps } = request;
+        let PreparedRecipe {
+            detail,
+            steps,
+            inputs,
+        } = request;
         let dataset_id = detail.dataset.id;
         let root = self.storage.project_root(detail.dataset.project_id);
         job.report(0.0, "Reading the dataset versions");
@@ -145,7 +208,10 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         let storage_uri = format!("datasets/{dataset_id}/{id}.parquet");
         let target = root.join(&storage_uri);
         let source = root.join(&detail.version.storage_uri);
-        let summary = self.reader.write_version(&source, &steps, &target).await?;
+        let summary = self
+            .reader
+            .write_version(&source, &steps, &inputs, &target)
+            .await?;
         let result = async {
             job.check_cancelled()?;
             job.report(0.8, "Checking the result");
@@ -224,7 +290,9 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
 #[derive(Debug, Clone)]
 pub struct PreparedRecipe {
     detail: DatasetDetail,
+    /// The steps with the version of each other dataset that they read.
     steps: Vec<Step>,
+    inputs: StepInputs,
 }
 
 impl PreparedRecipe {

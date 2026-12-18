@@ -942,6 +942,7 @@ version = "0.1.0-alpha.1"
 dependencies = [
  "calamine",
  "datara-domain",
+ "datara-shared",
  "jiff",
  "polars",
  "rust_xlsxwriter",

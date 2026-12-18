@@ -5,6 +5,13 @@ export type Condition = Extract<Step, { op: "filter" }>["condition"];
 export type ColumnType = Extract<Step, { op: "cast" }>["to"];
 export type Aggregation = Extract<Step, { op: "aggregate" }>["aggregations"][number];
 export type AggregateFunction = Aggregation["function"];
+export type JoinKind = Extract<Step, { op: "join" }>["how"];
+
+/** The text of each join kind. */
+export const JOIN_KINDS: Record<JoinKind, string> = {
+  inner: "Only rows with a match",
+  left: "All rows",
+};
 
 /** The text of each aggregate function. */
 export const FUNCTIONS: Record<AggregateFunction, string> = {
@@ -43,8 +50,9 @@ export const CONDITIONS: Record<Condition, string> = {
   is_not_null: "is not null",
 };
 
-/** One line of text for a step. */
-export function describe(step: Step): string {
+/** One line of text for a step. `names` gives the name of each dataset of the project by id. */
+export function describe(step: Step, names?: Map<string, string>): string {
+  const other = (id: string) => names?.get(id) ?? "another dataset";
   switch (step.op) {
     case "select":
       return `Keep the columns ${step.columns.join(", ")}`;
@@ -63,5 +71,11 @@ export function describe(step: Step): string {
       const results = step.aggregations.map(outputName).join(", ");
       return step.by.length ? `Group by ${step.by.join(", ")} with ${results}` : `Summarize all rows with ${results}`;
     }
+    case "join": {
+      const keys = step.on.map((k) => `${k.left} = ${k.right}`).join(", ");
+      return `Join ${other(step.dataset_id)} on ${keys} (${JOIN_KINDS[step.how].toLowerCase()})`;
+    }
+    case "union":
+      return `Add the rows of ${other(step.dataset_id)}`;
   }
 }

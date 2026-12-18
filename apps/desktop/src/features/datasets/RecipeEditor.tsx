@@ -1,11 +1,12 @@
 import { Plus, X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button, Card, TextField } from "../../components/ui";
-import { useApplyRecipe, type Step } from "./api";
+import { useApplyRecipe, useDataset, useDatasets, type Step } from "./api";
 import {
   COLUMN_TYPES,
   CONDITIONS,
   FUNCTIONS,
+  JOIN_KINDS,
   MAX_STEPS,
   describe,
   needsValue,
@@ -14,6 +15,7 @@ import {
   type Aggregation,
   type ColumnType,
   type Condition,
+  type JoinKind,
 } from "./steps";
 
 type Op = Step["op"];
@@ -26,6 +28,8 @@ const OPS: Record<Op, string> = {
   sort: "Sort rows",
   dedupe: "Remove duplicates",
   aggregate: "Group and summarize",
+  join: "Join a dataset",
+  union: "Add rows of a dataset",
 };
 
 /**
@@ -47,6 +51,8 @@ export function RecipeEditor({
   onChange: (steps: Step[]) => void;
 }) {
   const apply = useApplyRecipe(projectId);
+  const datasets = useDatasets(projectId).data ?? [];
+  const names = new Map(datasets.map((d) => [d.id, d.name]));
 
   return (
     <Card
@@ -59,7 +65,7 @@ export function RecipeEditor({
             {steps.map((step, index) => (
               <li key={index} className="flex items-center gap-2">
                 <span className="w-6 text-right text-text-muted">{index + 1}.</span>
-                <span className="min-w-0 flex-1 truncate">{describe(step)}</span>
+                <span className="min-w-0 flex-1 truncate">{describe(step, names)}</span>
                 <Button
                   variant="ghost"
                   size="sm"
@@ -74,7 +80,11 @@ export function RecipeEditor({
         )}
 
         {steps.length < MAX_STEPS ? (
-          <StepForm columns={columns} onAdd={(step) => onChange([...steps, step])} />
+          <StepForm
+            columns={columns}
+            datasets={datasets.map((d) => ({ id: d.id, name: d.id === datasetId ? `${d.name} (this dataset)` : d.name }))}
+            onAdd={(step) => onChange([...steps, step])}
+          />
         ) : (
           <p className="text-text-muted">A recipe can have a maximum of {MAX_STEPS} steps.</p>
         )}
@@ -105,7 +115,16 @@ export function RecipeEditor({
   );
 }
 
-function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) => void }) {
+function StepForm({
+  columns,
+  datasets,
+  onAdd,
+}: {
+  columns: string[];
+  /** The datasets of the project, for a join or a union. */
+  datasets: { id: string; name: string }[];
+  onAdd: (step: Step) => void;
+}) {
   const [op, setOp] = useState<Op>("filter");
   const [column, setColumn] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
@@ -115,9 +134,16 @@ function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) =
   const [descending, setDescending] = useState(false);
   const [aggregations, setAggregations] = useState<Aggregation[]>([]);
   const [fn, setFn] = useState<AggregateFunction>("count");
+  const [otherId, setOtherId] = useState("");
+  const [how, setHow] = useState<JoinKind>("left");
+  const [otherColumn, setOtherColumn] = useState("");
   const [error, setError] = useState<string | null>(null);
   // A column that a previous step removed or renamed falls back to the first column.
   const selected = columns.includes(column) ? column : (columns[0] ?? "");
+  const other = datasets.some((d) => d.id === otherId) ? otherId : (datasets[0]?.id ?? "");
+  // The columns of the current version of the other dataset. The backend reads that version.
+  const otherColumns = (useDataset(other).data?.columns ?? []).map((c) => c.name);
+  const otherSelected = otherColumns.includes(otherColumn) ? otherColumn : (otherColumns[0] ?? "");
 
   function build(): Step | string {
     switch (op) {
@@ -135,6 +161,12 @@ function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) =
         return { op, column: selected, to: type };
       case "sort":
         return { op, column: selected, descending };
+      case "join":
+        if (!other || !otherSelected) return "Select a dataset and its key column.";
+        // shortcut: the form makes one key pair. The step takes more; add rows here when users ask.
+        return { op, dataset_id: other, version_id: null, how, on: [{ left: selected, right: otherSelected }] };
+      case "union":
+        return other ? { op, dataset_id: other, version_id: null } : "Select a dataset.";
       case "filter":
         if (needsValue(condition) && text === "") return "Enter a value.";
         return { op, column: selected, condition, value: needsValue(condition) ? text : null };
@@ -250,6 +282,35 @@ function StepForm({ columns, onAdd }: { columns: string[]; onAdd: (step: Step) =
             <Button variant="secondary" onClick={addSummary}>
               Add summary
             </Button>
+          </>
+        )}
+
+        {(op === "join" || op === "union") && (
+          <Select label="Dataset" value={other} onChange={setOtherId}>
+            {datasets.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        {op === "join" && (
+          <>
+            {columnSelect}
+            <Select label="Other column" value={otherSelected} onChange={setOtherColumn}>
+              {otherColumns.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </Select>
+            <Select label="Keep" value={how} onChange={(value) => setHow(value as JoinKind)}>
+              {Object.entries(JOIN_KINDS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
           </>
         )}
 
