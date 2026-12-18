@@ -1,6 +1,7 @@
 import { HashRouter, Route, Routes } from "react-router";
 import { AppShell } from "./components/layout/AppShell";
 import { useAppInfo } from "./features/app/app-info";
+import { DatasetPage } from "./features/datasets/DatasetPage";
 import { HomePage } from "./features/home/HomePage";
 import { ProjectPage } from "./features/projects/ProjectPage";
 
@@ -29,6 +30,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/projects/:projectId" element={<ProjectPage />} />
+          <Route path="/projects/:projectId/datasets/:datasetId" element={<DatasetPage />} />
         </Routes>
       </AppShell>
     </HashRouter>

@@ -2,9 +2,12 @@
 
 use std::str::FromStr;
 
-use datara_domain::dataset::{DataSource, Dataset, DatasetRepository, DatasetVersion};
-use datara_domain::error::DomainError;
-use datara_shared::ids::ProjectId;
+use datara_domain::dataset::{
+    DataSource, Dataset, DatasetDetail, DatasetRepository, DatasetVersion, SourceType,
+};
+use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::import::ColumnInfo;
+use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 
@@ -29,6 +32,7 @@ impl DatasetRepository for SqliteDatasetRepository {
         source: &DataSource,
         dataset: &Dataset,
         version: &DatasetVersion,
+        columns: &[ColumnInfo],
     ) -> Result<(), DomainError> {
         let mut tx = self.pool.begin().await.map_err(|e| storage_error(&e))?;
         sqlx::query(
@@ -80,6 +84,19 @@ impl DatasetRepository for SqliteDatasetRepository {
         .execute(&mut *tx)
         .await
         .map_err(|e| storage_error(&e))?;
+        for (position, column) in (0_i64..).zip(columns) {
+            sqlx::query(
+                "INSERT INTO dataset_columns (dataset_version_id, position, name, data_type) \
+                 VALUES (?, ?, ?, ?)",
+            )
+            .bind(version.id.to_string())
+            .bind(position)
+            .bind(&column.name)
+            .bind(&column.data_type)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| storage_error(&e))?;
+        }
         tx.commit().await.map_err(|e| storage_error(&e))
     }
 
@@ -94,6 +111,137 @@ impl DatasetRepository for SqliteDatasetRepository {
         .await
         .map_err(|e| storage_error(&e))?;
         rows.iter().map(dataset_from_row).collect()
+    }
+
+    async fn get(&self, id: DatasetId) -> Result<Option<DatasetDetail>, DomainError> {
+        let row = sqlx::query(
+            "SELECT id, project_id, source_id, name, row_count, column_count, schema_hash, \
+             current_version_id, created_at FROM datasets WHERE id = ?",
+        )
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let dataset = dataset_from_row(&row)?;
+        let source = self.source(&dataset).await?;
+        let version = self.version(&dataset).await?;
+        let columns = sqlx::query(
+            "SELECT name, data_type FROM dataset_columns WHERE dataset_version_id = ? \
+             ORDER BY position",
+        )
+        .bind(version.id.to_string())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?
+        .iter()
+        .map(|row| {
+            Ok(ColumnInfo {
+                name: row.try_get("name").map_err(|e| storage_error(&e))?,
+                data_type: row.try_get("data_type").map_err(|e| storage_error(&e))?,
+            })
+        })
+        .collect::<Result<_, DomainError>>()?;
+        Ok(Some(DatasetDetail {
+            dataset,
+            source,
+            version,
+            columns,
+        }))
+    }
+
+    async fn delete(&self, id: DatasetId) -> Result<(), DomainError> {
+        let mut tx = self.pool.begin().await.map_err(|e| storage_error(&e))?;
+        let source_id: Option<String> =
+            sqlx::query_scalar("SELECT source_id FROM datasets WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| storage_error(&e))?;
+        let Some(source_id) = source_id else {
+            return Err(DomainError::new(
+                ErrorCode::DatasetNotFound,
+                "The dataset does not exist.",
+            ));
+        };
+        // The versions and their columns go through ON DELETE CASCADE.
+        sqlx::query("DELETE FROM datasets WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| storage_error(&e))?;
+        sqlx::query(
+            "DELETE FROM data_sources WHERE id = ?1 \
+             AND NOT EXISTS (SELECT 1 FROM datasets WHERE source_id = ?1)",
+        )
+        .bind(source_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        tx.commit().await.map_err(|e| storage_error(&e))
+    }
+}
+
+impl SqliteDatasetRepository {
+    async fn source(&self, dataset: &Dataset) -> Result<DataSource, DomainError> {
+        let row = sqlx::query(
+            "SELECT id, project_id, source_type, original_name, original_path, content_hash, \
+             imported_at FROM data_sources WHERE id = ?",
+        )
+        .bind(dataset.source_id.to_string())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        let text = |name: &str| {
+            row.try_get::<String, _>(name)
+                .map_err(|e| storage_error(&e))
+        };
+        let optional = |name: &str| {
+            row.try_get::<Option<String>, _>(name)
+                .map_err(|e| storage_error(&e))
+        };
+        let source_type = text("source_type")?;
+        Ok(DataSource {
+            id: parse(&text("id")?)?,
+            project_id: parse(&text("project_id")?)?,
+            source_type: SourceType::parse(&source_type)
+                .ok_or_else(|| storage_error(&format!("unknown source type {source_type}")))?,
+            original_name: text("original_name")?,
+            original_path: optional("original_path")?,
+            content_hash: optional("content_hash")?,
+            imported_at: parse_timestamp(&text("imported_at")?)?,
+        })
+    }
+
+    async fn version(&self, dataset: &Dataset) -> Result<DatasetVersion, DomainError> {
+        let version_id: DatasetVersionId = dataset.current_version_id.ok_or_else(|| {
+            storage_error(&format!("dataset {} has no current version", dataset.id))
+        })?;
+        let row = sqlx::query(
+            "SELECT id, dataset_id, version_number, content_hash, storage_uri, created_at \
+             FROM dataset_versions WHERE id = ?",
+        )
+        .bind(version_id.to_string())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        let text = |name: &str| {
+            row.try_get::<String, _>(name)
+                .map_err(|e| storage_error(&e))
+        };
+        let number: i64 = row
+            .try_get("version_number")
+            .map_err(|e| storage_error(&e))?;
+        Ok(DatasetVersion {
+            id: parse(&text("id")?)?,
+            dataset_id: parse(&text("dataset_id")?)?,
+            version_number: u32::try_from(number).map_err(|e| storage_error(&e))?,
+            content_hash: text("content_hash")?,
+            storage_uri: text("storage_uri")?,
+            created_at: parse_timestamp(&text("created_at")?)?,
+        })
     }
 }
 
@@ -126,10 +274,8 @@ fn parse<T: FromStr<Err: std::fmt::Display>>(value: &str) -> Result<T, DomainErr
 
 #[cfg(test)]
 mod tests {
-    use datara_domain::dataset::SourceType;
-    use datara_domain::error::ErrorCode;
     use datara_domain::project::{Project, ProjectName, ProjectRepository};
-    use datara_shared::ids::{DatasetId, DatasetVersionId, SourceId};
+    use datara_shared::ids::SourceId;
     use jiff::Timestamp;
 
     use super::*;
@@ -192,7 +338,7 @@ mod tests {
         let f = fixture().await;
         let (source, dataset, version) = records(f.project.id);
         f.datasets
-            .register(&source, &dataset, &version)
+            .register(&source, &dataset, &version, &columns())
             .await
             .unwrap();
         assert_eq!(f.datasets.list(f.project.id).await.unwrap(), vec![dataset]);
@@ -207,11 +353,62 @@ mod tests {
         version.dataset_id = DatasetId::new();
         let err = f
             .datasets
-            .register(&source, &dataset, &version)
+            .register(&source, &dataset, &version, &columns())
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::StorageError);
         assert!(f.datasets.list(f.project.id).await.unwrap().is_empty());
+    }
+
+    fn columns() -> Vec<ColumnInfo> {
+        ["name", "age"]
+            .iter()
+            .zip(["String", "Int64"])
+            .map(|(name, data_type)| ColumnInfo {
+                name: (*name).into(),
+                data_type: data_type.into(),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn get_returns_source_version_and_schema() {
+        let f = fixture().await;
+        let (source, dataset, version) = records(f.project.id);
+        f.datasets
+            .register(&source, &dataset, &version, &columns())
+            .await
+            .unwrap();
+        let detail = f.datasets.get(dataset.id).await.unwrap().unwrap();
+        assert_eq!(detail.dataset, dataset);
+        assert_eq!(detail.source, source);
+        assert_eq!(detail.version, version);
+        assert_eq!(detail.columns, columns());
+        assert_eq!(f.datasets.get(DatasetId::new()).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn delete_removes_the_dataset_and_its_unused_source() {
+        let f = fixture().await;
+        let (source, dataset, version) = records(f.project.id);
+        f.datasets
+            .register(&source, &dataset, &version, &columns())
+            .await
+            .unwrap();
+        f.datasets.delete(dataset.id).await.unwrap();
+        assert_eq!(f.datasets.get(dataset.id).await.unwrap(), None);
+        let sources: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM data_sources")
+            .fetch_one(&f.datasets.pool)
+            .await
+            .unwrap();
+        let columns: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dataset_columns")
+            .fetch_one(&f.datasets.pool)
+            .await
+            .unwrap();
+        assert_eq!((sources, columns), (0, 0));
+
+        let err = f.datasets.delete(dataset.id).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::DatasetNotFound);
     }
 
     #[tokio::test]
@@ -219,7 +416,7 @@ mod tests {
         let f = fixture().await;
         let (source, dataset, version) = records(f.project.id);
         f.datasets
-            .register(&source, &dataset, &version)
+            .register(&source, &dataset, &version, &columns())
             .await
             .unwrap();
         f.projects.delete(f.project.id).await.unwrap();

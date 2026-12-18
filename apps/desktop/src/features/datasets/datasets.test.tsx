@@ -20,15 +20,32 @@ const dataset = {
   created_at: "2026-12-18T10:00:00Z",
 };
 
+const detail = {
+  version_number: 1,
+  content_hash: "sha256:bb",
+  schema_hash: "sha256:cc",
+  source: {
+    source_type: "local.csv",
+    original_name: "ventas.csv",
+    original_path: "C:\\data\\ventas.csv",
+    content_hash: "sha256:aa",
+    imported_at: "2026-12-18T10:00:00Z",
+  },
+  columns: [
+    { name: "producto", data_type: "String" },
+    { name: "precio", data_type: "Float64" },
+  ],
+};
+
 type Args = {
   path?: string;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
 };
 
 /** A fake backend. `calls` records the commands with their arguments. */
-function mockBackend(file = "C:\\data\\ventas.csv") {
+function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = []) {
   const calls: { cmd: string; args: Args }[] = [];
-  let datasets: (typeof dataset)[] = [];
+  let datasets = [...initial];
   mockIPC((cmd, args) => {
     calls.push({ cmd, args: args as Args });
     switch (cmd) {
@@ -56,6 +73,12 @@ function mockBackend(file = "C:\\data\\ventas.csv") {
       case "import_dataset":
         datasets = [dataset];
         return dataset;
+      case "dataset_get":
+        if (!datasets.length) throw { code: "DATASET_NOT_FOUND", message: "The dataset does not exist.", trace_id: "t" };
+        return { ...dataset, ...detail };
+      case "dataset_delete":
+        datasets = [];
+        return null;
     }
   });
   return calls;
@@ -103,6 +126,30 @@ describe("datasets", () => {
     expect(await screen.findByText("2 rows · 2 columns")).toBeInTheDocument();
     const imported = calls.find((c) => c.cmd === "import_dataset");
     expect(imported?.args.options?.sheetName).toBe("Sales");
+  });
+
+  it("opens a dataset with its schema and deletes it", async () => {
+    mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}`);
+    fireEvent.click(await screen.findByRole("link", { name: /ventas/ }));
+
+    expect(await screen.findByRole("heading", { name: "ventas" })).toBeInTheDocument();
+    expect(screen.getByText("C:\\data\\ventas.csv")).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: "2 precio Float64" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete dataset" }));
+    expect(await screen.findByText("No datasets yet. Import a CSV or Excel file to start.")).toBeInTheDocument();
+    expect(window.location.hash).toBe(`#/projects/${project.id}`);
+  });
+
+  it("warns about dependent datasets before a project delete (PR-009)", async () => {
+    mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}`);
+    await screen.findByText("1 in total");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete project" });
+    expect(dialog).toHaveTextContent("Its 1 dataset is deleted too.");
   });
 
   it("sends an empty delimiter as null", async () => {

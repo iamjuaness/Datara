@@ -1,0 +1,106 @@
+//! Dataset commands: `dataset_list`, `dataset_get`, `dataset_delete`.
+
+use datara_application::datasets::DatasetService;
+use datara_domain::dataset::{Dataset, DatasetDetail};
+use datara_shared::ids::{DatasetId, ProjectId};
+use datara_storage::local::LocalStorageProvider;
+use datara_storage::sqlite::SqliteDatasetRepository;
+use serde::Serialize;
+use tauri::State;
+
+use crate::commands::imports::ColumnDto;
+use crate::error::IpcError;
+
+/// The dataset service that the app keeps in its state.
+pub type Datasets = DatasetService<SqliteDatasetRepository, LocalStorageProvider>;
+
+/// A dataset as the frontend receives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DatasetDto {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub row_count: Option<u64>,
+    pub column_count: u32,
+    pub created_at: String,
+}
+
+impl From<Dataset> for DatasetDto {
+    fn from(dataset: Dataset) -> Self {
+        Self {
+            id: dataset.id.to_string(),
+            project_id: dataset.project_id.to_string(),
+            name: dataset.name,
+            row_count: dataset.row_count,
+            column_count: dataset.column_count,
+            created_at: dataset.created_at.to_string(),
+        }
+    }
+}
+
+/// The origin of a dataset. `original_path` is the file that the user imported.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceDto {
+    pub source_type: String,
+    pub original_name: String,
+    pub original_path: Option<String>,
+    pub content_hash: Option<String>,
+    pub imported_at: String,
+}
+
+/// A dataset with its source, current version and schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DatasetDetailDto {
+    #[serde(flatten)]
+    pub dataset: DatasetDto,
+    pub version_number: u32,
+    pub content_hash: String,
+    pub schema_hash: String,
+    pub source: SourceDto,
+    pub columns: Vec<ColumnDto>,
+}
+
+impl From<DatasetDetail> for DatasetDetailDto {
+    fn from(detail: DatasetDetail) -> Self {
+        Self {
+            version_number: detail.version.version_number,
+            content_hash: detail.version.content_hash,
+            schema_hash: detail.dataset.schema_hash.clone(),
+            source: SourceDto {
+                source_type: detail.source.source_type.as_str().to_owned(),
+                original_name: detail.source.original_name,
+                original_path: detail.source.original_path,
+                content_hash: detail.source.content_hash,
+                imported_at: detail.source.imported_at.to_string(),
+            },
+            columns: detail.columns.into_iter().map(ColumnDto::from).collect(),
+            dataset: detail.dataset.into(),
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn dataset_list(
+    datasets: State<'_, Datasets>,
+    project_id: ProjectId,
+) -> Result<Vec<DatasetDto>, IpcError> {
+    let list = datasets.list(project_id).await?;
+    Ok(list.into_iter().map(DatasetDto::from).collect())
+}
+
+#[tauri::command]
+pub async fn dataset_get(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+) -> Result<DatasetDetailDto, IpcError> {
+    Ok(datasets.get(dataset_id).await?.into())
+}
+
+/// Deletes the dataset records and its Parquet files. The original file is not changed.
+#[tauri::command]
+pub async fn dataset_delete(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+) -> Result<(), IpcError> {
+    Ok(datasets.delete(dataset_id).await?)
+}

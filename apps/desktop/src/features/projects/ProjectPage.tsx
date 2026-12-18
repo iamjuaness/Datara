@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
 import { useDeleteProject, useProject, useUpdateProject, type Project } from "./api";
+import { useDatasets } from "../datasets/api";
 import { DatasetsCard } from "../datasets/DatasetsCard";
 import { ProjectForm } from "./ProjectForm";
 
@@ -84,6 +85,13 @@ function EditProjectDialog({ project }: { project: Project }) {
 function DeleteProjectDialog({ project }: { project: Project }) {
   const remove = useDeleteProject();
   const navigate = useNavigate();
+  // PR-009: show the dependent datasets before the user confirms.
+  const datasets = useDatasets(project.id);
+  const count = datasets.data?.length ?? 0;
+  const dependents =
+    count === 0
+      ? ""
+      : ` Its ${count} ${count === 1 ? "dataset is" : "datasets are"} deleted too. The original files are not changed.`;
 
   return (
     <Dialog onOpenChange={(next) => !next && remove.reset()}>
@@ -95,7 +103,7 @@ function DeleteProjectDialog({ project }: { project: Project }) {
       </DialogTrigger>
       <DialogContent
         title="Delete project"
-        description={`Delete "${project.name}"? You cannot undo this action.`}
+        description={`Delete "${project.name}"?${dependents} You cannot undo this action.`}
       >
         {remove.error && (
           <p role="alert" className="mb-4 text-xs text-danger-text">

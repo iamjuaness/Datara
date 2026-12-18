@@ -3,5 +3,5 @@
 mod entity;
 mod repository;
 
-pub use entity::{DataSource, Dataset, DatasetVersion, SourceType};
+pub use entity::{DataSource, Dataset, DatasetDetail, DatasetVersion, SourceType};
 pub use repository::DatasetRepository;

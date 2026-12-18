@@ -23,6 +23,8 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
 | `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Dataset` |
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
+| `dataset_get` | `{ "datasetId" }` | `DatasetDetail` |
+| `dataset_delete` | `{ "datasetId" }` | `null`. Deletes the records and the Parquet files. The original file stays. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
@@ -32,6 +34,7 @@ A `null` delimiter uses a comma for `.csv` and a tab for `.tsv`. A `null` sheet 
 In a workbook, empty cells and Excel errors are null, and dates are ISO 8601 text.
 `Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.
 `Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.
+`DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.
 Argument names are camelCase. Tauri converts them to the snake_case parameters of the command.
 

@@ -1,6 +1,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { Table2, Upload } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 import { Button, Card } from "../../components/ui";
 import { useDatasets } from "./api";
 import { ImportDialog } from "./ImportDialog";
@@ -41,12 +42,17 @@ export function DatasetsCard({ projectId }: { projectId: string }) {
         {datasets.isSuccess && datasets.data.length > 0 && (
           <ul className="-mx-2 flex flex-col">
             {datasets.data.map((dataset) => (
-              <li key={dataset.id} className="flex items-center gap-3 rounded-md px-2 py-2">
-                <Table2 size={16} aria-hidden className="shrink-0 text-text-muted" />
-                <span className="truncate font-medium">{dataset.name}</span>
-                <span className="text-text-muted">
-                  {dataset.row_count ?? "?"} rows · {dataset.column_count} columns
-                </span>
+              <li key={dataset.id}>
+                <Link
+                  to={`/projects/${projectId}/datasets/${dataset.id}`}
+                  className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-surface-raised"
+                >
+                  <Table2 size={16} aria-hidden className="shrink-0 text-text-muted" />
+                  <span className="truncate font-medium">{dataset.name}</span>
+                  <span className="text-text-muted">
+                    {dataset.row_count ?? "?"} rows · {dataset.column_count} columns
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>
