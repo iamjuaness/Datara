@@ -8,6 +8,7 @@ mod error;
 mod logging;
 
 use datara_shared::redact::redact_home;
+use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
 
@@ -24,14 +25,18 @@ pub fn run() {
             logging::init(app.path().app_log_dir().ok().as_deref());
             tracing::info!(version = %app.package_info().version, "Datara started");
 
-            let db_path = app.path().app_data_dir()?.join("app").join("metadata.db");
+            let data_dir = app.path().app_data_dir()?;
+            let db_path = data_dir.join("app").join("metadata.db");
             let pool = tauri::async_runtime::block_on(datara_storage::sqlite::open(&db_path))
                 .inspect_err(|err| {
                     let detail = err.detail().unwrap_or_else(|| err.message());
                     let detail = redact_home(detail, std::env::home_dir().as_deref());
                     tracing::error!(%detail, "the metadata database could not be opened");
                 })?;
-            app.manage(Projects::new(SqliteProjectRepository::new(pool)));
+            app.manage(Projects::new(
+                SqliteProjectRepository::new(pool),
+                LocalStorageProvider::new(data_dir),
+            ));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
