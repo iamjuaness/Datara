@@ -85,6 +85,40 @@ const versions = [
   },
 ];
 
+const savedProfile = {
+  row_count: 2,
+  columns: [
+    {
+      name: "producto",
+      data_type: "String",
+      null_count: 0,
+      distinct_count: 2,
+      min: "Café",
+      max: "Té",
+      numeric: null,
+      top_values: [
+        { value: "Café", count: 1 },
+        { value: "Té", count: 1 },
+      ],
+      histogram: [],
+    },
+    {
+      name: "precio",
+      data_type: "Float64",
+      null_count: 1,
+      distinct_count: 12,
+      min: "1.5",
+      max: "9.0",
+      numeric: { mean: 1.5, std: null, q1: 1.5, median: 1.5, q3: 1.5 },
+      top_values: [{ value: "1.5", count: 1 }],
+      histogram: [
+        { start: 1.5, end: 5.25, count: 1 },
+        { start: 5.25, end: 9, count: 0 },
+      ],
+    },
+  ],
+};
+
 type Args = {
   jobId?: string;
   page?: {
@@ -106,6 +140,7 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
   const calls: { cmd: string; args: Args }[] = [];
   let datasets = [...initial];
   let jobs = [...initialJobs];
+  let profile: typeof savedProfile | null = null;
   // The import job completes after the command returns, like the real backend.
   async function completeImport() {
     datasets = [dataset];
@@ -167,6 +202,17 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
         return "C:\\data\\ventas.xlsx";
       case "dataset_export":
         jobs = [{ ...job, operation: "dataset.export", label: "Export ventas version 1 as XLSX", status: "running", progress: 0.1, message: "Writing the file" }];
+        return jobs[0];
+      case "dataset_profile":
+        return profile;
+      case "dataset_profile_run":
+        jobs = [{ ...job, operation: "dataset.profile", label: "Profile ventas version 1", status: "running", progress: 0.1, message: "Computing the statistics" }];
+        setTimeout(() => {
+          profile = savedProfile;
+          const done = { ...jobs[0], status: "completed", progress: 1, result_ref: versions[1].id };
+          jobs = [done];
+          void emit("job:completed", done);
+        }, 0);
         return jobs[0];
       case "dataset_apply_recipe":
         jobs = [{ ...job, operation: "dataset.transform", label: "Transform ventas", status: "running", progress: 0.1, message: "Applying the recipe" }];
@@ -385,6 +431,26 @@ describe("datasets", () => {
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(await screen.findByText("Export ventas version 1 as XLSX")).toBeInTheDocument();
+  });
+
+  it("computes the profile of a version as a job and shows it", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    expect(await screen.findByText("This version has no profile yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Compute profile" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "dataset_profile_run")?.args).toEqual({ datasetId: dataset.id, versionId: null }),
+    );
+    expect(await screen.findByText("Nulls 1 (50%) · Distinct 12")).toBeInTheDocument();
+    expect(screen.getByText("2 rows · 2 columns")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Histogram of precio in 2 bins from 1.5 to 9" })).toBeInTheDocument();
+    // A column with few values shows its frequent values and no histogram.
+    expect(screen.queryByRole("img", { name: /Histogram of producto/ })).not.toBeInTheDocument();
+    // A column where each value occurs one time shows no frequent values.
+    expect(screen.getAllByText("Each value occurs one time.")).toHaveLength(2);
+    // Max "9.0" shows as "9", like the end of the histogram.
+    expect(screen.getAllByText("9")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Compute again" })).toBeEnabled();
   });
 
   it("warns about dependent datasets before a project delete (PR-009)", async () => {

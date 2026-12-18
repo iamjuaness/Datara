@@ -6,6 +6,7 @@ import { JobsCard } from "../jobs/JobsCard";
 import { useDataset, useDeleteDataset, type DatasetDetail, type Step, type Version } from "./api";
 import { DataExplorer } from "./DataExplorer";
 import { ExportDialog } from "./ExportDialog";
+import { ProfileCard } from "./ProfileCard";
 import { RecipeEditor } from "./RecipeEditor";
 import { VersionsCard } from "./VersionsCard";
 
@@ -92,6 +93,8 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
       )}
 
       <VersionsCard datasetId={dataset.id} projectId={dataset.project_id} shown={shown?.id ?? null} onOpen={setShown} />
+
+      <ProfileCard key={shown?.id ?? `current-${dataset.version_number}`} dataset={dataset} version={shown} />
 
       <JobsCard projectId={dataset.project_id} />
 

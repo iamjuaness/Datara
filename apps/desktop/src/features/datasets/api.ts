@@ -97,6 +97,31 @@ const versionSchema = z.object({
   created_at: z.string(),
 });
 
+// Keep in sync with crates/domain/src/dataset/profile.rs.
+const columnProfileSchema = z.object({
+  name: z.string(),
+  data_type: z.string(),
+  null_count: z.number(),
+  distinct_count: z.number(),
+  min: z.string().nullable(),
+  max: z.string().nullable(),
+  numeric: z
+    .object({
+      mean: z.number().nullable(),
+      std: z.number().nullable(),
+      q1: z.number().nullable(),
+      median: z.number().nullable(),
+      q3: z.number().nullable(),
+    })
+    .nullable(),
+  top_values: z.array(z.object({ value: z.string(), count: z.number() })),
+  histogram: z.array(z.object({ start: z.number(), end: z.number(), count: z.number() })),
+});
+
+const profileSchema = z.object({ row_count: z.number(), columns: z.array(columnProfileSchema) });
+
+export type ColumnProfile = z.infer<typeof columnProfileSchema>;
+export type Profile = z.infer<typeof profileSchema>;
 export type Step = z.infer<typeof stepSchema>;
 export type Version = z.infer<typeof versionSchema>;
 export type Dataset = z.infer<typeof datasetSchema>;
@@ -176,6 +201,26 @@ export function useApplyRecipe(projectId: string) {
     mutationFn: ({ datasetId, steps }: { datasetId: string; steps: Step[] }) =>
       invokeCommand("dataset_apply_recipe", jobSchema, { datasetId, steps }),
     // The job events refresh the dataset when the job completes.
+    onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
+  });
+}
+
+/** The saved profile of a version, or `null` if no job made it. A `null` version is the current version. */
+export function useProfile(datasetId: string, versionId: string | null) {
+  return useQuery({
+    // The job events invalidate ["datasets"], so a completed profile job shows here.
+    queryKey: ["datasets", datasetId, "profile", versionId],
+    queryFn: () => invokeCommand("dataset_profile", profileSchema.nullable(), { datasetId, versionId }),
+    retry: false,
+  });
+}
+
+/** Starts a job that computes and saves the profile of a version. */
+export function useRunProfile(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { datasetId: string; versionId: string | null }) =>
+      invokeCommand("dataset_profile_run", jobSchema, args),
     onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });
 }
