@@ -34,6 +34,61 @@ pub enum Step {
         #[serde(default)]
         columns: Vec<String>,
     },
+    /// Groups the rows by the `by` columns and makes one row for each group, with one column
+    /// for each aggregation. With no `by` columns, it makes one row for all rows.
+    /// The groups keep the order of their first row.
+    Aggregate {
+        #[serde(default)]
+        by: Vec<String>,
+        aggregations: Vec<Aggregation>,
+    },
+}
+
+/// One result column of an aggregate step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Aggregation {
+    pub function: AggregateFunction,
+    /// The column to aggregate. `count` does not use a column.
+    #[serde(default)]
+    pub column: Option<String>,
+}
+
+impl Aggregation {
+    /// The name of the result column: `count`, or the column and the function, for example `price_sum`.
+    #[must_use]
+    pub fn output_name(&self) -> String {
+        match (&self.column, self.function) {
+            (Some(column), function) if function != AggregateFunction::Count => {
+                format!("{column}_{}", function.as_str())
+            }
+            _ => "count".to_owned(),
+        }
+    }
+}
+
+/// The function of an aggregation. Nulls do not count in `sum`, `mean`, `min` and `max`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AggregateFunction {
+    /// The number of rows in the group.
+    Count,
+    Sum,
+    Mean,
+    Min,
+    Max,
+}
+
+impl AggregateFunction {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Sum => "sum",
+            Self::Mean => "mean",
+            Self::Min => "min",
+            Self::Max => "max",
+        }
+    }
 }
 
 /// The column types that a cast can make. The names are the type names that the UI shows.
@@ -95,6 +150,25 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
             } if condition.needs_value() && value.is_none() => {
                 return Err(invalid(format!("Step {number}: the filter needs a value.")));
             }
+            Step::Aggregate { aggregations, .. } if aggregations.is_empty() => {
+                return Err(invalid(format!(
+                    "Step {number}: add one or more aggregations."
+                )));
+            }
+            Step::Aggregate { aggregations, .. } => {
+                for aggregation in aggregations {
+                    let is_count = aggregation.function == AggregateFunction::Count;
+                    if is_count != aggregation.column.is_none() {
+                        let function = aggregation.function.as_str();
+                        let rule = if is_count {
+                            "does not use a column"
+                        } else {
+                            "needs a column"
+                        };
+                        return Err(invalid(format!("Step {number}: `{function}` {rule}.")));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -130,6 +204,38 @@ mod tests {
         );
         assert_eq!(steps[4], Step::Dedupe { columns: vec![] });
         assert!(validate(&steps).is_ok());
+    }
+
+    #[test]
+    fn aggregations_name_their_columns_and_check_the_column_rule() {
+        let step: Step = serde_json::from_str(
+            r#"{"op": "aggregate", "by": ["product"], "aggregations": [
+                {"function": "count"}, {"function": "sum", "column": "price"}]}"#,
+        )
+        .unwrap();
+        let Step::Aggregate { aggregations, .. } = &step else {
+            panic!("not an aggregate step");
+        };
+        let names: Vec<String> = aggregations.iter().map(Aggregation::output_name).collect();
+        assert_eq!(names, ["count", "price_sum"]);
+        assert!(validate(&[step]).is_ok());
+
+        let aggregate = |function, column: Option<&str>| Step::Aggregate {
+            by: vec![],
+            aggregations: vec![Aggregation {
+                function,
+                column: column.map(Into::into),
+            }],
+        };
+        let err = validate(&[aggregate(AggregateFunction::Mean, None)]).unwrap_err();
+        assert_eq!(err.message(), "Step 1: `mean` needs a column.");
+        let err = validate(&[aggregate(AggregateFunction::Count, Some("a"))]).unwrap_err();
+        assert_eq!(err.message(), "Step 1: `count` does not use a column.");
+        let empty = Step::Aggregate {
+            by: vec!["a".into()],
+            aggregations: vec![],
+        };
+        assert!(validate(&[empty]).is_err());
     }
 
     #[test]

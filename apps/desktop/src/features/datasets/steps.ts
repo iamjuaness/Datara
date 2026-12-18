@@ -3,6 +3,22 @@ import type { Step } from "./api";
 // Keep in sync with crates/domain/src/dataset/transform.rs.
 export type Condition = Extract<Step, { op: "filter" }>["condition"];
 export type ColumnType = Extract<Step, { op: "cast" }>["to"];
+export type Aggregation = Extract<Step, { op: "aggregate" }>["aggregations"][number];
+export type AggregateFunction = Aggregation["function"];
+
+/** The text of each aggregate function. */
+export const FUNCTIONS: Record<AggregateFunction, string> = {
+  count: "Count of rows",
+  sum: "Sum",
+  mean: "Mean",
+  min: "Minimum",
+  max: "Maximum",
+};
+
+/** The name of the result column, like the backend: `count` or `<column>_<function>`. */
+export function outputName(aggregation: Aggregation): string {
+  return aggregation.function === "count" ? "count" : `${aggregation.column ?? ""}_${aggregation.function}`;
+}
 
 export const COLUMN_TYPES: ColumnType[] = ["String", "Int64", "Float64", "Boolean", "Date", "Datetime"];
 
@@ -43,5 +59,9 @@ export function describe(step: Step): string {
       return `Sort by ${step.column}${step.descending ? ", descending" : ""}`;
     case "dedupe":
       return step.columns.length ? `Remove duplicate rows by ${step.columns.join(", ")}` : "Remove duplicate rows";
+    case "aggregate": {
+      const results = step.aggregations.map(outputName).join(", ");
+      return step.by.length ? `Group by ${step.by.join(", ")} with ${results}` : `Summarize all rows with ${results}`;
+    }
   }
 }

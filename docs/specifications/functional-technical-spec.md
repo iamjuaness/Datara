@@ -1842,7 +1842,8 @@ Objetivo: transformar datasets sin modificar los archivos originales. Cada trans
 \- Un paso inválido da \`VALIDATION\_FAILED\` con el número del paso.\
 \- Una receta tiene un máximo de 50 pasos.\
 \- La versión importada se guarda en \`v1.parquet\`. Cada versión nueva se guarda en \`<versionId>.parquet\`: dos jobs del mismo dataset nunca escriben el mismo archivo.\
-\- La versión nueva es la versión actual. Las versiones anteriores no cambian.
+\- La versión nueva es la versión actual. Las versiones anteriores no cambian.\
+\- Una agregación (group-by) es un paso de receta. Su resultado es una versión nueva del mismo dataset, con su linaje.
 
 \*\*Criterios de aceptación\*\*
 
@@ -1950,7 +1951,7 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S2.1   \| Recetas y motor Polars     \| Vista previa de transformaciones    \|\
 \| S2.2   \| Versiones de dataset       \| Aplicar recetas como versiones       \|\
 \| S2.3   \| UI de transformación       \| Editor de pasos con vista previa    \|\
-\| S2.4   \| Agregaciones               \| Group-by como dataset nuevo         \|\
+\| S2.4   \| Agregaciones               \| Group-by como paso de receta        \|\
 \| S2.5   \| Joins y unions             \| Combinar datasets del proyecto      \|\
 \| S2.6   \| Exportación                \| CSV, Parquet y XLSX                 \|\
 \| S2.7   \| Integración completa       \| Flujo end-to-end y v0.2.0-alpha.1   \|

@@ -2,7 +2,7 @@
 //!
 //! Each step adds to the lazy plan. Polars reads and changes the data only when the caller collects.
 
-use datara_domain::dataset::transform::{ColumnType, Condition, Step};
+use datara_domain::dataset::transform::{AggregateFunction, ColumnType, Condition, Step};
 use datara_domain::error::{DomainError, ErrorCode};
 use polars::prelude::*;
 
@@ -102,6 +102,55 @@ pub(super) fn apply(mut frame: LazyFrame, steps: &[Step]) -> Result<LazyFrame, D
                     .then(|| columns.iter().map(|c| col(c.as_str())).collect());
                 frame.unique_stable_generic(subset, UniqueKeepStrategy::First)
             }
+            Step::Aggregate { by, aggregations } => {
+                for name in by {
+                    dtype(name)?;
+                }
+                let mut names = by.clone();
+                let mut results = Vec::with_capacity(aggregations.len());
+                for aggregation in aggregations {
+                    let name = aggregation.output_name();
+                    if names.contains(&name) {
+                        return Err(invalid(format!("the column `{name}` appears twice.")));
+                    }
+                    let result = match (aggregation.function, &aggregation.column) {
+                        // The row count is UInt32 in Polars. Int64 matches the other integer columns.
+                        (AggregateFunction::Count, _) => len().cast(DataType::Int64),
+                        (function, Some(column)) => {
+                            let column_type = dtype(column)?;
+                            let cell = col(column.as_str());
+                            match function {
+                                AggregateFunction::Sum | AggregateFunction::Mean
+                                    if !column_type.is_primitive_numeric() =>
+                                {
+                                    return Err(invalid(format!(
+                                        "`{}` needs a number column. `{column}` is {column_type:?}.",
+                                        function.as_str()
+                                    )));
+                                }
+                                AggregateFunction::Sum => cell.sum(),
+                                AggregateFunction::Mean => cell.mean(),
+                                AggregateFunction::Min => cell.min(),
+                                _ => cell.max(),
+                            }
+                        }
+                        (function, None) => {
+                            return Err(invalid(format!(
+                                "`{}` needs a column.",
+                                function.as_str()
+                            )));
+                        }
+                    };
+                    results.push(result.alias(name.as_str()));
+                    names.push(name);
+                }
+                if by.is_empty() {
+                    frame.select(results)
+                } else {
+                    let keys: Vec<Expr> = by.iter().map(|c| col(c.as_str())).collect();
+                    frame.group_by_stable(keys).agg(results)
+                }
+            }
         };
     }
     Ok(frame)
@@ -137,6 +186,8 @@ fn data_type(column_type: ColumnType) -> DataType {
 
 #[cfg(test)]
 mod tests {
+    use datara_domain::dataset::transform::Aggregation;
+
     use super::*;
 
     fn sales() -> LazyFrame {
@@ -250,6 +301,91 @@ mod tests {
             columns: vec!["quantity".into()],
         }]);
         assert_eq!(df.height(), 4);
+    }
+
+    fn aggregate(by: &[&str], aggregations: &[(AggregateFunction, Option<&str>)]) -> Step {
+        Step::Aggregate {
+            by: by.iter().map(|c| (*c).to_owned()).collect(),
+            aggregations: aggregations
+                .iter()
+                .map(|(function, column)| Aggregation {
+                    function: *function,
+                    column: column.map(Into::into),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn aggregate_groups_in_first_row_order() {
+        use AggregateFunction::{Count, Max, Mean, Min, Sum};
+        let df = run(&[aggregate(
+            &["product"],
+            &[
+                (Count, None),
+                (Sum, Some("quantity")),
+                (Mean, Some("quantity")),
+                (Min, Some("sold_on")),
+                (Max, Some("quantity")),
+            ],
+        )]);
+        let names: Vec<&str> = df.get_column_names().iter().map(|n| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "product",
+                "count",
+                "quantity_sum",
+                "quantity_mean",
+                "sold_on_min",
+                "quantity_max"
+            ]
+        );
+        assert_eq!(df.column("count").unwrap().dtype(), &DataType::Int64);
+        assert_eq!(
+            texts(&df, "product"),
+            [
+                Some("Coffee".into()),
+                Some("Tea".into()),
+                Some("coffee beans".into()),
+                Some("Cocoa".into())
+            ]
+        );
+        assert_eq!(
+            texts(&df, "count"),
+            [
+                Some("1".into()),
+                Some("2".into()),
+                Some("1".into()),
+                Some("1".into())
+            ]
+        );
+        // The null quantity does not count: the sum of a group with only nulls is 0.
+        assert_eq!(texts(&df, "quantity_sum")[2].as_deref(), Some("0"));
+        assert_eq!(texts(&df, "quantity_mean")[2], None);
+        assert_eq!(texts(&df, "sold_on_min")[1].as_deref(), Some("2026-02-02"));
+
+        let df = run(&[aggregate(&[], &[(Count, None), (Sum, Some("quantity"))])]);
+        assert_eq!(df.height(), 1);
+        assert_eq!(texts(&df, "count")[0].as_deref(), Some("5"));
+        assert_eq!(texts(&df, "quantity_sum")[0].as_deref(), Some("10"));
+    }
+
+    #[test]
+    fn aggregate_checks_types_and_names() {
+        use AggregateFunction::{Count, Mean, Sum};
+        let err = error(&[aggregate(&["product"], &[(Mean, Some("product"))])]);
+        assert_eq!(
+            err.message(),
+            "Step 1: `mean` needs a number column. `product` is String."
+        );
+        let err = error(&[aggregate(&["product"], &[(Count, None), (Count, None)])]);
+        assert_eq!(err.message(), "Step 1: the column `count` appears twice.");
+        let err = error(&[aggregate(&["missing"], &[(Sum, Some("quantity"))])]);
+        assert_eq!(
+            err.message(),
+            "Step 1: the column `missing` does not exist."
+        );
     }
 
     #[test]

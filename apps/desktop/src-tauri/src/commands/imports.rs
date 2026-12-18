@@ -679,6 +679,26 @@ mod tests {
             err["message"],
             "Step 1: the column `missing` does not exist."
         );
+
+        let summary = json!([{ "op": "aggregate", "aggregations": [
+            { "function": "count" },
+            { "function": "sum", "column": "quantity" },
+            { "function": "max", "column": "price" }
+        ] }]);
+        let page = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 10, "steps": summary } }),
+        )
+        .unwrap();
+        let names: Vec<&str> = page["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["count", "quantity_sum", "price_max"]);
+        assert_eq!(page["rows"], json!([["5", "21", "4.5"]]));
     }
 
     #[test]

@@ -62,7 +62,7 @@ export function DataExplorer({
       description={
         steps.length
           ? `Preview of version ${versionNumber} with ${steps.length} recipe ${steps.length === 1 ? "step" : "steps"}`
-          : `Version ${versionNumber} · ${rowCount?.toLocaleString() ?? "?"} rows`
+          : `Version ${versionNumber} · ${rowCount?.toLocaleString() ?? "?"} ${rowCount === 1 ? "row" : "rows"}`
       }
     >
       <div className="flex flex-col gap-3">
