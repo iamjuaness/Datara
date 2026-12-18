@@ -2,15 +2,15 @@ import { ArrowLeft, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Card, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
-import { useJobEvents } from "../jobs/api";
-import { useDataset, useDeleteDataset, type DatasetDetail, type Version } from "./api";
+import { JobsCard } from "../jobs/JobsCard";
+import { useDataset, useDeleteDataset, type DatasetDetail, type Step, type Version } from "./api";
 import { DataExplorer } from "./DataExplorer";
+import { RecipeEditor } from "./RecipeEditor";
 import { VersionsCard } from "./VersionsCard";
 
 export function DatasetPage() {
   const { projectId = "", datasetId = "" } = useParams();
   const dataset = useDataset(datasetId);
-  useJobEvents(projectId);
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
@@ -35,6 +35,9 @@ export function DatasetPage() {
 function DatasetView({ dataset }: { dataset: DatasetDetail }) {
   // The version that the Data card shows. `null` is the current version.
   const [shown, setShown] = useState<Version | null>(null);
+  // The recipe applies to the current version. The Data card shows its result.
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [columns, setColumns] = useState<string[]>([]);
   const facts: [string, string][] = [
     ["Rows", dataset.row_count?.toLocaleString() ?? "Unknown"],
     ["Columns", dataset.column_count.toLocaleString()],
@@ -63,12 +66,30 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
       </Card>
 
       <DataExplorer
-        key={`${shown?.id ?? "current"}-${dataset.version_number}`}
+        key={`${shown?.id ?? "current"}-${dataset.version_number}-${steps.length}`}
         dataset={dataset}
         version={shown ?? undefined}
+        steps={shown ? [] : steps}
+        onColumns={setColumns}
       />
 
+      {shown ? (
+        <Card title="Recipe">
+          <p className="text-text-muted">A recipe applies to the current version. Open the current version to edit a recipe.</p>
+        </Card>
+      ) : (
+        <RecipeEditor
+          datasetId={dataset.id}
+          projectId={dataset.project_id}
+          steps={steps}
+          columns={columns}
+          onChange={setSteps}
+        />
+      )}
+
       <VersionsCard datasetId={dataset.id} shown={shown?.id ?? null} onOpen={setShown} />
+
+      <JobsCard projectId={dataset.project_id} />
 
       <Card title="Schema" description={`${dataset.columns.length} columns in the current version`}>
         <table className="w-full border-collapse text-left">
