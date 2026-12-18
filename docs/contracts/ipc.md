@@ -14,6 +14,15 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | Command | Parameters | Response |
 | --- | --- | --- |
 | `app_get_info` | None | `{ "name", "version", "tauri_version" }` |
+| `project_create` | `{ "input": ProjectInput }` | `Project` |
+| `project_list` | None | `Project[]`, newest first |
+| `project_get` | `{ "projectId" }` | `Project` |
+| `project_update` | `{ "projectId", "input": ProjectInput }` | `Project` |
+| `project_delete` | `{ "projectId" }` | `null` |
+
+`ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
+`Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
+Argument names are camelCase. Tauri converts them to the snake_case parameters of the command.
 
 ## Error format
 
