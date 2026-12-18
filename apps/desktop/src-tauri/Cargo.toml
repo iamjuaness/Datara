@@ -1,0 +1,23 @@
+[package]
+name = "datara-desktop"
+description = "Datara desktop app. Composition root that connects adapters to use cases."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# The `_lib` suffix prevents a name conflict between the lib and the bin on Windows (cargo#8519).
+name = "datara_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Keep the major.minor of `tauri` equal to `@tauri-apps/api` in package.json.
+tauri = { version = "~2.13.1", features = [] }
+
+[lints]
+workspace = true

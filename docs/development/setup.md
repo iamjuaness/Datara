@@ -36,3 +36,11 @@ git --version
 ```powershell
 pnpm install --frozen-lockfile
 ```
+
+## Run the app
+
+```powershell
+pnpm --filter @datara/desktop tauri dev
+```
+
+The first run compiles all Rust crates. It can take some minutes.
