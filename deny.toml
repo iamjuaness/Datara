@@ -5,6 +5,13 @@ targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"]
 
 [advisories]
 yanked = "deny"
+# quick-xml 0.39 comes only through object_store, which Polars uses for cloud scans. Datara reads
+# local files only, so no XML from a server reaches it. Remove these entries when Polars uses an
+# object_store version with quick-xml 0.41 or later. Calamine uses quick-xml 0.42, which has the fix.
+ignore = [
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.39 in object_store only parses cloud responses; Datara has no cloud sources" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.39 in object_store only parses cloud responses; Datara has no cloud sources" },
+]
 
 [licenses]
 allow = [
