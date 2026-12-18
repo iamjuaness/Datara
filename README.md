@@ -12,3 +12,7 @@ Status: pre-code. Read `docs/specifications/functional-technical-spec.md`.
 - `develop`: default branch. Receives PRs from `feat/*`, `fix/*`, `chore/*`, `docs/*`.
 
 Do not push directly to `develop` or `master`.
+
+## Releases
+
+We create a release only when a group of commits adds real value for users. Read `docs/development/release-policy.md`.
