@@ -572,6 +572,7 @@ mod tests {
 
         let mut profile = DatasetProfile {
             row_count: 42,
+            duplicate_rows: 0,
             columns: vec![],
         };
         f.datasets.save_profile(version.id, &profile).await.unwrap();

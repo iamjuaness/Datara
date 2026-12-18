@@ -1,0 +1,253 @@
+//! Data quality issues that the rules find in a profile (spec 11.12).
+
+use serde::{Deserialize, Serialize};
+
+use super::profile::{ColumnProfile, DatasetProfile};
+
+/// The share of null values from which a null issue has medium severity.
+const MEDIUM_NULLS: f64 = 0.05;
+
+/// The share of null values from which a null issue has high severity.
+const HIGH_NULLS: f64 = 0.5;
+
+/// The type of a quality issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueKind {
+    /// The column has null values.
+    Nulls,
+    /// Some rows are equal to an earlier row in all columns.
+    DuplicateRows,
+    /// Some text values start or end with white space.
+    Whitespace,
+    /// All values that are not null are equal.
+    Constant,
+    /// Some values are outside the IQR fences.
+    Outliers,
+}
+
+/// How much an issue can change an analysis. The order is from low to high.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Low,
+    Medium,
+    High,
+}
+
+/// One quality issue of a dataset version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QualityIssue {
+    pub kind: IssueKind,
+    pub severity: Severity,
+    /// The column of the issue. `None` for an issue of all rows.
+    pub column: Option<String>,
+    /// The number of rows or values with the issue.
+    pub count: u64,
+    pub message: String,
+}
+
+/// Finds the quality issues of a profile. High severity is first. Equal severities keep the column order.
+#[must_use]
+pub fn issues(profile: &DatasetProfile) -> Vec<QualityIssue> {
+    let mut found = Vec::new();
+    if profile.duplicate_rows > 0 {
+        found.push(QualityIssue {
+            kind: IssueKind::DuplicateRows,
+            severity: Severity::Medium,
+            column: None,
+            count: profile.duplicate_rows,
+            message: format!(
+                "{} {} equal to an earlier row.",
+                profile.duplicate_rows,
+                if profile.duplicate_rows == 1 {
+                    "row is"
+                } else {
+                    "rows are"
+                }
+            ),
+        });
+    }
+    for column in &profile.columns {
+        column_issues(column, profile.row_count, &mut found);
+    }
+    // A stable sort keeps the column order in each severity.
+    found.sort_by_key(|issue| std::cmp::Reverse(issue.severity));
+    found
+}
+
+fn column_issues(column: &ColumnProfile, rows: u64, found: &mut Vec<QualityIssue>) {
+    let issue = |kind, severity, count, message: String| QualityIssue {
+        kind,
+        severity,
+        column: Some(column.name.clone()),
+        count,
+        message,
+    };
+    if column.null_count > 0 {
+        #[expect(clippy::cast_precision_loss, reason = "a share needs no exact count")]
+        let share = column.null_count as f64 / rows.max(1) as f64;
+        let severity = if share >= HIGH_NULLS {
+            Severity::High
+        } else if share >= MEDIUM_NULLS {
+            Severity::Medium
+        } else {
+            Severity::Low
+        };
+        let message = if column.null_count == rows {
+            "All values are null.".to_owned()
+        } else {
+            format!(
+                "{} {} null ({:.1}%).",
+                column.null_count,
+                if column.null_count == 1 {
+                    "value is"
+                } else {
+                    "values are"
+                },
+                share * 100.0
+            )
+        };
+        found.push(issue(
+            IssueKind::Nulls,
+            severity,
+            column.null_count,
+            message,
+        ));
+    }
+    if column.distinct_count == 1 && rows > 1 {
+        let value = column.min.as_deref().unwrap_or("?");
+        found.push(issue(
+            IssueKind::Constant,
+            Severity::Medium,
+            rows - column.null_count,
+            format!("All values are \"{value}\"."),
+        ));
+    }
+    if column.whitespace_count > 0 {
+        found.push(issue(
+            IssueKind::Whitespace,
+            Severity::Medium,
+            column.whitespace_count,
+            format!(
+                "{} text {} with white space.",
+                column.whitespace_count,
+                if column.whitespace_count == 1 {
+                    "value starts or ends"
+                } else {
+                    "values start or end"
+                }
+            ),
+        ));
+    }
+    if column.outlier_count > 0 {
+        found.push(issue(
+            IssueKind::Outliers,
+            Severity::Low,
+            column.outlier_count,
+            format!(
+                "{} {} outside the IQR fences.",
+                column.outlier_count,
+                if column.outlier_count == 1 {
+                    "value is"
+                } else {
+                    "values are"
+                }
+            ),
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn column(name: &str) -> ColumnProfile {
+        ColumnProfile {
+            name: name.into(),
+            data_type: "String".into(),
+            null_count: 0,
+            distinct_count: 10,
+            whitespace_count: 0,
+            outlier_count: 0,
+            min: Some("a".into()),
+            max: Some("z".into()),
+            numeric: None,
+            top_values: vec![],
+            histogram: vec![],
+        }
+    }
+
+    fn profile(duplicate_rows: u64, columns: Vec<ColumnProfile>) -> DatasetProfile {
+        DatasetProfile {
+            row_count: 100,
+            duplicate_rows,
+            columns,
+        }
+    }
+
+    #[test]
+    fn a_clean_profile_has_no_issues() {
+        assert!(issues(&profile(0, vec![column("a")])).is_empty());
+    }
+
+    #[test]
+    fn issues_are_sorted_by_severity_then_column() {
+        let found = issues(&profile(
+            1,
+            vec![
+                ColumnProfile {
+                    null_count: 3,
+                    whitespace_count: 1,
+                    ..column("name")
+                },
+                ColumnProfile {
+                    null_count: 60,
+                    outlier_count: 2,
+                    ..column("price")
+                },
+                ColumnProfile {
+                    null_count: 5,
+                    distinct_count: 1,
+                    min: Some("EUR".into()),
+                    ..column("currency")
+                },
+            ],
+        ));
+        let summary: Vec<_> = found
+            .iter()
+            .map(|i| (i.severity, i.kind, i.column.as_deref(), i.count))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (Severity::High, IssueKind::Nulls, Some("price"), 60),
+                (Severity::Medium, IssueKind::DuplicateRows, None, 1),
+                (Severity::Medium, IssueKind::Whitespace, Some("name"), 1),
+                (Severity::Medium, IssueKind::Nulls, Some("currency"), 5),
+                (Severity::Medium, IssueKind::Constant, Some("currency"), 95),
+                (Severity::Low, IssueKind::Nulls, Some("name"), 3),
+                (Severity::Low, IssueKind::Outliers, Some("price"), 2),
+            ]
+        );
+        assert_eq!(found[1].message, "1 row is equal to an earlier row.");
+        assert_eq!(found[0].message, "60 values are null (60.0%).");
+        assert_eq!(found[4].message, "All values are \"EUR\".");
+    }
+
+    #[test]
+    fn an_all_null_column_is_one_high_issue() {
+        let found = issues(&profile(
+            0,
+            vec![ColumnProfile {
+                null_count: 100,
+                distinct_count: 0,
+                min: None,
+                ..column("empty")
+            }],
+        ));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].severity, Severity::High);
+        assert_eq!(found[0].message, "All values are null.");
+    }
+}

@@ -23,14 +23,22 @@ pub(super) fn profile(path: &Path, max_columns: usize) -> Result<DatasetProfile,
         .select([len().alias("rows")])
         .collect()
         .map_err(error)?;
+    let unique = frame
+        .clone()
+        .unique_generic(None, UniqueKeepStrategy::Any)
+        .select([len().alias("rows")])
+        .collect()
+        .map_err(error)?;
     let columns = schema
         .iter()
         .take(max_columns)
         .map(|(name, dtype)| column(&frame, name, dtype))
         .collect::<PolarsResult<_>>()
         .map_err(error)?;
+    let row_count = count(&rows, "rows").map_err(error)?;
     Ok(DatasetProfile {
-        row_count: count(&rows, "rows").map_err(error)?,
+        row_count,
+        duplicate_rows: row_count.saturating_sub(count(&unique, "rows").map_err(error)?),
         columns,
     })
 }
@@ -52,7 +60,22 @@ fn column(frame: &LazyFrame, name: &PlSmallStr, dtype: &DataType) -> PolarsResul
     if ordered {
         exprs.extend([value().min().alias("min"), value().max().alias("max")]);
     }
+    if matches!(dtype, DataType::String) {
+        let padded = value().str().contains(lit(r"^\s|\s$"), true);
+        exprs.push(value().filter(padded).count().alias("whitespace"));
+    }
     if numeric {
+        let quartile = |q: f64| finite().quantile(lit(q), QuantileMethod::Linear);
+        let iqr = quartile(0.75) - quartile(0.25);
+        let low = quartile(0.25) - lit(1.5) * iqr.clone();
+        let high = quartile(0.75) + lit(1.5) * iqr;
+        let x = finite();
+        exprs.push(
+            x.clone()
+                .filter(x.clone().lt(low).or(x.gt(high)))
+                .count()
+                .alias("outliers"),
+        );
         exprs.extend([
             finite().count().alias("finite"),
             finite().min().alias("low"),
@@ -99,6 +122,8 @@ fn column(frame: &LazyFrame, name: &PlSmallStr, dtype: &DataType) -> PolarsResul
         name: name.to_string(),
         data_type: type_name(dtype),
         null_count: count(&stats, "nulls")?,
+        whitespace_count: optional_count(&stats, "whitespace")?,
+        outlier_count: optional_count(&stats, "outliers")?,
         distinct_count: count(&stats, "distinct")?,
         min: text("min")?,
         max: text("max")?,
@@ -193,6 +218,15 @@ fn histogram(
         .collect())
 }
 
+/// A count that only some column types have. 0 if the column type has no such count.
+fn optional_count(df: &DataFrame, field: &str) -> PolarsResult<u64> {
+    if df.schema().contains(field) {
+        count(df, field)
+    } else {
+        Ok(0)
+    }
+}
+
 fn count(df: &DataFrame, field: &str) -> PolarsResult<u64> {
     Ok(df.column(field)?.get(0)?.extract::<u64>().unwrap_or(0))
 }
@@ -270,6 +304,25 @@ mod tests {
         assert_eq!(flag.top_values[0].value, "true");
         assert_eq!(flag.top_values[0].count, 4);
         assert!(flag.histogram.is_empty());
+    }
+
+    #[test]
+    fn profile_counts_duplicates_padded_text_and_outliers() {
+        let dir = tempfile::tempdir().unwrap();
+        let df = df!(
+            "name" => ["a", " b", "c ", "a", "d", "e"],
+            "amount" => [1.0, 2.0, 3.0, 1.0, 2.0, 100.0],
+        )
+        .unwrap();
+        let profile = profile(&write(&dir, df), 10).unwrap();
+        // Row 4 is equal to row 1.
+        assert_eq!(profile.duplicate_rows, 1);
+        let [name, amount] = profile.columns.as_slice() else {
+            panic!("two columns");
+        };
+        assert_eq!((name.whitespace_count, name.outlier_count), (2, 0));
+        // Q1 = 1.25 and Q3 = 2.75, so the fences are -1 and 5.
+        assert_eq!((amount.whitespace_count, amount.outlier_count), (0, 1));
     }
 
     #[test]

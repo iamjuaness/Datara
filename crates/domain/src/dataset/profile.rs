@@ -15,6 +15,8 @@ pub const HISTOGRAM_BINS: usize = 20;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DatasetProfile {
     pub row_count: u64,
+    /// The number of rows that are equal to an earlier row in all columns.
+    pub duplicate_rows: u64,
     /// The profiles of the first [`MAX_PROFILE_COLUMNS`] columns, in schema order.
     pub columns: Vec<ColumnProfile>,
 }
@@ -31,6 +33,11 @@ pub struct ColumnProfile {
     pub min: Option<String>,
     /// The largest value as text. `None` for a column with no values or no order.
     pub max: Option<String>,
+    /// The number of text values that start or end with white space. 0 for other types.
+    pub whitespace_count: u64,
+    /// The number of finite values outside the IQR fences: below Q1 - 1.5 IQR or above Q3 + 1.5 IQR.
+    /// 0 for other types.
+    pub outlier_count: u64,
     /// The statistics of a numeric column. `None` for other types.
     pub numeric: Option<NumericStats>,
     /// The most frequent values, most frequent first. Equal counts are in value order.

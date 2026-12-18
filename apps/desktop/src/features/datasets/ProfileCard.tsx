@@ -1,6 +1,13 @@
 import { Button, Card } from "../../components/ui";
 import { isOpen, useJobs } from "../jobs/api";
-import { useProfile, useRunProfile, type ColumnProfile, type DatasetDetail, type Version } from "./api";
+import {
+  useProfile,
+  useRunProfile,
+  type ColumnProfile,
+  type DatasetDetail,
+  type QualityIssue,
+  type Version,
+} from "./api";
 
 /** The number of frequent values in a profile. A column with this many values or fewer shows no histogram. */
 const TOP_VALUES = 10;
@@ -49,6 +56,8 @@ export function ProfileCard({ dataset, version }: { dataset: DatasetDetail; vers
             {profile.data.row_count.toLocaleString()} {profile.data.row_count === 1 ? "row" : "rows"} ·{" "}
             {profile.data.columns.length} {profile.data.columns.length === 1 ? "column" : "columns"}
           </p>
+          <Issues issues={profile.data.issues} />
+          <h3 className="mt-4 text-sm font-semibold">Columns</h3>
           <ul className="mt-2 flex flex-col">
             {profile.data.columns.map((column) => (
               <li key={column.name} className="border-t border-border first:border-t-0">
@@ -59,6 +68,38 @@ export function ProfileCard({ dataset, version }: { dataset: DatasetDetail; vers
         </>
       )}
     </Card>
+  );
+}
+
+const SEVERITY_STYLE = {
+  high: "bg-danger/20 text-danger-text",
+  medium: "bg-accent/20 text-text",
+  low: "bg-surface-raised text-text-muted",
+} as const;
+
+/** The quality issues of a version, high severity first (spec 11.12). */
+function Issues({ issues }: { issues: QualityIssue[] }) {
+  return (
+    <section aria-label="Quality issues" className="mt-4">
+      <h3 className="text-sm font-semibold">Quality issues</h3>
+      {issues.length === 0 ? (
+        <p className="mt-2 text-text-muted">The rules found no issues.</p>
+      ) : (
+        <ul className="mt-2 flex flex-col gap-1.5">
+          {issues.map((issue) => (
+            <li key={`${issue.kind}-${issue.column ?? ""}`} className="flex items-baseline gap-3">
+              <span className={`w-16 shrink-0 rounded px-1.5 py-0.5 text-center text-xs capitalize ${SEVERITY_STYLE[issue.severity]}`}>
+                {issue.severity}
+              </span>
+              <span className="min-w-0">
+                <span className="font-medium">{issue.column ?? "All rows"}</span>
+                <span className="text-text-muted">: {issue.message}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
