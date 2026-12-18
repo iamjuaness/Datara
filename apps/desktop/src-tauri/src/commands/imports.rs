@@ -1,8 +1,9 @@
 //! Import commands: `import_list_sheets`, `import_preview`, `import_dataset`.
+//! `import_dataset` runs the import in a job.
 
 use std::path::PathBuf;
 
-use datara_application::imports::{ImportInput, ImportService};
+use datara_application::imports::{IMPORT_OPERATION, ImportInput, ImportService};
 use datara_domain::import::{ColumnInfo, TablePreview};
 use datara_infrastructure::polars::PolarsTabularReader;
 use datara_shared::ids::ProjectId;
@@ -11,7 +12,7 @@ use datara_storage::sqlite::{SqliteDatasetRepository, SqliteProjectRepository};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::commands::datasets::DatasetDto;
+use crate::commands::jobs::{JobDto, Jobs};
 use crate::error::IpcError;
 
 /// The import service that the app keeps in its state.
@@ -96,22 +97,37 @@ pub async fn import_preview(
     Ok(imports.preview(&path, &options.into()).await?.into())
 }
 
+/// Checks the request, then starts an import job. The job result is the dataset ID.
 #[tauri::command]
 pub async fn import_dataset(
     imports: State<'_, Imports>,
+    jobs: State<'_, Jobs>,
     project_id: ProjectId,
     path: PathBuf,
     options: ImportOptionsDto,
-) -> Result<DatasetDto, IpcError> {
-    Ok(imports
-        .import(project_id, &path, &options.into())
-        .await?
-        .into())
+) -> Result<JobDto, IpcError> {
+    let request = imports.prepare(project_id, &path, &options.into()).await?;
+    let label = format!("Import {}", request.file_name());
+    let service = imports.inner().clone();
+    let job = jobs
+        .submit(
+            project_id,
+            IMPORT_OPERATION,
+            &label,
+            move |job| async move {
+                let dataset = service.run(request, &job).await?;
+                Ok(Some(dataset.id.to_string()))
+            },
+        )
+        .await?;
+    Ok(job.into())
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use datara_storage::sqlite::open_in_memory;
     use serde_json::{Value, json};
@@ -120,14 +136,15 @@ mod tests {
         INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
     };
     use tauri::webview::InvokeRequest;
-    use tauri::{App, WebviewWindow};
+    use tauri::{App, Listener, Manager, WebviewWindow};
 
     use super::*;
     use crate::commands::datasets::{self, Datasets};
+    use crate::commands::jobs::{self, EventNotifier};
     use crate::commands::projects::{self, Projects};
 
     struct TestApp {
-        _app: App<MockRuntime>,
+        app: App<MockRuntime>,
         webview: WebviewWindow<MockRuntime>,
         data: tempfile::TempDir,
     }
@@ -136,6 +153,7 @@ mod tests {
         let pool = tauri::async_runtime::block_on(open_in_memory()).unwrap();
         let data = tempfile::tempdir().unwrap();
         let storage = LocalStorageProvider::new(data.path());
+        let jobs_pool = pool.clone();
         let app = mock_builder()
             .manage(Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
@@ -155,18 +173,22 @@ mod tests {
                 import_dataset,
                 datasets::dataset_list,
                 datasets::dataset_get,
-                datasets::dataset_delete
+                datasets::dataset_delete,
+                jobs::job_get,
+                jobs::job_list,
+                jobs::job_cancel
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
+        app.manage(Jobs::new(
+            datara_storage::sqlite::SqliteJobRepository::new(jobs_pool),
+            EventNotifier::new(app.handle().clone()),
+            2,
+        ));
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
-        TestApp {
-            _app: app,
-            webview,
-            data,
-        }
+        TestApp { app, webview, data }
     }
 
     fn invoke(app: &TestApp, cmd: &str, args: Value) -> Result<Value, Value> {
@@ -183,6 +205,34 @@ mod tests {
             },
         )
         .map(|body| body.deserialize::<Value>().unwrap())
+    }
+
+    /// Waits until the job is finished and returns it.
+    fn finished(app: &TestApp, job: &Value) -> Value {
+        for _ in 0..1000 {
+            let job = invoke(app, "job_get", json!({ "jobId": job["id"] })).unwrap();
+            if ["completed", "failed", "cancelled"].contains(&job["status"].as_str().unwrap()) {
+                return job;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the job did not finish");
+    }
+
+    /// Starts an import job, waits for it and returns the imported dataset.
+    fn import(app: &TestApp, project_id: &str, path: &std::path::Path, options: Value) -> Value {
+        let job = invoke(
+            app,
+            "import_dataset",
+            json!({ "projectId": project_id, "path": path, "options": options }),
+        )
+        .unwrap();
+        let job = finished(app, &job);
+        assert_eq!(job["status"], "completed", "{job}");
+        let list = invoke(app, "dataset_list", json!({ "projectId": project_id })).unwrap();
+        let dataset = list[0].clone();
+        assert_eq!(job["result_ref"], dataset["id"]);
+        dataset
     }
 
     fn options() -> Value {
@@ -211,12 +261,22 @@ mod tests {
         assert_eq!(preview["columns"][1]["data_type"], "Float64");
         assert_eq!(preview["rows"][1], json!(["Té", null]));
 
-        let dataset = invoke(
+        let created = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&created);
+        app.app.listen_any("dataset:created", move |event| {
+            sink.lock().unwrap().push(event.payload().to_owned());
+        });
+        let job = invoke(
             &app,
             "import_dataset",
             json!({ "projectId": project_id, "path": csv, "options": options() }),
         )
         .unwrap();
+        assert_eq!(job["status"], "pending");
+        assert_eq!(job["operation"], "dataset.import");
+        assert_eq!(job["label"], "Import Ventas.csv");
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        let dataset = import(&app, project_id, &csv, options());
         assert_eq!(dataset["name"], "Ventas");
         assert_eq!(dataset["row_count"], 2);
         assert_eq!(dataset["column_count"], 2);
@@ -231,7 +291,23 @@ mod tests {
         assert!(parquet.is_file());
 
         let list = invoke(&app, "dataset_list", json!({ "projectId": project_id })).unwrap();
-        assert_eq!(list, json!([dataset]));
+        assert_eq!(
+            list.as_array().unwrap().len(),
+            2,
+            "the first job also imported the file"
+        );
+        let history = invoke(&app, "job_list", json!({ "projectId": project_id })).unwrap();
+        assert_eq!(history.as_array().unwrap().len(), 2);
+        assert_eq!(history[0]["status"], "completed");
+        assert_eq!(history[0]["progress"], 1.0);
+        let created = created.lock().unwrap();
+        assert_eq!(created.len(), 2);
+        assert!(
+            created
+                .iter()
+                .any(|payload| payload.contains(dataset["id"].as_str().unwrap()))
+        );
+        drop(created);
 
         let id = dataset["id"].clone();
         let detail = invoke(&app, "dataset_get", json!({ "datasetId": id })).unwrap();
@@ -283,12 +359,7 @@ mod tests {
         .unwrap();
         assert_eq!(preview["columns"][1]["data_type"], "Int64");
 
-        let dataset = invoke(
-            &app,
-            "import_dataset",
-            json!({ "projectId": project_id, "path": xlsx, "options": options }),
-        )
-        .unwrap();
+        let dataset = import(&app, project_id, &xlsx, options);
         assert_eq!(dataset["name"], "libro");
         assert_eq!(dataset["row_count"], 1);
 
@@ -320,13 +391,19 @@ mod tests {
 
         let bad = app.data.path().join("bad.csv");
         fs::write(&bad, "a;b\n1;2;3;4\n").unwrap();
-        let err = invoke(
+        let job = invoke(
             &app,
             "import_dataset",
             json!({ "projectId": project_id, "path": bad, "options": options() }),
         )
-        .unwrap_err();
-        assert_eq!(err["code"], "IMPORT_FAILED");
+        .unwrap();
+        let job = finished(&app, &job);
+        assert_eq!(job["status"], "failed");
+        assert_eq!(job["error_code"], "IMPORT_FAILED");
+        let err = invoke(&app, "job_cancel", json!({ "jobId": job["id"] })).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+        let err = invoke(&app, "job_get", json!({ "jobId": ProjectId::new() })).unwrap_err();
+        assert_eq!(err["code"], "JOB_NOT_FOUND");
         let datasets_dir = app
             .data
             .path()

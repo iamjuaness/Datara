@@ -13,10 +13,11 @@ use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
 
 use datara_infrastructure::polars::PolarsTabularReader;
-use datara_storage::sqlite::SqliteDatasetRepository;
+use datara_storage::sqlite::{SqliteDatasetRepository, SqliteJobRepository};
 
 use crate::commands::datasets::Datasets;
 use crate::commands::imports::Imports;
+use crate::commands::jobs::{EventNotifier, Jobs};
 use crate::commands::projects::Projects;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -39,6 +40,24 @@ pub fn run() {
                     let detail = redact_home(detail, std::env::home_dir().as_deref());
                     tracing::error!(%detail, "the metadata database could not be opened");
                 })?;
+            let jobs = Jobs::new(
+                SqliteJobRepository::new(pool.clone()),
+                EventNotifier::new(app.handle().clone()),
+                datara_application::jobs::MAX_RUNNING_JOBS,
+            );
+            // shortcut: an interrupted import can leave a partial dataset folder. Remove folders
+            // without a dataset record here when disk use becomes a problem.
+            match tauri::async_runtime::block_on(jobs.recover()) {
+                Ok(0) => {}
+                Ok(count) => {
+                    tracing::warn!(count, "jobs of the previous run were marked as failed")
+                }
+                Err(err) => {
+                    let detail = err.detail().unwrap_or_else(|| err.message());
+                    tracing::error!(%detail, "the jobs of the previous run could not be recovered");
+                }
+            }
+            app.manage(jobs);
             let storage = LocalStorageProvider::new(data_dir);
             app.manage(Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
@@ -66,6 +85,9 @@ pub fn run() {
             commands::datasets::dataset_list,
             commands::datasets::dataset_get,
             commands::datasets::dataset_delete,
+            commands::jobs::job_get,
+            commands::jobs::job_list,
+            commands::jobs::job_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");

@@ -4,6 +4,7 @@
 //! from `crates/storage/migrations`.
 
 mod dataset_repository;
+mod job_repository;
 mod project_repository;
 
 use std::path::Path;
@@ -16,6 +17,7 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub use dataset_repository::SqliteDatasetRepository;
+pub use job_repository::SqliteJobRepository;
 pub use project_repository::SqliteProjectRepository;
 pub use sqlx::SqlitePool;
 

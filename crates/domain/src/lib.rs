@@ -5,5 +5,6 @@
 pub mod dataset;
 pub mod error;
 pub mod import;
+pub mod job;
 pub mod project;
 pub mod storage;

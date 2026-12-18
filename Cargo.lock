@@ -897,6 +897,7 @@ dependencies = [
  "datara-shared",
  "jiff",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -1,3 +1,4 @@
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -37,16 +38,49 @@ const detail = {
   ],
 };
 
+const job = {
+  id: "019b2c4e-0000-7000-8000-0000000000j1",
+  project_id: project.id,
+  operation: "dataset.import",
+  label: "Import ventas.csv",
+  status: "pending",
+  progress: null,
+  message: null,
+  error_code: null,
+  result_ref: null,
+  created_at: "2026-12-18T10:00:00Z",
+  started_at: null,
+  finished_at: null,
+};
+
+type Job = Omit<typeof job, "status" | "progress" | "message" | "error_code" | "result_ref"> & {
+  status: string;
+  progress: number | null;
+  message: string | null;
+  error_code: string | null;
+  result_ref: string | null;
+};
+
 type Args = {
+  jobId?: string;
   path?: string;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
 };
 
 /** A fake backend. `calls` records the commands with their arguments. */
-function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = []) {
+function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = [], initialJobs: Job[] = []) {
   const calls: { cmd: string; args: Args }[] = [];
   let datasets = [...initial];
-  mockIPC((cmd, args) => {
+  let jobs = [...initialJobs];
+  // The import job completes after the command returns, like the real backend.
+  async function completeImport() {
+    datasets = [dataset];
+    const done = { ...job, status: "completed", progress: 1, result_ref: dataset.id };
+    jobs = [done];
+    await emit("job:completed", done);
+  }
+  mockIPC(
+    (cmd, args) => {
     calls.push({ cmd, args: args as Args });
     switch (cmd) {
       case "app_get_info":
@@ -71,8 +105,13 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
           ],
         };
       case "import_dataset":
-        datasets = [dataset];
-        return dataset;
+        jobs = [job];
+        setTimeout(() => void completeImport(), 0);
+        return job;
+      case "job_list":
+        return jobs;
+      case "job_cancel":
+        return null;
       case "dataset_get":
         if (!datasets.length) throw { code: "DATASET_NOT_FOUND", message: "The dataset does not exist.", trace_id: "t" };
         return { ...dataset, ...detail };
@@ -80,7 +119,9 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
         datasets = [];
         return null;
     }
-  });
+    },
+    { shouldMockEvents: true },
+  );
   return calls;
 }
 
@@ -150,6 +191,19 @@ describe("datasets", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete project" });
     expect(dialog).toHaveTextContent("Its 1 dataset is deleted too.");
+  });
+
+  it("shows a running job with its progress and cancels it", async () => {
+    const running = { ...job, status: "running", progress: 0.4, message: "Converting to Parquet" };
+    const calls = mockBackend(undefined, [], [running]);
+    renderApp(`/projects/${project.id}`);
+
+    const row = await screen.findByRole("listitem", { name: "Import ventas.csv" });
+    expect(within(row).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+    expect(within(row).getByText("Converting to Parquet")).toBeInTheDocument();
+
+    fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "job_cancel" && c.args.jobId === job.id)).toBe(true));
   });
 
   it("sends an empty delimiter as null", async () => {

@@ -22,6 +22,7 @@ datara-infrastructure.workspace = true
 datara-shared.workspace = true
 datara-storage.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 # Keep the major.minor of `tauri` equal to `@tauri-apps/api` in package.json.
 tauri.workspace = true
 # Keep the major.minor in step with @tauri-apps/plugin-dialog.
@@ -33,7 +34,6 @@ tracing-subscriber.workspace = true
 [dev-dependencies]
 rust_xlsxwriter.workspace = true
 tempfile.workspace = true
-serde_json.workspace = true
 tauri = { workspace = true, features = ["test"] }
 
 [lints]

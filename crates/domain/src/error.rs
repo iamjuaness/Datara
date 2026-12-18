@@ -22,6 +22,46 @@ pub enum ErrorCode {
     InternalError,
 }
 
+impl ErrorCode {
+    const ALL: [Self; 11] = [
+        Self::ProjectNotFound,
+        Self::DatasetNotFound,
+        Self::InvalidFileFormat,
+        Self::FileAccessDenied,
+        Self::ImportFailed,
+        Self::SchemaInvalid,
+        Self::StorageError,
+        Self::JobNotFound,
+        Self::JobCancelled,
+        Self::ValidationFailed,
+        Self::InternalError,
+    ];
+
+    /// Returns the text form, the same text as the serialized code.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ProjectNotFound => "PROJECT_NOT_FOUND",
+            Self::DatasetNotFound => "DATASET_NOT_FOUND",
+            Self::InvalidFileFormat => "INVALID_FILE_FORMAT",
+            Self::FileAccessDenied => "FILE_ACCESS_DENIED",
+            Self::ImportFailed => "IMPORT_FAILED",
+            Self::SchemaInvalid => "SCHEMA_INVALID",
+            Self::StorageError => "STORAGE_ERROR",
+            Self::JobNotFound => "JOB_NOT_FOUND",
+            Self::JobCancelled => "JOB_CANCELLED",
+            Self::ValidationFailed => "VALIDATION_FAILED",
+            Self::InternalError => "INTERNAL_ERROR",
+        }
+    }
+
+    /// Parses the text form that [`Self::as_str`] returns.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|code| code.as_str() == value)
+    }
+}
+
 /// An error that a use case returns.
 ///
 /// `message` is safe to show to the user. Do not put paths, credentials or
@@ -79,6 +119,16 @@ mod tests {
     fn codes_serialize_as_screaming_snake_case() {
         let json = serde_json::to_string(&ErrorCode::InvalidFileFormat).unwrap();
         assert_eq!(json, "\"INVALID_FILE_FORMAT\"");
+    }
+
+    #[test]
+    fn text_form_matches_the_serialized_code() {
+        for code in ErrorCode::ALL {
+            let json = serde_json::to_string(&code).unwrap();
+            assert_eq!(json, format!("\"{}\"", code.as_str()));
+            assert_eq!(ErrorCode::parse(code.as_str()), Some(code));
+        }
+        assert_eq!(ErrorCode::parse("UNKNOWN"), None);
     }
 
     #[test]
