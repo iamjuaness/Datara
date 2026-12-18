@@ -16,8 +16,15 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+datara-domain.workspace = true
+datara-shared.workspace = true
+serde.workspace = true
 # Keep the major.minor of `tauri` equal to `@tauri-apps/api` in package.json.
-tauri = { version = "~2.13.1", features = [] }
+tauri.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tauri = { workspace = true, features = ["test"] }
 
 [lints]
 workspace = true

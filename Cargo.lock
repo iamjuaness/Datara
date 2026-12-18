@@ -493,6 +493,10 @@ dependencies = [
 name = "datara-desktop"
 version = "0.1.0"
 dependencies = [
+ "datara-domain",
+ "datara-shared",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]
@@ -502,6 +506,9 @@ name = "datara-domain"
 version = "0.1.0"
 dependencies = [
  "datara-shared",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

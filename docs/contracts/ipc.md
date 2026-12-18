@@ -1,0 +1,36 @@
+# IPC contract
+
+The frontend calls the Rust backend with Tauri commands.
+Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validates the response with a Zod schema.
+
+## Rules
+
+- Do not send complete datasets through IPC. Send metadata, configuration and paged previews only.
+- Each command returns a value or an `IpcError`.
+- Keep the Rust types and the Zod schemas in sync.
+
+## Commands
+
+| Command | Parameters | Response |
+| --- | --- | --- |
+| `app_get_info` | None | `{ "name", "version", "tauri_version" }` |
+
+## Error format
+
+```json
+{
+  "code": "INVALID_FILE_FORMAT",
+  "message": "The selected file format is not supported.",
+  "trace_id": "019..."
+}
+```
+
+- `code` is a stable value of `ErrorCode` (`crates/domain/src/error.rs`). Do not rename a code.
+- `message` is safe to show to the user. For `INTERNAL_ERROR`, the message is always "An internal error occurred."
+- `trace_id` is a UUID v7. Use it to find the error in the logs.
+- Paths, credentials and backtraces never go to the frontend.
+- The frontend converts an unknown error or an invalid response into `INTERNAL_ERROR`.
+
+## Error codes
+
+`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `INTERNAL_ERROR`.

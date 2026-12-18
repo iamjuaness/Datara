@@ -15,7 +15,7 @@ Technical types that all crates share. No business logic.
 
 ## Public contracts
 
-- `ids`: typed identifiers (`ProjectId`, `DatasetId`, `DatasetVersionId`, `JobId`, `ProviderId`, `SourceId`). Each wraps a UUID v7.
+- `ids`: typed identifiers (`ProjectId`, `DatasetId`, `DatasetVersionId`, `JobId`, `ProviderId`, `SourceId`, `TraceId`). Each wraps a UUID v7.
 
 Example:
 
