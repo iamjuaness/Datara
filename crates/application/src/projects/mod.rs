@@ -4,7 +4,6 @@ use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::project::{Project, ProjectDescription, ProjectName, ProjectRepository};
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::ProjectId;
-use jiff::Timestamp;
 
 /// The user input to create or edit a project. The service validates it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,7 +36,7 @@ impl<R: ProjectRepository, S: StorageProvider> ProjectService<R, S> {
     /// `VALIDATION_FAILED` for invalid input, else a storage error code.
     pub async fn create(&self, input: ProjectInput) -> Result<Project, DomainError> {
         let (name, description) = parse(&input)?;
-        let project = Project::new(name, description, Timestamp::now());
+        let project = Project::new(name, description, crate::now());
         self.storage.create_project_directory(project.id)?;
         if let Err(err) = self.repository.create(&project).await {
             // Ignore a failed cleanup: the save error is the error to report.
@@ -75,7 +74,7 @@ impl<R: ProjectRepository, S: StorageProvider> ProjectService<R, S> {
     pub async fn update(&self, id: ProjectId, input: ProjectInput) -> Result<Project, DomainError> {
         let (name, description) = parse(&input)?;
         let mut project = self.get(id).await?;
-        project.edit(name, description, Timestamp::now());
+        project.edit(name, description, crate::now());
         self.repository.update(&project).await?;
         Ok(project)
     }
@@ -169,6 +168,10 @@ mod tests {
         fn delete_project_directory(&self, project_id: ProjectId) -> Result<(), DomainError> {
             self.0.lock().unwrap().retain(|id| *id != project_id);
             Ok(())
+        }
+
+        fn delete_directory(&self, _path: &Path) -> Result<(), DomainError> {
+            unimplemented!()
         }
 
         fn write_atomic(&self, _path: &Path, _contents: &[u8]) -> Result<(), DomainError> {

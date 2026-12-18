@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
 import { useDeleteProject, useProject, useUpdateProject, type Project } from "./api";
+import { DatasetsCard } from "../datasets/DatasetsCard";
 import { ProjectForm } from "./ProjectForm";
 
 export function ProjectPage() {
@@ -21,7 +22,12 @@ export function ProjectPage() {
           {project.error.message}
         </p>
       )}
-      {project.isSuccess && <ProjectHeader project={project.data} />}
+      {project.isSuccess && (
+        <>
+          <ProjectHeader project={project.data} />
+          <DatasetsCard projectId={project.data.id} />
+        </>
+      )}
     </div>
   );
 }

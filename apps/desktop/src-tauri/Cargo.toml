@@ -18,11 +18,14 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 datara-application.workspace = true
 datara-domain.workspace = true
+datara-infrastructure.workspace = true
 datara-shared.workspace = true
 datara-storage.workspace = true
 serde.workspace = true
 # Keep the major.minor of `tauri` equal to `@tauri-apps/api` in package.json.
 tauri.workspace = true
+# Keep the major.minor in step with @tauri-apps/plugin-dialog.
+tauri-plugin-dialog = "~2.9.0"
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true

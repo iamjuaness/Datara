@@ -1,6 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
+import { cn } from "./cn";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -9,16 +10,21 @@ export const DialogClose = DialogPrimitive.Close;
 export type DialogContentProps = {
   title: string;
   description?: string;
+  /** `lg` fits a data table. */
+  size?: "md" | "lg";
   children: ReactNode;
 };
 
 /** A modal dialog. Radix handles the focus trap, Escape and the ARIA attributes. */
-export function DialogContent({ title, description, children }: DialogContentProps) {
+export function DialogContent({ title, description, size = "md", children }: DialogContentProps) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 bg-black/60" />
       <DialogPrimitive.Content
-        className="fixed top-1/2 left-1/2 w-full max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-surface p-6 shadow-xl"
+        className={cn(
+          "fixed top-1/2 left-1/2 max-h-[90vh] w-full -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-surface p-6 shadow-xl",
+          size === "lg" ? "max-w-4xl" : "max-w-md",
+        )}
         {...(description ? {} : { "aria-describedby": undefined })}
       >
         <DialogPrimitive.Title className="text-base font-semibold">{title}</DialogPrimitive.Title>

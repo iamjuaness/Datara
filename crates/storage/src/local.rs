@@ -48,9 +48,13 @@ impl StorageProvider for LocalStorageProvider {
     }
 
     fn delete_project_directory(&self, project_id: ProjectId) -> Result<(), DomainError> {
-        let path = self.project_root(project_id);
-        match fs::remove_dir_all(&path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_error(&path, &e)),
+        self.delete_directory(&self.project_root(project_id))
+    }
+
+    fn delete_directory(&self, path: &Path) -> Result<(), DomainError> {
+        self.check_inside_root(path)?;
+        match fs::remove_dir_all(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(io_error(path, &e)),
             _ => Ok(()),
         }
     }
@@ -159,6 +163,8 @@ mod tests {
             std::env::temp_dir().join("escape.txt"),
         ] {
             let err = storage.write_atomic(&path, b"x").unwrap_err();
+            assert_eq!(err.code(), ErrorCode::ValidationFailed);
+            let err = storage.delete_directory(&path).unwrap_err();
             assert_eq!(err.code(), ErrorCode::ValidationFailed);
         }
     }

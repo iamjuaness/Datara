@@ -1,0 +1,298 @@
+//! [`TabularReader`] with Polars.
+
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+
+use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::import::{ColumnInfo, CsvOptions, ImportSummary, TablePreview, TabularReader};
+use polars::prelude::*;
+use sha2::{Digest, Sha256};
+
+/// Reads CSV files with Polars on the blocking thread pool of Tokio.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PolarsTabularReader;
+
+impl TabularReader for PolarsTabularReader {
+    async fn preview_csv(
+        &self,
+        path: &Path,
+        options: &CsvOptions,
+        max_rows: usize,
+    ) -> Result<TablePreview, DomainError> {
+        let (path, options) = (path.to_path_buf(), options.clone());
+        run_blocking(move || {
+            let df = read_csv(&path, &options, Some(max_rows))?;
+            Ok(TablePreview {
+                columns: columns(&df),
+                rows: rows(&df).map_err(|e| read_error(&path, &e))?,
+            })
+        })
+        .await
+    }
+
+    async fn csv_to_parquet(
+        &self,
+        source: &Path,
+        options: &CsvOptions,
+        target: &Path,
+    ) -> Result<ImportSummary, DomainError> {
+        let (source, options, target) =
+            (source.to_path_buf(), options.clone(), target.to_path_buf());
+        run_blocking(move || {
+            // shortcut: the whole file is in memory. Use a streaming sink for big files with the Job Manager (S1.7).
+            let mut df = read_csv(&source, &options, None)?;
+            write_parquet(&mut df, &target)?;
+            let columns = columns(&df);
+            Ok(ImportSummary {
+                schema_hash: schema_hash(&columns),
+                row_count: df.height() as u64,
+                columns,
+            })
+        })
+        .await
+    }
+}
+
+async fn run_blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, DomainError> + Send + 'static,
+) -> Result<T, DomainError> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| {
+        DomainError::new(ErrorCode::InternalError, "The file work stopped.")
+            .with_detail(e.to_string())
+    })?
+}
+
+fn read_csv(
+    path: &Path,
+    options: &CsvOptions,
+    n_rows: Option<usize>,
+) -> Result<DataFrame, DomainError> {
+    // Open the file first, so that a missing or locked file gives a clear error.
+    File::open(path).map_err(|e| {
+        let code = if e.kind() == std::io::ErrorKind::PermissionDenied {
+            ErrorCode::FileAccessDenied
+        } else {
+            ErrorCode::ImportFailed
+        };
+        DomainError::new(code, "Datara cannot open the file.")
+            .with_detail(format!("{}: {e}", path.display()))
+    })?;
+    let null_values = (!options.null_values.is_empty()).then(|| {
+        NullValues::AllColumns(
+            options
+                .null_values
+                .iter()
+                .map(|v| v.as_str().into())
+                .collect(),
+        )
+    });
+    let parse_options = CsvParseOptions::default()
+        .with_separator(options.delimiter)
+        .with_decimal_comma(options.decimal_comma)
+        .with_null_values(null_values);
+    CsvReadOptions::default()
+        .with_has_header(options.has_header)
+        .with_n_rows(n_rows)
+        .with_parse_options(parse_options)
+        .try_into_reader_with_file_path(Some(PathBuf::from(path)))
+        .and_then(SerReader::finish)
+        .map_err(|e| read_error(path, &e))
+}
+
+fn write_parquet(df: &mut DataFrame, target: &Path) -> Result<(), DomainError> {
+    let write_error = |detail: String| {
+        DomainError::new(
+            ErrorCode::StorageError,
+            "The dataset file could not be saved.",
+        )
+        .with_detail(detail)
+    };
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| write_error(format!("{}: {e}", parent.display())))?;
+    }
+    let file =
+        File::create(target).map_err(|e| write_error(format!("{}: {e}", target.display())))?;
+    ParquetWriter::new(file)
+        .finish(df)
+        .map(|_| ())
+        .map_err(|e| write_error(format!("{}: {e}", target.display())))
+}
+
+fn read_error(path: &Path, err: &PolarsError) -> DomainError {
+    DomainError::new(
+        ErrorCode::ImportFailed,
+        "The file could not be read as CSV. Check the delimiter, the header and that the file is UTF-8.",
+    )
+    .with_detail(format!("{}: {err}", path.display()))
+}
+
+fn columns(df: &DataFrame) -> Vec<ColumnInfo> {
+    df.columns()
+        .iter()
+        .map(|c| ColumnInfo {
+            name: c.name().to_string(),
+            data_type: format!("{:?}", c.dtype()),
+        })
+        .collect()
+}
+
+fn rows(df: &DataFrame) -> PolarsResult<Vec<Vec<Option<String>>>> {
+    (0..df.height())
+        .map(|row| {
+            df.columns()
+                .iter()
+                .map(|c| {
+                    Ok(match c.get(row)? {
+                        AnyValue::Null => None,
+                        AnyValue::String(s) => Some(s.to_owned()),
+                        value => Some(value.to_string()),
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn schema_hash(columns: &[ColumnInfo]) -> String {
+    let mut hasher = Sha256::new();
+    for column in columns {
+        hasher.update(column.name.as_bytes());
+        hasher.update(b"\t");
+        hasher.update(column.data_type.as_bytes());
+        hasher.update(b"\n");
+    }
+    let hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256:{hex}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(dir: &tempfile::TempDir, name: &str, text: &str) -> PathBuf {
+        let path = dir.path().join(name);
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn preview_detects_types_and_nulls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "a.csv",
+            "name,age,price,active\nAna,30,1.5,true\nLuis,,2.25,false\n",
+        );
+        let preview = PolarsTabularReader
+            .preview_csv(&path, &CsvOptions::default(), 10)
+            .await
+            .unwrap();
+        let types: Vec<_> = preview
+            .columns
+            .iter()
+            .map(|c| c.data_type.as_str())
+            .collect();
+        assert_eq!(types, ["String", "Int64", "Float64", "Boolean"]);
+        assert_eq!(preview.rows[1][1], None);
+        assert_eq!(preview.rows[0][0].as_deref(), Some("Ana"));
+    }
+
+    #[tokio::test]
+    async fn preview_reads_only_max_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "a.csv", "n\n1\n2\n3\n");
+        let preview = PolarsTabularReader
+            .preview_csv(&path, &CsvOptions::default(), 2)
+            .await
+            .unwrap();
+        assert_eq!(preview.rows.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn options_change_the_parse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "a.csv", "x;y\n1,5;NA\n2,5;b\n");
+        let options = CsvOptions {
+            delimiter: b';',
+            decimal_comma: true,
+            null_values: vec!["NA".into()],
+            ..CsvOptions::default()
+        };
+        let preview = PolarsTabularReader
+            .preview_csv(&path, &options, 10)
+            .await
+            .unwrap();
+        assert_eq!(preview.columns[0].data_type, "Float64");
+        assert_eq!(preview.rows[0][0].as_deref(), Some("1.5"));
+        assert_eq!(preview.rows[0][1], None);
+    }
+
+    #[tokio::test]
+    async fn without_header_columns_get_generated_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "a.csv", "1,2\n3,4\n");
+        let options = CsvOptions {
+            has_header: false,
+            ..CsvOptions::default()
+        };
+        let preview = PolarsTabularReader
+            .preview_csv(&path, &options, 10)
+            .await
+            .unwrap();
+        assert_eq!(preview.rows.len(), 2);
+        assert_eq!(preview.columns.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn dates_stay_text() {
+        // Spec 11.5: do not guess the meaning of 01/02/2026.
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "a.csv", "d\n01/02/2026\n");
+        let preview = PolarsTabularReader
+            .preview_csv(&path, &CsvOptions::default(), 10)
+            .await
+            .unwrap();
+        assert_eq!(preview.columns[0].data_type, "String");
+    }
+
+    #[tokio::test]
+    async fn csv_to_parquet_writes_a_readable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = write(&dir, "a.csv", "name,age\nAna,30\nLuis,41\n");
+        let target = dir.path().join("out").join("v1.parquet");
+        let summary = PolarsTabularReader
+            .csv_to_parquet(&source, &CsvOptions::default(), &target)
+            .await
+            .unwrap();
+        assert_eq!(summary.row_count, 2);
+        assert_eq!(summary.columns.len(), 2);
+        assert!(summary.schema_hash.starts_with("sha256:"));
+        let df = ParquetReader::new(File::open(&target).unwrap())
+            .finish()
+            .unwrap();
+        assert_eq!(df.shape(), (2, 2));
+    }
+
+    #[tokio::test]
+    async fn invalid_input_is_an_import_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = write(&dir, "bad.csv", "a,b\n1,2,3,4\n");
+        let err = PolarsTabularReader
+            .preview_csv(&bad, &CsvOptions::default(), 10)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ImportFailed);
+
+        let missing = dir.path().join("missing.csv");
+        let err = PolarsTabularReader
+            .preview_csv(&missing, &CsvOptions::default(), 10)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ImportFailed);
+    }
+}
