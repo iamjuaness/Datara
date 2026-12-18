@@ -1,0 +1,127 @@
+import { useState } from "react";
+import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
+import { useCsvPreview, useImportCsv, type CsvOptions, type Preview } from "./api";
+
+const defaultOptions: CsvOptions = { delimiter: "", hasHeader: true, decimalComma: false, nullValues: [] };
+
+export type ImportCsvDialogProps = {
+  projectId: string;
+  /** The file that the user selected. `null` closes the dialog. */
+  path: string | null;
+  onClose: () => void;
+};
+
+export function ImportCsvDialog({ projectId, path, onClose }: ImportCsvDialogProps) {
+  return (
+    <Dialog open={path !== null} onOpenChange={(open) => !open && onClose()}>
+      {path !== null && (
+        <DialogContent title="Import CSV" description={path} size="lg">
+          <ImportForm projectId={projectId} path={path} onDone={onClose} />
+        </DialogContent>
+      )}
+    </Dialog>
+  );
+}
+
+function ImportForm({ projectId, path, onDone }: { projectId: string; path: string; onDone: () => void }) {
+  const [options, setOptions] = useState(defaultOptions);
+  const [nullText, setNullText] = useState("");
+  const preview = useCsvPreview(path, options);
+  const importCsv = useImportCsv(projectId);
+  const error = importCsv.error ?? preview.error;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-4">
+        <TextField
+          label="Delimiter"
+          hint="Empty: comma for CSV, tab for TSV."
+          value={options.delimiter}
+          maxLength={1}
+          onChange={(e) => setOptions({ ...options, delimiter: e.target.value })}
+        />
+        <TextField
+          label="Null values"
+          hint="Comma-separated, for example NA, null. Empty fields are always null."
+          value={nullText}
+          onChange={(e) => setNullText(e.target.value)}
+          onBlur={() =>
+            setOptions({ ...options, nullValues: nullText.split(",").map((v) => v.trim()).filter(Boolean) })
+          }
+        />
+      </div>
+      <div className="flex gap-6">
+        <Checkbox
+          label="First row is the header"
+          checked={options.hasHeader}
+          onChange={(hasHeader) => setOptions({ ...options, hasHeader })}
+        />
+        <Checkbox
+          label="Decimal comma (1,5)"
+          checked={options.decimalComma}
+          onChange={(decimalComma) => setOptions({ ...options, decimalComma })}
+        />
+      </div>
+
+      {preview.isPending && <p className="text-text-muted">Reading the file…</p>}
+      {preview.data && <PreviewTable preview={preview.data} />}
+      {error && (
+        <p role="alert" className="text-xs text-danger-text">
+          {error.message}
+        </p>
+      )}
+
+      <div className="flex justify-end gap-2">
+        <DialogClose asChild>
+          <Button variant="secondary">Cancel</Button>
+        </DialogClose>
+        <Button
+          disabled={!preview.isSuccess || importCsv.isPending}
+          onClick={() => importCsv.mutate({ path, options }, { onSuccess: onDone })}
+        >
+          {importCsv.isPending ? "Importing…" : "Import"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <label className="flex items-center gap-2">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="accent-accent" />
+      {label}
+    </label>
+  );
+}
+
+function PreviewTable({ preview }: { preview: Preview }) {
+  return (
+    <div className="max-h-80 overflow-auto rounded-md border border-border">
+      <table className="w-full border-collapse text-left text-xs">
+        <caption className="sr-only">First {preview.rows.length} rows of the file</caption>
+        <thead className="sticky top-0 bg-surface-raised">
+          <tr>
+            {preview.columns.map((column, index) => (
+              <th key={index} scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
+                {column.name}{" "}
+                <span className="ml-1.5 font-normal text-text-muted">{column.data_type}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {preview.rows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-t border-border">
+              {row.map((cell, cellIndex) => (
+                <td key={cellIndex} className="max-w-60 truncate px-3 py-1.5 whitespace-nowrap">
+                  {cell ?? <span className="text-text-muted italic">null</span>}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

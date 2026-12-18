@@ -12,6 +12,10 @@ use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
 
+use datara_infrastructure::polars::PolarsTabularReader;
+use datara_storage::sqlite::SqliteDatasetRepository;
+
+use crate::commands::imports::Imports;
 use crate::commands::projects::Projects;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -21,6 +25,7 @@ use crate::commands::projects::Projects;
 )]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             logging::init(app.path().app_log_dir().ok().as_deref());
             tracing::info!(version = %app.package_info().version, "Datara started");
@@ -33,10 +38,14 @@ pub fn run() {
                     let detail = redact_home(detail, std::env::home_dir().as_deref());
                     tracing::error!(%detail, "the metadata database could not be opened");
                 })?;
-            app.manage(Projects::new(
-                SqliteProjectRepository::new(pool),
-                LocalStorageProvider::new(data_dir),
+            let storage = LocalStorageProvider::new(data_dir);
+            app.manage(Imports::new(
+                SqliteProjectRepository::new(pool.clone()),
+                SqliteDatasetRepository::new(pool.clone()),
+                storage.clone(),
+                PolarsTabularReader,
             ));
+            app.manage(Projects::new(SqliteProjectRepository::new(pool), storage));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -46,6 +55,9 @@ pub fn run() {
             commands::projects::project_get,
             commands::projects::project_update,
             commands::projects::project_delete,
+            commands::imports::import_preview_csv,
+            commands::imports::import_csv,
+            commands::imports::dataset_list,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");

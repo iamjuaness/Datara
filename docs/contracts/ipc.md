@@ -19,9 +19,16 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `project_get` | `{ "projectId" }` | `Project` |
 | `project_update` | `{ "projectId", "input": ProjectInput }` | `Project` |
 | `project_delete` | `{ "projectId" }` | `null` |
+| `import_preview_csv` | `{ "path", "options": CsvOptions }` | `Preview`, first 100 rows |
+| `import_csv` | `{ "projectId", "path", "options": CsvOptions }` | `Dataset` |
+| `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
+`CsvOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[] }`. A `null` delimiter uses a comma for `.csv` and a tab for `.tsv`.
+`Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.
+`Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.
+`path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.
 Argument names are camelCase. Tauri converts them to the snake_case parameters of the command.
 
 ## Error format

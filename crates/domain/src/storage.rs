@@ -28,6 +28,13 @@ pub trait StorageProvider: Send + Sync {
     /// `FILE_ACCESS_DENIED` or `STORAGE_ERROR` if the folder cannot be removed.
     fn delete_project_directory(&self, project_id: ProjectId) -> Result<(), DomainError>;
 
+    /// Removes a folder in the data folder and all its files. A missing folder is not an error.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` if `path` is outside the data folder, else an I/O error code.
+    fn delete_directory(&self, path: &Path) -> Result<(), DomainError>;
+
     /// Writes a file so that readers see the old contents or the new contents, never a part.
     ///
     /// # Errors

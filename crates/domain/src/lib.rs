@@ -2,6 +2,8 @@
 //!
 //! This crate does not depend on infrastructure, storage or Tauri.
 
+pub mod dataset;
 pub mod error;
+pub mod import;
 pub mod project;
 pub mod storage;

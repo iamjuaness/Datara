@@ -1,0 +1,67 @@
+use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
+use jiff::Timestamp;
+
+/// The format of a data source. The text form goes to storage, for example `local.csv`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceType {
+    LocalCsv,
+    LocalTsv,
+}
+
+impl SourceType {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalCsv => "local.csv",
+            Self::LocalTsv => "local.tsv",
+        }
+    }
+
+    /// Parses the text form that [`Self::as_str`] returns.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "local.csv" => Some(Self::LocalCsv),
+            "local.tsv" => Some(Self::LocalTsv),
+            _ => None,
+        }
+    }
+}
+
+/// The origin of an imported dataset. The original file is not changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataSource {
+    pub id: SourceId,
+    pub project_id: ProjectId,
+    pub source_type: SourceType,
+    pub original_name: String,
+    pub original_path: Option<String>,
+    pub content_hash: Option<String>,
+    pub imported_at: Timestamp,
+}
+
+/// The logical identity of a dataset in a project. It refers to its data, it does not hold it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dataset {
+    pub id: DatasetId,
+    pub project_id: ProjectId,
+    pub source_id: SourceId,
+    pub name: String,
+    pub row_count: Option<u64>,
+    pub column_count: u32,
+    pub schema_hash: String,
+    pub current_version_id: Option<DatasetVersionId>,
+    pub created_at: Timestamp,
+}
+
+/// One concrete state of the data of a dataset, kept as a Parquet file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetVersion {
+    pub id: DatasetVersionId,
+    pub dataset_id: DatasetId,
+    pub version_number: u32,
+    pub content_hash: String,
+    /// The path of the Parquet file, relative to the project folder, with `/` separators.
+    pub storage_uri: String,
+    pub created_at: Timestamp,
+}
