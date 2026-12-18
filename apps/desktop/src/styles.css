@@ -1,22 +1,37 @@
-:root {
-  font-family: system-ui, "Segoe UI", sans-serif;
-  color: #e6e6e6;
-  background-color: #111418;
+@import "tailwindcss";
+
+/* Design tokens. Use these names in components (for example `bg-surface`, `text-text-muted`).
+   Do not use raw colors in components. */
+@theme {
+  --color-bg: #0f1216;
+  --color-surface: #161a20;
+  --color-surface-raised: #1d222a;
+  --color-border: #2a313b;
+  --color-text: #e6e9ef;
+  --color-text-muted: #9aa3b2;
+  --color-accent: #2f6fd0;
+  --color-accent-hover: #3b7ddd;
+  --color-danger: #d1453d;
+  --color-danger-text: #f0817a;
+  --color-success: #3fb27f;
+  --color-focus: #7aa7ff;
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 
-body {
-  margin: 0;
-}
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
 
-.app {
-  display: grid;
-  place-content: center;
-  min-height: 100vh;
-  text-align: center;
-}
+  body {
+    @apply bg-bg font-sans text-sm text-text antialiased;
+  }
 
-.app-footer {
-  margin-top: 2rem;
-  font-size: 0.85rem;
-  color: #8a94a3;
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-focus;
+  }
 }
