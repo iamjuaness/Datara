@@ -6,7 +6,7 @@ Entities, value objects, rules and ports (traits) of the domain.
 
 ## Allowed dependencies
 
-- `datara-shared`, `serde`, `thiserror`.
+- `datara-shared`, `serde`, `thiserror`, `chrono`.
 
 ## Forbidden dependencies
 
@@ -16,9 +16,20 @@ Entities, value objects, rules and ports (traits) of the domain.
 ## Public contracts
 
 - `error::ErrorCode`: stable error codes. The frontend uses them.
-- `error::DomainError`: an error with a code and a user-safe message.
+- `error::DomainError`: an error with a code, a user-safe message and an optional detail for the log.
+- `project::Project`: the project entity.
+- `project::ProjectName`, `project::ProjectDescription`: validated values. Invalid input gives `VALIDATION_FAILED`.
+- `project::ProjectRepository`: the persistence port for projects.
 
-Entities and ports come in Stage 1 (S1.1).
+Example:
+
+```rust
+use chrono::Utc;
+use datara_domain::project::{Project, ProjectName};
+
+let name = ProjectName::parse("Sales 2026")?;
+let project = Project::new(name, None, Utc::now());
+```
 
 ## Tests
 

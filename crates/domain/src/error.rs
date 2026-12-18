@@ -18,18 +18,20 @@ pub enum ErrorCode {
     StorageError,
     JobNotFound,
     JobCancelled,
+    ValidationFailed,
     InternalError,
 }
 
 /// An error that a use case returns.
 ///
 /// `message` is safe to show to the user. Do not put paths, credentials or
-/// backtraces in it.
+/// backtraces in it. `detail` is for the log only. It never goes to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{code:?}: {message}")]
 pub struct DomainError {
     code: ErrorCode,
     message: String,
+    detail: Option<String>,
 }
 
 impl DomainError {
@@ -39,7 +41,15 @@ impl DomainError {
         Self {
             code,
             message: message.into(),
+            detail: None,
         }
+    }
+
+    /// Adds a technical detail for the log, for example the text of a database error.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
     }
 
     /// Returns the stable code.
@@ -52,6 +62,12 @@ impl DomainError {
     #[must_use]
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// Returns the technical detail for the log, if any.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        self.detail.as_deref()
     }
 }
 

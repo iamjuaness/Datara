@@ -13,6 +13,7 @@ export const errorCodeSchema = z.enum([
   "STORAGE_ERROR",
   "JOB_NOT_FOUND",
   "JOB_CANCELLED",
+  "VALIDATION_FAILED",
   "INTERNAL_ERROR",
 ]);
 
