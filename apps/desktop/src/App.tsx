@@ -1,5 +1,8 @@
+import { HashRouter, Route, Routes } from "react-router";
 import { AppShell } from "./components/layout/AppShell";
 import { useAppInfo } from "./features/app/app-info";
+import { HomePage } from "./features/home/HomePage";
+import { ProjectPage } from "./features/projects/ProjectPage";
 
 export default function App() {
   const appInfo = useAppInfo();
@@ -19,10 +22,15 @@ export default function App() {
     </>
   );
 
+  // HashRouter: the desktop app has no server that maps other paths to index.html.
   return (
-    <AppShell status={status}>
-      <h1 className="text-2xl font-semibold tracking-tight">Datara</h1>
-      <p className="mt-1 text-text-muted">Discover what data holds.</p>
-    </AppShell>
+    <HashRouter>
+      <AppShell status={status}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/projects/:projectId" element={<ProjectPage />} />
+        </Routes>
+      </AppShell>
+    </HashRouter>
   );
 }

@@ -548,6 +548,12 @@ dependencies = [
 [[package]]
 name = "datara-application"
 version = "0.1.0"
+dependencies = [
+ "datara-domain",
+ "datara-shared",
+ "jiff",
+ "tokio",
+]
 
 [[package]]
 name = "datara-core"
@@ -557,8 +563,10 @@ version = "0.1.0"
 name = "datara-desktop"
 version = "0.1.0"
 dependencies = [
+ "datara-application",
  "datara-domain",
  "datara-shared",
+ "datara-storage",
  "serde",
  "serde_json",
  "tauri",

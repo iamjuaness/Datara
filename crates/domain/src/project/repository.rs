@@ -18,6 +18,10 @@ pub trait ProjectRepository: Send + Sync {
         id: ProjectId,
     ) -> impl Future<Output = Result<Option<Project>, DomainError>> + Send;
 
+    /// Saves the name, description and `updated_at` of an existing project.
+    /// Returns `PROJECT_NOT_FOUND` if it does not exist.
+    fn update(&self, project: &Project) -> impl Future<Output = Result<(), DomainError>> + Send;
+
     /// Returns all projects. The newest project is first.
     fn list(&self) -> impl Future<Output = Result<Vec<Project>, DomainError>> + Send;
 

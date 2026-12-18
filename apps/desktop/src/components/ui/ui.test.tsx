@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "../layout/AppShell";
 import { Button, Card, Dialog, DialogContent, DialogTrigger, TextField } from ".";
@@ -54,7 +55,11 @@ describe("Dialog", () => {
 
 describe("AppShell", () => {
   it("renders the main navigation, content and status", () => {
-    render(<AppShell status="ready">page</AppShell>);
+    render(
+      <MemoryRouter>
+        <AppShell status="ready">page</AppShell>
+      </MemoryRouter>,
+    );
     expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveTextContent("page");
     expect(screen.getByRole("contentinfo")).toHaveTextContent("ready");

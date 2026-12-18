@@ -49,6 +49,23 @@ impl ProjectRepository for SqliteProjectRepository {
         row.as_ref().map(project_from_row).transpose()
     }
 
+    async fn update(&self, project: &Project) -> Result<(), DomainError> {
+        let result = sqlx::query(
+            "UPDATE projects SET name = ?, description = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(project.name.as_str())
+        .bind(project.description.as_ref().map(ProjectDescription::as_str))
+        .bind(format_timestamp(project.updated_at))
+        .bind(project.id.to_string())
+        .execute(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        if result.rows_affected() == 0 {
+            return Err(not_found());
+        }
+        Ok(())
+    }
+
     async fn list(&self) -> Result<Vec<Project>, DomainError> {
         let rows = sqlx::query(
             "SELECT id, name, description, created_at, updated_at FROM projects \
@@ -67,13 +84,14 @@ impl ProjectRepository for SqliteProjectRepository {
             .await
             .map_err(|e| storage_error(&e))?;
         if result.rows_affected() == 0 {
-            return Err(DomainError::new(
-                ErrorCode::ProjectNotFound,
-                "The project does not exist.",
-            ));
+            return Err(not_found());
         }
         Ok(())
     }
+}
+
+fn not_found() -> DomainError {
+    DomainError::new(ErrorCode::ProjectNotFound, "The project does not exist.")
 }
 
 fn project_from_row(row: &SqliteRow) -> Result<Project, DomainError> {
@@ -144,6 +162,24 @@ mod tests {
             .map(|p| p.name.as_str().to_owned())
             .collect();
         assert_eq!(names, ["New", "Old"]);
+    }
+
+    #[tokio::test]
+    async fn update_saves_the_new_values() {
+        let repo = repository().await;
+        let mut original = project("Sales", 0);
+        repo.create(&original).await.unwrap();
+        let later = original.updated_at + SignedDuration::from_mins(1);
+        original.edit(ProjectName::parse("Sales EU").unwrap(), None, later);
+        repo.update(&original).await.unwrap();
+        assert_eq!(repo.get(original.id).await.unwrap(), Some(original));
+    }
+
+    #[tokio::test]
+    async fn update_of_an_unknown_project_is_not_found() {
+        let repo = repository().await;
+        let err = repo.update(&project("Ghost", 0)).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ProjectNotFound);
     }
 
     #[tokio::test]

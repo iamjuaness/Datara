@@ -27,4 +27,16 @@ impl Project {
             updated_at: now,
         }
     }
+
+    /// Changes the name and the description. `now` becomes the new `updated_at`.
+    pub fn edit(
+        &mut self,
+        name: ProjectName,
+        description: Option<ProjectDescription>,
+        now: Timestamp,
+    ) {
+        self.name = name;
+        self.description = description;
+        self.updated_at = now;
+    }
 }
