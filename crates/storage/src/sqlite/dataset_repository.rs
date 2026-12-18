@@ -3,7 +3,8 @@
 use std::str::FromStr;
 
 use datara_domain::dataset::{
-    DataSource, Dataset, DatasetDetail, DatasetRepository, DatasetVersion, SourceType,
+    DataSource, Dataset, DatasetDetail, DatasetProfile, DatasetRepository, DatasetVersion,
+    SourceType,
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::ColumnInfo;
@@ -174,6 +175,38 @@ impl DatasetRepository for SqliteDatasetRepository {
             version,
             columns,
         }))
+    }
+
+    async fn profile(
+        &self,
+        version_id: DatasetVersionId,
+    ) -> Result<Option<DatasetProfile>, DomainError> {
+        let text: Option<String> =
+            sqlx::query_scalar("SELECT profile FROM dataset_profiles WHERE dataset_version_id = ?")
+                .bind(version_id.to_string())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| storage_error(&e))?;
+        // A profile from an older format does not parse: return none, so a new job makes it again.
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    async fn save_profile(
+        &self,
+        version_id: DatasetVersionId,
+        profile: &DatasetProfile,
+    ) -> Result<(), DomainError> {
+        let text = serde_json::to_string(profile).map_err(|e| storage_error(&e))?;
+        sqlx::query(
+            "INSERT INTO dataset_profiles (dataset_version_id, profile) VALUES (?, ?) \
+             ON CONFLICT (dataset_version_id) DO UPDATE SET profile = excluded.profile",
+        )
+        .bind(version_id.to_string())
+        .bind(text)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        Ok(())
     }
 
     async fn delete(&self, id: DatasetId) -> Result<(), DomainError> {
@@ -525,6 +558,40 @@ mod tests {
         // A dataset delete removes all its versions.
         f.datasets.delete(dataset.id).await.unwrap();
         assert!(f.datasets.versions(dataset.id).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn profiles_are_saved_replaced_and_deleted_with_the_version() {
+        let f = fixture().await;
+        let (source, dataset, version) = records(f.project.id);
+        f.datasets
+            .register(&source, &dataset, &version, &columns())
+            .await
+            .unwrap();
+        assert_eq!(f.datasets.profile(version.id).await.unwrap(), None);
+
+        let mut profile = DatasetProfile {
+            row_count: 42,
+            columns: vec![],
+        };
+        f.datasets.save_profile(version.id, &profile).await.unwrap();
+        profile.row_count = 43;
+        f.datasets.save_profile(version.id, &profile).await.unwrap();
+        assert_eq!(f.datasets.profile(version.id).await.unwrap(), Some(profile));
+
+        // A profile in an older format reads as no profile.
+        sqlx::query("UPDATE dataset_profiles SET profile = '{}'")
+            .execute(&f.datasets.pool)
+            .await
+            .unwrap();
+        assert_eq!(f.datasets.profile(version.id).await.unwrap(), None);
+
+        f.datasets.delete(dataset.id).await.unwrap();
+        let profiles: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dataset_profiles")
+            .fetch_one(&f.datasets.pool)
+            .await
+            .unwrap();
+        assert_eq!(profiles, 0);
     }
 
     #[tokio::test]

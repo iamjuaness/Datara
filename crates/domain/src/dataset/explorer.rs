@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::dataset::profile::DatasetProfile;
 use crate::dataset::transform::{Step, StepInputs};
 use crate::error::DomainError;
 use crate::import::{ColumnInfo, ImportSummary};
@@ -89,4 +90,11 @@ pub trait DatasetReader: Send + Sync {
         format: ExportFormat,
         target: &Path,
     ) -> impl Future<Output = Result<u64, DomainError>> + Send;
+
+    /// Computes the statistics of the first `max_columns` columns of a Parquet file.
+    fn profile(
+        &self,
+        path: &Path,
+        max_columns: usize,
+    ) -> impl Future<Output = Result<DatasetProfile, DomainError>> + Send;
 }

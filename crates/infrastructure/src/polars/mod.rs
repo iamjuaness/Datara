@@ -2,6 +2,7 @@
 
 mod explorer;
 mod export;
+mod profile;
 mod transform;
 
 pub use explorer::PolarsDatasetReader;
@@ -181,23 +182,25 @@ fn rows(df: &DataFrame) -> PolarsResult<Vec<Vec<Option<String>>>> {
         .map(|row| {
             df.columns()
                 .iter()
-                .map(|c| {
-                    let value = c.get(row)?;
-                    Ok(match value.get_str() {
-                        // Text values come as borrowed or owned strings. Both print without quotes.
-                        Some(text) => Some(text.to_owned()),
-                        None if value.is_null() => None,
-                        // Polars prints large floats as `2.5000e6`. Debug prints `2500000.0`.
-                        None => Some(match value {
-                            AnyValue::Float64(f) => format!("{f:?}"),
-                            AnyValue::Float32(f) => format!("{f:?}"),
-                            value => value.to_string(),
-                        }),
-                    })
-                })
+                .map(|c| Ok(cell(&c.get(row)?)))
                 .collect()
         })
         .collect()
+}
+
+/// A value as text for the UI. A null value is `None`.
+fn cell(value: &AnyValue) -> Option<String> {
+    match value.get_str() {
+        // Text values come as borrowed or owned strings. Both print without quotes.
+        Some(text) => Some(text.to_owned()),
+        None if value.is_null() => None,
+        // Polars prints large floats as `2.5000e6`. Debug prints `2500000.0`.
+        None => Some(match value {
+            AnyValue::Float64(f) => format!("{f:?}"),
+            AnyValue::Float32(f) => format!("{f:?}"),
+            value => value.to_string(),
+        }),
+    }
 }
 
 fn schema_hash(columns: &[ColumnInfo]) -> String {

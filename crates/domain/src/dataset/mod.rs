@@ -2,9 +2,11 @@
 
 mod entity;
 mod explorer;
+pub mod profile;
 mod repository;
 pub mod transform;
 
 pub use entity::{DataSource, Dataset, DatasetDetail, DatasetVersion, SourceType};
 pub use explorer::{DatasetReader, ExportFormat, MAX_XLSX_ROWS, PageRequest, Sort, TablePage};
+pub use profile::DatasetProfile;
 pub use repository::DatasetRepository;

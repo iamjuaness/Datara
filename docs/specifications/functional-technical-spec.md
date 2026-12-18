@@ -1860,6 +1860,40 @@ Objetivo: transformar datasets sin modificar los archivos originales. Cada trans
 9\. Mantener la vista previa por debajo de 1 s con 1 000 000 de filas en build release, sin búsqueda.\
 10\. Pruebas de integración de cada operación.
 
+\## \*\*11.12. Etapa 3 — Data Preparation Studio\*\*
+
+Objetivo: entender la calidad de un dataset y limpiarlo con pasos de receta.
+
+\*\*Alcance\*\*
+
+\- Perfil de columnas de una versión: nulos, valores distintos, mínimo, máximo, media, desviación estándar, cuartiles, valores frecuentes e histograma.\
+\- Problemas de calidad detectados a partir del perfil: nulos, duplicados, espacios sobrantes, columnas constantes y valores atípicos (IQR).\
+\- Pasos de limpieza: rellenar nulos, quitar nulos, recortar espacios, cambiar mayúsculas y minúsculas, y reemplazar valores.\
+\- Limpieza asistida: cada problema propone un paso de receta.\
+\- EDA: matriz de correlación de columnas numéricas y distribución por categoría.
+
+\*\*Fuera de alcance\*\*
+
+\- ECharts y dashboards (Etapa 4). Los gráficos de la Etapa 3 usan SVG y CSS.\
+\- Pruebas estadísticas y Python (Etapa 5).
+
+\*\*Reglas\*\*
+
+\- El perfil es un job. El resultado se guarda en SQLite por versión. Una versión no cambia, así que su perfil sigue siendo válido.\
+\- El perfil incluye un máximo de 200 columnas, 10 valores frecuentes por columna y un histograma de 20 intervalos.\
+\- NaN e infinito no entran en las estadísticas numéricas ni en el histograma.\
+\- Una sugerencia de limpieza no cambia datos. El usuario añade el paso a la receta, ve la vista previa y aplica una versión nueva.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Calcular el perfil de una versión como job y leerlo sin calcularlo de nuevo.\
+2\. Ver el perfil de cada columna con su histograma y sus valores frecuentes.\
+3\. Ver los problemas de calidad de una versión.\
+4\. Limpiar con pasos de receta y crear una versión nueva.\
+5\. Añadir el paso que propone un problema con un clic.\
+6\. Ver la matriz de correlación y la distribución por categoría.\
+7\. Pruebas de integración de cada operación y medición con 1 000 000 de filas.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
@@ -1957,6 +1991,18 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S2.5   \| Joins y unions             \| Pasos que combinan datasets         \|\
 \| S2.6   \| Exportación                \| CSV, Parquet y XLSX                 \|\
 \| S2.7   \| Integración completa       \| Flujo end-to-end y v0.2.0-alpha.1   \|
+
+\## \*\*12.5. Etapa 3 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades                \| Entregable                          \|\
+\| ------ \| -------------------------- \| ----------------------------------- \|\
+\| S3.1   \| Perfil de columnas         \| Job de perfil con caché SQLite      \|\
+\| S3.2   \| UI de perfil               \| Pestaña de perfil con histogramas   \|\
+\| S3.3   \| Problemas de calidad       \| Lista de problemas por versión      \|\
+\| S3.4   \| Pasos de limpieza          \| Pasos de receta de limpieza         \|\
+\| S3.5   \| Limpieza asistida          \| Un problema propone un paso         \|\
+\| S3.6   \| EDA                        \| Correlaciones y distribuciones      \|\
+\| S3.7   \| Integración completa       \| Flujo end-to-end y v0.3.0-alpha.1   \|
 
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 

@@ -1,12 +1,13 @@
 //! Dataset use cases: list, get, delete (spec 11.4), read pages (spec 11.6)
-//! and apply recipes as new versions (spec 11.11).
+//! apply recipes as new versions (spec 11.11) and profile versions (spec 11.12).
 
+use datara_domain::dataset::profile::MAX_PROFILE_COLUMNS;
 use datara_domain::dataset::transform::{self, Step, StepInputs};
 use std::path::PathBuf;
 
 use datara_domain::dataset::{
-    Dataset, DatasetDetail, DatasetReader, DatasetRepository, DatasetVersion, ExportFormat,
-    PageRequest, TablePage,
+    Dataset, DatasetDetail, DatasetProfile, DatasetReader, DatasetRepository, DatasetVersion,
+    ExportFormat, PageRequest, TablePage,
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::storage::StorageProvider;
@@ -19,6 +20,9 @@ pub const TRANSFORM_OPERATION: &str = "dataset.transform";
 
 /// The job operation of an export.
 pub const EXPORT_OPERATION: &str = "dataset.export";
+
+/// The job operation of a profile.
+pub const PROFILE_OPERATION: &str = "dataset.profile";
 
 /// The maximum number of rows in one page.
 pub const MAX_PAGE_ROWS: u32 = 500;
@@ -164,6 +168,70 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         self.reader
             .export(&request.source, request.format, &request.target)
             .await
+    }
+
+    /// Returns the saved profile of a version, or `None` if no job made it. `None` reads the current version.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND` or `STORAGE_ERROR`.
+    pub async fn profile(
+        &self,
+        id: DatasetId,
+        version: Option<DatasetVersionId>,
+    ) -> Result<Option<DatasetProfile>, DomainError> {
+        let (_, version) = self.version(id, version).await?;
+        self.datasets.profile(version.id).await
+    }
+
+    /// Checks a profile before its job starts. `None` profiles the current version.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND` or `STORAGE_ERROR`.
+    pub async fn prepare_profile(
+        &self,
+        id: DatasetId,
+        version: Option<DatasetVersionId>,
+    ) -> Result<PreparedProfile, DomainError> {
+        let (detail, version) = self.version(id, version).await?;
+        Ok(PreparedProfile {
+            project_id: detail.dataset.project_id,
+            label: format!(
+                "Profile {} version {}",
+                detail.dataset.name, version.version_number
+            ),
+            source: self
+                .storage
+                .project_root(detail.dataset.project_id)
+                .join(&version.storage_uri),
+            version_id: version.id,
+        })
+    }
+
+    /// Computes the profile of a version and saves it. Runs in a job.
+    /// A failed or cancelled job saves no profile.
+    ///
+    /// # Errors
+    ///
+    /// `JOB_CANCELLED` or `STORAGE_ERROR`.
+    pub async fn build_profile(
+        &self,
+        request: PreparedProfile,
+        job: &JobContext,
+    ) -> Result<DatasetProfile, DomainError> {
+        job.check_cancelled()?;
+        job.report(0.1, "Computing the statistics");
+        let profile = self
+            .reader
+            .profile(&request.source, MAX_PROFILE_COLUMNS)
+            .await?;
+        job.check_cancelled()?;
+        job.report(0.9, "Saving the profile");
+        self.datasets
+            .save_profile(request.version_id, &profile)
+            .await?;
+        Ok(profile)
     }
 
     /// Returns the versions of a dataset, newest first.
@@ -381,6 +449,34 @@ pub struct PreparedExport {
     source: PathBuf,
     format: ExportFormat,
     target: PathBuf,
+}
+
+/// A profile that [`DatasetService::prepare_profile`] checked.
+#[derive(Debug, Clone)]
+pub struct PreparedProfile {
+    project_id: ProjectId,
+    label: String,
+    source: PathBuf,
+    version_id: DatasetVersionId,
+}
+
+impl PreparedProfile {
+    #[must_use]
+    pub fn project_id(&self) -> ProjectId {
+        self.project_id
+    }
+
+    /// The job label, for example "Profile sales version 2".
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// The version that the job profiles.
+    #[must_use]
+    pub fn version_id(&self) -> DatasetVersionId {
+        self.version_id
+    }
 }
 
 impl PreparedExport {
