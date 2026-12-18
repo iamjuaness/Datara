@@ -12,7 +12,7 @@ use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
 
-use datara_infrastructure::polars::PolarsTabularReader;
+use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
 use datara_storage::sqlite::{SqliteDatasetRepository, SqliteJobRepository};
 
 use crate::commands::datasets::Datasets;
@@ -68,6 +68,7 @@ pub fn run() {
             app.manage(Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
+                PolarsDatasetReader,
             ));
             app.manage(Projects::new(SqliteProjectRepository::new(pool), storage));
             Ok(())
@@ -84,6 +85,7 @@ pub fn run() {
             commands::imports::import_dataset,
             commands::datasets::dataset_list,
             commands::datasets::dataset_get,
+            commands::datasets::dataset_preview,
             commands::datasets::dataset_delete,
             commands::jobs::job_get,
             commands::jobs::job_list,

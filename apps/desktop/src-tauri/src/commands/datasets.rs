@@ -1,18 +1,20 @@
-//! Dataset commands: `dataset_list`, `dataset_get`, `dataset_delete`.
+//! Dataset commands: `dataset_list`, `dataset_get`, `dataset_preview`, `dataset_delete`.
 
 use datara_application::datasets::DatasetService;
-use datara_domain::dataset::{Dataset, DatasetDetail};
+use datara_domain::dataset::{Dataset, DatasetDetail, PageRequest, Sort, TablePage};
+use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_shared::ids::{DatasetId, ProjectId};
 use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteDatasetRepository;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::commands::imports::ColumnDto;
 use crate::error::IpcError;
 
 /// The dataset service that the app keeps in its state.
-pub type Datasets = DatasetService<SqliteDatasetRepository, LocalStorageProvider>;
+pub type Datasets =
+    DatasetService<SqliteDatasetRepository, LocalStorageProvider, PolarsDatasetReader>;
 
 /// A dataset as the frontend receives it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -79,6 +81,52 @@ impl From<DatasetDetail> for DatasetDetailDto {
     }
 }
 
+/// The page that the Data Explorer asks for.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRequestDto {
+    pub offset: u64,
+    pub limit: u32,
+    #[serde(default)]
+    pub sort_column: Option<String>,
+    #[serde(default)]
+    pub sort_descending: bool,
+    #[serde(default)]
+    pub search: Option<String>,
+}
+
+impl From<PageRequestDto> for PageRequest {
+    fn from(dto: PageRequestDto) -> Self {
+        Self {
+            offset: dto.offset,
+            limit: dto.limit,
+            sort: dto.sort_column.map(|column| Sort {
+                column,
+                descending: dto.sort_descending,
+            }),
+            search: dto.search,
+        }
+    }
+}
+
+/// One page of rows. A `null` cell is a null value. `total_rows` counts the rows that match the search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageDto {
+    pub columns: Vec<ColumnDto>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub total_rows: u64,
+}
+
+impl From<TablePage> for PageDto {
+    fn from(page: TablePage) -> Self {
+        Self {
+            columns: page.columns.into_iter().map(ColumnDto::from).collect(),
+            rows: page.rows,
+            total_rows: page.total_rows,
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn dataset_list(
     datasets: State<'_, Datasets>,
@@ -94,6 +142,16 @@ pub async fn dataset_get(
     dataset_id: DatasetId,
 ) -> Result<DatasetDetailDto, IpcError> {
     Ok(datasets.get(dataset_id).await?.into())
+}
+
+/// Reads one page of a dataset for the Data Explorer.
+#[tauri::command]
+pub async fn dataset_preview(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+    page: PageRequestDto,
+) -> Result<PageDto, IpcError> {
+    Ok(datasets.page(dataset_id, &page.into()).await?.into())
 }
 
 /// Deletes the dataset records and its Parquet files. The original file is not changed.

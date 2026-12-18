@@ -2,6 +2,7 @@ import { ArrowLeft, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Card, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
 import { useDataset, useDeleteDataset, type DatasetDetail } from "./api";
+import { DataExplorer } from "./DataExplorer";
 
 export function DatasetPage() {
   const { projectId = "", datasetId = "" } = useParams();
@@ -54,6 +55,8 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
           ))}
         </dl>
       </Card>
+
+      <DataExplorer dataset={dataset} />
 
       <Card title="Schema" description={`${dataset.columns.length} columns`}>
         <table className="w-full border-collapse text-left">

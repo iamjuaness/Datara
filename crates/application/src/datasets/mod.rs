@@ -1,21 +1,58 @@
-//! Dataset use cases: list, get and delete (spec 11.4).
+//! Dataset use cases: list, get, delete (spec 11.4) and read pages (spec 11.6).
 
-use datara_domain::dataset::{Dataset, DatasetDetail, DatasetRepository};
+use datara_domain::dataset::{
+    Dataset, DatasetDetail, DatasetReader, DatasetRepository, PageRequest, TablePage,
+};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, ProjectId};
 
-/// Runs the dataset use cases on a [`DatasetRepository`] and a [`StorageProvider`].
+/// The maximum number of rows in one page.
+pub const MAX_PAGE_ROWS: u32 = 500;
+
+/// The maximum number of columns in one page. Wider datasets show their first columns.
+pub const MAX_PAGE_COLUMNS: usize = 200;
+
+/// Runs the dataset use cases on a [`DatasetRepository`], a [`StorageProvider`] and a [`DatasetReader`].
 #[derive(Debug, Clone)]
-pub struct DatasetService<D, S> {
+pub struct DatasetService<D, S, R> {
     datasets: D,
     storage: S,
+    reader: R,
 }
 
-impl<D: DatasetRepository, S: StorageProvider> DatasetService<D, S> {
+impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<D, S, R> {
     #[must_use]
-    pub fn new(datasets: D, storage: S) -> Self {
-        Self { datasets, storage }
+    pub fn new(datasets: D, storage: S, reader: R) -> Self {
+        Self {
+            datasets,
+            storage,
+            reader,
+        }
+    }
+
+    /// Reads one page of the current version of a dataset. The UI never receives the full dataset.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` for a bad limit or sort column, or `STORAGE_ERROR`.
+    pub async fn page(
+        &self,
+        id: DatasetId,
+        request: &PageRequest,
+    ) -> Result<TablePage, DomainError> {
+        if !(1..=MAX_PAGE_ROWS).contains(&request.limit) {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                format!("The page size must be from 1 to {MAX_PAGE_ROWS} rows."),
+            ));
+        }
+        let detail = self.get(id).await?;
+        let path = self
+            .storage
+            .project_root(detail.dataset.project_id)
+            .join(&detail.version.storage_uri);
+        self.reader.page(&path, request, MAX_PAGE_COLUMNS).await
     }
 
     /// Returns the datasets of a project, newest first.
