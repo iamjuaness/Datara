@@ -44,3 +44,14 @@ pnpm --filter @datara/desktop tauri dev
 ```
 
 The first run compiles all Rust crates. It can take some minutes.
+
+## Inspect the webview
+
+To use DevTools on the app page, start the app with remote debugging:
+
+```powershell
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"
+pnpm --filter @datara/desktop tauri dev
+```
+
+Then open `http://127.0.0.1:9333/json` to find the page. Use this in development only.
