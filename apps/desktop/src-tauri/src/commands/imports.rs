@@ -151,7 +151,11 @@ mod tests {
 
     fn app() -> TestApp {
         let pool = tauri::async_runtime::block_on(open_in_memory()).unwrap();
-        let data = tempfile::tempdir().unwrap();
+        app_in(tempfile::tempdir().unwrap(), pool)
+    }
+
+    /// Builds the app on a data folder and a database, like the setup of the real app.
+    fn app_in(data: tempfile::TempDir, pool: datara_storage::sqlite::SqlitePool) -> TestApp {
         let storage = LocalStorageProvider::new(data.path());
         let jobs_pool = pool.clone();
         let app = mock_builder()
@@ -169,6 +173,7 @@ mod tests {
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
                 projects::project_create,
+                projects::project_list,
                 import_list_sheets,
                 import_preview,
                 import_dataset,
@@ -438,5 +443,255 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err["code"], "PROJECT_NOT_FOUND");
+    }
+
+    /// A file of `tests/fixtures` (spec 12.3).
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../tests/fixtures")
+            .join(name)
+    }
+
+    fn create_project(app: &TestApp) -> String {
+        let project = invoke(
+            app,
+            "project_create",
+            json!({ "input": { "name": "Sales", "description": null } }),
+        )
+        .unwrap();
+        project["id"].as_str().unwrap().to_owned()
+    }
+
+    fn types(app: &TestApp, dataset: &Value) -> Vec<String> {
+        let detail = invoke(app, "dataset_get", json!({ "datasetId": dataset["id"] })).unwrap();
+        detail["columns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["data_type"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn rows(app: &TestApp, dataset: &Value) -> Value {
+        let page = invoke(
+            app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 100 } }),
+        )
+        .unwrap();
+        page["rows"].clone()
+    }
+
+    fn workbook_options(sheet: &str) -> Value {
+        json!({ "delimiter": null, "hasHeader": true, "decimalComma": false, "nullValues": [], "sheetName": sheet })
+    }
+
+    /// The main end-to-end scenario of spec 12.3: create a project, preview a workbook,
+    /// select a sheet, import it, read a page, close and restart the app, open the dataset again.
+    #[test]
+    fn end_to_end_workbook_import_survives_a_restart() {
+        let data = tempfile::tempdir().unwrap();
+        let db = data.path().join("app").join("metadata.db");
+        let pool = tauri::async_runtime::block_on(datara_storage::sqlite::open(&db)).unwrap();
+        let first = app_in(data, pool);
+        let workbook = fixture("sales_multi_sheet.xlsx");
+        let original = fs::read(&workbook).unwrap();
+        let project_id = create_project(&first);
+
+        let sheets = invoke(&first, "import_list_sheets", json!({ "path": workbook })).unwrap();
+        assert_eq!(sheets, json!(["Summary", "Sales", "Returns"]));
+        let preview = invoke(
+            &first,
+            "import_preview",
+            json!({ "path": workbook, "options": workbook_options("Sales") }),
+        )
+        .unwrap();
+        assert_eq!(preview["rows"][1], json!(["Tea", null, "2.25", "false"]));
+
+        let dataset = import(&first, &project_id, &workbook, workbook_options("Sales"));
+        assert_eq!(dataset["row_count"], 3);
+        assert_eq!(
+            types(&first, &dataset),
+            ["String", "Int64", "Float64", "Boolean"]
+        );
+        let parquet = first
+            .data
+            .path()
+            .join("projects")
+            .join(&project_id)
+            .join("datasets")
+            .join(dataset["id"].as_str().unwrap())
+            .join("v1.parquet");
+        assert!(parquet.is_file());
+        assert_eq!(
+            fs::read(&workbook).unwrap(),
+            original,
+            "the original file stays"
+        );
+
+        // Close the app, then start it again on the same data folder and database file.
+        let TestApp { app, webview, data } = first;
+        drop(webview);
+        drop(app);
+        let pool = tauri::async_runtime::block_on(datara_storage::sqlite::open(&db)).unwrap();
+        let second = app_in(data, pool);
+
+        let projects = invoke(&second, "project_list", json!({})).unwrap();
+        assert_eq!(projects[0]["id"], project_id.as_str());
+        let datasets = invoke(&second, "dataset_list", json!({ "projectId": project_id })).unwrap();
+        assert_eq!(datasets, json!([dataset]));
+        let page = invoke(
+            &second,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 2, "sortColumn": "quantity", "sortDescending": true } }),
+        )
+        .unwrap();
+        assert_eq!(page["total_rows"], 3);
+        assert_eq!(
+            page["rows"],
+            json!([
+                ["Cocoa", "5", "3.0", "true"],
+                ["Coffee", "3", "4.5", "true"]
+            ])
+        );
+        let jobs = invoke(&second, "job_list", json!({ "projectId": project_id })).unwrap();
+        assert_eq!(jobs[0]["status"], "completed");
+        assert_eq!(jobs[0]["result_ref"], dataset["id"]);
+    }
+
+    #[test]
+    fn csv_fixtures_import_with_their_options() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv = |delimiter: &str, decimal_comma: bool, nulls: &[&str]| json!({ "delimiter": delimiter, "hasHeader": true, "decimalComma": decimal_comma, "nullValues": nulls });
+
+        let small = import(
+            &app,
+            &project_id,
+            &fixture("sales_small.csv"),
+            csv(",", false, &[]),
+        );
+        assert_eq!(small["row_count"], 5);
+        // CSV dates stay text: the reader does not guess a date format (spec 11.5).
+        assert_eq!(
+            types(&app, &small),
+            ["String", "Int64", "Float64", "String"]
+        );
+
+        let utf8 = import(
+            &app,
+            &project_id,
+            &fixture("sales_utf8.csv"),
+            csv(",", false, &[]),
+        );
+        let utf8_rows = rows(&app, &utf8);
+        assert_eq!(
+            utf8_rows[0],
+            json!(["Café con leche", "São Paulo", "ñandú 🦤"])
+        );
+        assert_eq!(utf8_rows[1][2], "comas, y \"comillas\"");
+        assert_eq!(utf8_rows[2], json!(["抹茶", "東京", "日本語"]));
+
+        let semicolon = import(
+            &app,
+            &project_id,
+            &fixture("sales_semicolon.csv"),
+            csv(";", true, &[]),
+        );
+        assert_eq!(types(&app, &semicolon), ["String", "Int64", "Float64"]);
+        assert_eq!(rows(&app, &semicolon)[0], json!(["Café", "3", "4.5"]));
+
+        let missing = import(
+            &app,
+            &project_id,
+            &fixture("sales_missing_values.csv"),
+            csv(",", false, &["NA"]),
+        );
+        assert_eq!(types(&app, &missing), ["String", "Int64", "Float64"]);
+        assert_eq!(
+            rows(&app, &missing),
+            json!([
+                ["Coffee", "3", "4.5"],
+                ["Tea", null, "2.25"],
+                ["Cocoa", null, null],
+                ["Juice", "2", null]
+            ])
+        );
+
+        let job = invoke(
+            &app,
+            "import_dataset",
+            json!({ "projectId": project_id, "path": fixture("sales_invalid.csv"), "options": csv(",", false, &[]) }),
+        )
+        .unwrap();
+        let job = finished(&app, &job);
+        assert_eq!(job["status"], "failed");
+        assert_eq!(job["error_code"], "IMPORT_FAILED");
+        let datasets = invoke(&app, "dataset_list", json!({ "projectId": project_id })).unwrap();
+        assert_eq!(datasets.as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn excel_fixtures_type_dates_and_reject_empty_sheets() {
+        let app = app();
+        let project_id = create_project(&app);
+        let dates = import(
+            &app,
+            &project_id,
+            &fixture("sales_dates.xlsx"),
+            workbook_options("Dates"),
+        );
+        assert_eq!(types(&app, &dates), ["Date", "Datetime", "String"]);
+        assert_eq!(
+            rows(&app, &dates),
+            json!([
+                ["2026-02-01", "2026-02-01 09:00:00", "01/02/2026"],
+                ["2026-02-15", "2026-02-15 10:30:00", "15/02/2026"]
+            ])
+        );
+
+        let err = invoke(
+            &app,
+            "import_preview",
+            json!({ "path": fixture("sales_empty.xlsx"), "options": workbook_options("Empty") }),
+        )
+        .unwrap_err();
+        assert_eq!(err["code"], "IMPORT_FAILED");
+        assert_eq!(err["message"], "The sheet is empty.");
+    }
+
+    /// The performance check of spec 12.3 (`sales_large.csv`). The file is made at run time.
+    /// Run it with `cargo test -p datara-desktop --release -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "slow: a performance check, not a correctness test"]
+    fn large_csv_imports_and_pages() {
+        use std::fmt::Write as _;
+        use std::time::Instant;
+
+        let app = app();
+        let project_id = create_project(&app);
+        let path = app.data.path().join("sales_large.csv");
+        let mut text = String::from("id,product,quantity,price\n");
+        for i in 0..1_000_000_u32 {
+            writeln!(text, "{i},product {},{},{}.25", i % 997, i % 50, i % 1000).unwrap();
+        }
+        fs::write(&path, text).unwrap();
+
+        let start = Instant::now();
+        let comma =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &path, comma);
+        println!("import of 1,000,000 rows: {:?}", start.elapsed());
+        assert_eq!(dataset["row_count"], 1_000_000);
+
+        let start = Instant::now();
+        let page = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 999_950, "limit": 50 } }),
+        )
+        .unwrap();
+        println!("last page: {:?}", start.elapsed());
+        assert_eq!(page["rows"].as_array().unwrap().len(), 50);
     }
 }
