@@ -1,14 +1,16 @@
 import { Button, Card } from "../../components/ui";
-import { useVersions, type Version } from "./api";
+import { useDatasets, useVersions, type Version } from "./api";
 import { describe } from "./steps";
 
 /** Lists the versions of a dataset with their lineage (spec 11.11). The first version is the current version. */
 export function VersionsCard({
   datasetId,
+  projectId,
   shown,
   onOpen,
 }: {
   datasetId: string;
+  projectId: string;
   /** The version that the Data card shows. `null` is the current version. */
   shown: string | null;
   onOpen: (version: Version | null) => void;
@@ -16,6 +18,7 @@ export function VersionsCard({
   const versions = useVersions(datasetId);
   const list = versions.data ?? [];
   const numbers = new Map(list.map((v) => [v.id, v.version_number]));
+  const names = new Map((useDatasets(projectId).data ?? []).map((d) => [d.id, d.name]));
 
   return (
     <Card title="Versions" description="Each recipe makes a new version. The files of older versions do not change.">
@@ -49,7 +52,7 @@ export function VersionsCard({
                     </p>
                     <ol className="list-decimal pl-5 text-xs">
                       {version.steps.map((step, i) => (
-                        <li key={i}>{describe(step)}</li>
+                        <li key={i}>{describe(step, names)}</li>
                       ))}
                     </ol>
                   </>

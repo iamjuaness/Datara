@@ -2,7 +2,7 @@
 //! `dataset_versions` and `dataset_apply_recipe`. `dataset_apply_recipe` runs in a job.
 
 use datara_application::datasets::{DatasetService, TRANSFORM_OPERATION};
-use datara_domain::dataset::transform::Step;
+use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{
     Dataset, DatasetDetail, DatasetVersion, PageRequest, Sort, TablePage,
 };
@@ -117,6 +117,7 @@ impl From<PageRequestDto> for PageRequest {
             }),
             search: dto.search,
             steps: dto.steps,
+            inputs: StepInputs::new(),
         }
     }
 }

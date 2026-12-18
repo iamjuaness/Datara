@@ -55,6 +55,10 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `sort` | `column`, `descending` | Sorts the rows. Nulls go last. Equal rows keep their order. |
 | `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
 | `aggregate` | `by: string[]`, `aggregations: [{ function, column }]` | Makes one row for each group of the `by` columns, in the order of the first row of each group. An empty `by` makes one row for all rows. `function` is `count`, `sum`, `mean`, `min` or `max`. `count` counts the rows and does not use `column`. The result columns are the `by` columns, then `count` or `<column>_<function>`, for example `price_sum`. `sum` and `mean` need a number column. Nulls do not count. |
+| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match) or `left` (all rows; no match gives nulls). The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. |
+| `union` | `dataset_id`, `version_id` | Adds the rows of another dataset of the same project. The two datasets must have the same column names. The result keeps the column order of this dataset. Different types become a common type. |
+
+`join` and `union` read another dataset. A `null` `version_id` reads its current version. The backend sets the version before it runs, so a saved recipe names the version that it read. An unknown dataset or version gives `DATASET_NOT_FOUND`. A dataset of another project gives `VALIDATION_FAILED`.
 
 A recipe has a maximum of 50 steps. A bad step gives `VALIDATION_FAILED` with the step number, for example "Step 2: the column `price` does not exist.".
 

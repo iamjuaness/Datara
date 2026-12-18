@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::dataset::transform::Step;
+use crate::dataset::transform::{Step, StepInputs};
 use crate::error::DomainError;
 use crate::import::{ColumnInfo, ImportSummary};
 
@@ -23,6 +23,8 @@ pub struct PageRequest {
     pub search: Option<String>,
     /// The recipe to apply before the search and the sort. The stored file does not change.
     pub steps: Vec<Step>,
+    /// The files of the other datasets that the steps read. The service fills it.
+    pub inputs: StepInputs,
 }
 
 /// One page of rows. A `None` cell is a null value.
@@ -50,6 +52,7 @@ pub trait DatasetReader: Send + Sync {
         &self,
         source: &Path,
         steps: &[Step],
+        inputs: &StepInputs,
         target: &Path,
     ) -> impl Future<Output = Result<ImportSummary, DomainError>> + Send;
 }

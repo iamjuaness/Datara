@@ -324,6 +324,31 @@ describe("datasets", () => {
     expect(screen.getByText("Group by producto with count, precio_sum")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remove step 3" }));
 
+    fireEvent.change(form.getByLabelText("Step"), { target: { value: "join" } });
+    expect(form.getByLabelText("Dataset")).toHaveDisplayValue("ventas (this dataset)");
+    await waitFor(() => expect(form.getByLabelText("Other column")).toHaveValue("producto"));
+    fireEvent.change(form.getByLabelText("Column"), { target: { value: "producto" } });
+    fireEvent.change(form.getByLabelText("Keep"), { target: { value: "inner" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    const join = {
+      op: "join",
+      dataset_id: dataset.id,
+      version_id: null,
+      how: "inner",
+      on: [{ left: "producto", right: "producto" }],
+    };
+    await waitFor(() => expect(lastPage()?.steps).toEqual([filter, sort, join]));
+    expect(screen.getByText("Join ventas on producto = producto (only rows with a match)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove step 3" }));
+
+    fireEvent.change(form.getByLabelText("Step"), { target: { value: "union" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    await waitFor(() =>
+      expect(lastPage()?.steps).toEqual([filter, sort, { op: "union", dataset_id: dataset.id, version_id: null }]),
+    );
+    expect(screen.getByText("Add the rows of ventas")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove step 3" }));
+
     fireEvent.click(screen.getByRole("button", { name: "Remove step 1" }));
     await waitFor(() => expect(lastPage()?.steps).toEqual([sort]));
 

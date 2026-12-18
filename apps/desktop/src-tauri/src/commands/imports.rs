@@ -805,6 +805,99 @@ mod tests {
     }
 
     #[test]
+    fn join_and_union_read_other_datasets_and_pin_their_version() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let sales = import(&app, &project_id, &fixture("sales_small.csv"), csv.clone());
+        let categories_file = app.data.path().join("categories.csv");
+        fs::write(
+            &categories_file,
+            "product,category\nCoffee,hot\nTea,hot\nJuice,cold\n",
+        )
+        .unwrap();
+        let categories = import(&app, &project_id, &categories_file, csv.clone());
+        let preview = |steps: &Value| {
+            invoke(
+                &app,
+                "dataset_preview",
+                json!({ "datasetId": sales["id"], "page": { "offset": 0, "limit": 20, "steps": steps } }),
+            )
+        };
+        let join = json!([{ "op": "join", "dataset_id": categories["id"], "how": "left",
+            "on": [{ "left": "product", "right": "product" }] }]);
+
+        let page = preview(&join).unwrap();
+        assert_eq!(page["columns"][4]["name"], "category");
+        let category: Vec<&Value> = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r[4])
+            .collect();
+        assert_eq!(
+            category,
+            [
+                &json!("hot"),
+                &json!("hot"),
+                &Value::Null,
+                &json!("cold"),
+                &Value::Null
+            ]
+        );
+
+        let union = json!([{ "op": "union", "dataset_id": sales["id"] }]);
+        assert_eq!(preview(&union).unwrap()["total_rows"], 10);
+
+        // The saved recipe names the version of the other dataset that it read.
+        let job = invoke(
+            &app,
+            "dataset_apply_recipe",
+            json!({ "datasetId": sales["id"], "steps": join }),
+        )
+        .unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        let versions = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": sales["id"] }),
+        )
+        .unwrap();
+        let other = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": categories["id"] }),
+        )
+        .unwrap();
+        assert_eq!(versions[0]["steps"][0]["version_id"], other[0]["id"]);
+
+        let missing = json!([{ "op": "union", "dataset_id": project_id }]);
+        let err = preview(&missing).unwrap_err();
+        assert_eq!(err["code"], "DATASET_NOT_FOUND");
+        assert_eq!(err["message"], "Step 1: the other dataset does not exist.");
+
+        let other_project = invoke(
+            &app,
+            "project_create",
+            json!({ "input": { "name": "Other", "description": null } }),
+        )
+        .unwrap();
+        let elsewhere = import(
+            &app,
+            other_project["id"].as_str().unwrap(),
+            &categories_file,
+            csv,
+        );
+        let err = preview(&json!([{ "op": "union", "dataset_id": elsewhere["id"] }])).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+        assert_eq!(
+            err["message"],
+            "Step 1: the other dataset is in another project."
+        );
+    }
+
+    #[test]
     fn excel_fixtures_type_dates_and_reject_empty_sheets() {
         let app = app();
         let project_id = create_project(&app);

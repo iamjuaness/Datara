@@ -2,6 +2,10 @@
 //!
 //! A recipe does not change the stored file. The reader applies it before it reads a page.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use datara_shared::ids::{DatasetId, DatasetVersionId};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DomainError, ErrorCode};
@@ -42,6 +46,71 @@ pub enum Step {
         by: Vec<String>,
         aggregations: Vec<Aggregation>,
     },
+    /// Adds the columns of another dataset of the project to the rows with equal key values.
+    /// The key columns of the other dataset are not added. Other columns with a name that
+    /// already exists get the suffix `_right`.
+    Join {
+        dataset_id: DatasetId,
+        /// The version to read. The service sets the current version when the recipe has none,
+        /// so a stored recipe always names the version that it read.
+        #[serde(default)]
+        version_id: Option<DatasetVersionId>,
+        how: JoinKind,
+        on: Vec<JoinKey>,
+    },
+    /// Adds the rows of another dataset of the project. The two datasets must have the same
+    /// column names. The result keeps the column order of this dataset.
+    Union {
+        dataset_id: DatasetId,
+        #[serde(default)]
+        version_id: Option<DatasetVersionId>,
+    },
+}
+
+impl Step {
+    /// The other dataset that the step reads, with the version if the recipe names one.
+    #[must_use]
+    pub fn input(&self) -> Option<(DatasetId, Option<DatasetVersionId>)> {
+        match self {
+            Self::Join {
+                dataset_id,
+                version_id,
+                ..
+            }
+            | Self::Union {
+                dataset_id,
+                version_id,
+            } => Some((*dataset_id, *version_id)),
+            _ => None,
+        }
+    }
+
+    /// Sets the version of the other dataset that the step reads.
+    pub fn set_input_version(&mut self, version: DatasetVersionId) {
+        if let Self::Join { version_id, .. } | Self::Union { version_id, .. } = self {
+            *version_id = Some(version);
+        }
+    }
+}
+
+/// The Parquet files of the other datasets that a recipe reads, by version.
+pub type StepInputs = HashMap<DatasetVersionId, PathBuf>;
+
+/// The rows that a join keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinKind {
+    /// Only the rows with a match in the other dataset.
+    Inner,
+    /// All the rows of this dataset. A row without a match gets nulls.
+    Left,
+}
+
+/// A pair of key columns: one in this dataset, one in the other dataset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinKey {
+    pub left: String,
+    pub right: String,
 }
 
 /// One result column of an aggregate step.
@@ -150,6 +219,11 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
             } if condition.needs_value() && value.is_none() => {
                 return Err(invalid(format!("Step {number}: the filter needs a value.")));
             }
+            Step::Join { on, .. } if on.is_empty() => {
+                return Err(invalid(format!(
+                    "Step {number}: add one or more key columns."
+                )));
+            }
             Step::Aggregate { aggregations, .. } if aggregations.is_empty() => {
                 return Err(invalid(format!(
                     "Step {number}: add one or more aggregations."
@@ -236,6 +310,37 @@ mod tests {
             aggregations: vec![],
         };
         assert!(validate(&[empty]).is_err());
+    }
+
+    #[test]
+    fn join_and_union_name_their_input() {
+        let dataset = DatasetId::new();
+        let mut join: Step = serde_json::from_str(&format!(
+            r#"{{"op": "join", "dataset_id": "{dataset}", "how": "left",
+                "on": [{{"left": "id", "right": "customer_id"}}]}}"#
+        ))
+        .unwrap();
+        assert_eq!(join.input(), Some((dataset, None)));
+        assert!(validate(std::slice::from_ref(&join)).is_ok());
+        let version = DatasetVersionId::new();
+        join.set_input_version(version);
+        assert_eq!(join.input(), Some((dataset, Some(version))));
+
+        let union = Step::Union {
+            dataset_id: dataset,
+            version_id: None,
+        };
+        assert_eq!(union.input(), Some((dataset, None)));
+        assert_eq!(Step::Dedupe { columns: vec![] }.input(), None);
+
+        let no_keys = Step::Join {
+            dataset_id: dataset,
+            version_id: None,
+            how: JoinKind::Inner,
+            on: vec![],
+        };
+        let err = validate(&[no_keys]).unwrap_err();
+        assert_eq!(err.message(), "Step 1: add one or more key columns.");
     }
 
     #[test]
