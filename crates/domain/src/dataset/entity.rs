@@ -1,6 +1,8 @@
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
 use jiff::Timestamp;
 
+use crate::import::ColumnInfo;
+
 /// The format of a data source. The text form goes to storage, for example `local.csv`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceType {
@@ -70,4 +72,14 @@ pub struct DatasetVersion {
     /// The path of the Parquet file, relative to the project folder, with `/` separators.
     pub storage_uri: String,
     pub created_at: Timestamp,
+}
+
+/// A dataset with its source, its current version and the schema of that version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetDetail {
+    pub dataset: Dataset,
+    pub source: DataSource,
+    pub version: DatasetVersion,
+    /// The columns in file order.
+    pub columns: Vec<ColumnInfo>,
 }

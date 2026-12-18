@@ -1,0 +1,130 @@
+import { ArrowLeft, Trash2 } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router";
+import { Button, Card, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
+import { useDataset, useDeleteDataset, type DatasetDetail } from "./api";
+
+export function DatasetPage() {
+  const { projectId = "", datasetId = "" } = useParams();
+  const dataset = useDataset(datasetId);
+
+  return (
+    <div className="mx-auto flex max-w-4xl flex-col gap-6">
+      <Link
+        to={`/projects/${projectId}`}
+        className="inline-flex w-fit items-center gap-1.5 text-text-muted hover:text-text"
+      >
+        <ArrowLeft size={14} aria-hidden />
+        Back to project
+      </Link>
+      {dataset.isPending && <p className="text-text-muted">Loading dataset…</p>}
+      {dataset.isError && (
+        <p role="alert" className="text-danger-text">
+          {dataset.error.message}
+        </p>
+      )}
+      {dataset.isSuccess && <DatasetView dataset={dataset.data} />}
+    </div>
+  );
+}
+
+function DatasetView({ dataset }: { dataset: DatasetDetail }) {
+  const facts: [string, string][] = [
+    ["Rows", dataset.row_count?.toLocaleString() ?? "Unknown"],
+    ["Columns", dataset.column_count.toLocaleString()],
+    ["Version", String(dataset.version_number)],
+    ["Imported", formatDate(dataset.source.imported_at)],
+    ["Source file", dataset.source.original_path ?? dataset.source.original_name],
+    ["Source type", dataset.source.source_type],
+  ];
+
+  return (
+    <>
+      <header className="flex items-start justify-between gap-4">
+        <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight">{dataset.name}</h1>
+        <DeleteDatasetDialog dataset={dataset} />
+      </header>
+
+      <Card title="Overview">
+        <dl className="grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2">
+          {facts.map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="text-text-muted">{label}</dt>
+              <dd className="min-w-0 break-all">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </Card>
+
+      <Card title="Schema" description={`${dataset.columns.length} columns`}>
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="text-text-muted">
+              <th scope="col" className="w-12 py-1.5 font-medium">
+                #
+              </th>
+              <th scope="col" className="py-1.5 font-medium">
+                Column
+              </th>
+              <th scope="col" className="py-1.5 font-medium">
+                Type
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {dataset.columns.map((column, index) => (
+              <tr key={index} className="border-t border-border">
+                <td className="py-1.5 text-text-muted">{index + 1}</td>
+                <td className="py-1.5">{column.name}</td>
+                <td className="py-1.5 font-mono text-xs">{column.data_type}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </>
+  );
+}
+
+function DeleteDatasetDialog({ dataset }: { dataset: DatasetDetail }) {
+  const remove = useDeleteDataset(dataset.project_id);
+  const navigate = useNavigate();
+
+  return (
+    <Dialog onOpenChange={(open) => !open && remove.reset()}>
+      <DialogTrigger asChild>
+        <Button variant="secondary">
+          <Trash2 size={14} aria-hidden />
+          Delete
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        title="Delete dataset"
+        description={`Delete "${dataset.name}" and its Parquet files? The original file is not changed. You cannot undo this action.`}
+      >
+        {remove.error && (
+          <p role="alert" className="mb-4 text-xs text-danger-text">
+            {remove.error.message}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <DialogClose asChild>
+            <Button variant="secondary">Cancel</Button>
+          </DialogClose>
+          <Button
+            variant="danger"
+            disabled={remove.isPending}
+            onClick={() =>
+              remove.mutate(dataset.id, { onSuccess: () => void navigate(`/projects/${dataset.project_id}`) })
+            }
+          >
+            Delete dataset
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function formatDate(value: string): string {
+  return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}

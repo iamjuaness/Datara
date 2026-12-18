@@ -85,7 +85,7 @@ impl<R: ProjectRepository, S: StorageProvider> ProjectService<R, S> {
     ///
     /// `PROJECT_NOT_FOUND`, or a storage error code. If only the folder removal
     /// fails, the project is already deleted and the error says so.
-    // shortcut: no check of dependent datasets (PR-009). Add it when datasets exist (S1.6).
+    // PR-009: the UI shows the dependent datasets before the user confirms. The database removes them by cascade.
     pub async fn delete(&self, id: ProjectId) -> Result<(), DomainError> {
         self.repository.delete(id).await?;
         self.storage.delete_project_directory(id).map_err(|err| {

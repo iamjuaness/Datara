@@ -1,4 +1,4 @@
-//! Import use cases: list sheets, preview a file, import it as a dataset, list datasets (spec 5.5, 11.5).
+//! Import use cases: list sheets, preview a file, import it as a dataset (spec 5.5, 11.5).
 
 use std::path::Path;
 
@@ -159,21 +159,14 @@ where
             name: dataset_name(path),
             row_count: Some(summary.row_count),
             column_count: u32::try_from(summary.columns.len()).unwrap_or(u32::MAX),
-            schema_hash: summary.schema_hash,
+            schema_hash: summary.schema_hash.clone(),
             current_version_id: Some(version.id),
             created_at: source.imported_at,
         };
-        self.datasets.register(&source, &dataset, &version).await?;
+        self.datasets
+            .register(&source, &dataset, &version, &summary.columns)
+            .await?;
         Ok(dataset)
-    }
-
-    /// Returns the datasets of a project, newest first.
-    ///
-    /// # Errors
-    ///
-    /// `STORAGE_ERROR` if the read fails.
-    pub async fn list_datasets(&self, project_id: ProjectId) -> Result<Vec<Dataset>, DomainError> {
-        self.datasets.list(project_id).await
     }
 
     async fn read_options(

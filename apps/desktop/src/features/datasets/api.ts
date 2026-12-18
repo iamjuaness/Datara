@@ -2,7 +2,9 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { z } from "zod";
 import { invokeCommand } from "../../lib/ipc";
 
-// Keep in sync with src-tauri/src/commands/imports.rs.
+// Keep in sync with src-tauri/src/commands/imports.rs and datasets.rs.
+const columnSchema = z.object({ name: z.string(), data_type: z.string() });
+
 const datasetSchema = z.object({
   id: z.string(),
   project_id: z.string(),
@@ -13,11 +15,26 @@ const datasetSchema = z.object({
 });
 
 const previewSchema = z.object({
-  columns: z.array(z.object({ name: z.string(), data_type: z.string() })),
+  columns: z.array(columnSchema),
   rows: z.array(z.array(z.string().nullable())),
 });
 
+const datasetDetailSchema = datasetSchema.extend({
+  version_number: z.number(),
+  content_hash: z.string(),
+  schema_hash: z.string(),
+  source: z.object({
+    source_type: z.string(),
+    original_name: z.string(),
+    original_path: z.string().nullable(),
+    content_hash: z.string().nullable(),
+    imported_at: z.string(),
+  }),
+  columns: z.array(columnSchema),
+});
+
 export type Dataset = z.infer<typeof datasetSchema>;
+export type DatasetDetail = z.infer<typeof datasetDetailSchema>;
 export type Preview = z.infer<typeof previewSchema>;
 
 export type ImportOptions = {
@@ -43,6 +60,25 @@ export function useDatasets(projectId: string) {
   return useQuery({
     queryKey: datasetsKey(projectId),
     queryFn: () => invokeCommand("dataset_list", z.array(datasetSchema), { projectId }),
+  });
+}
+
+export function useDataset(datasetId: string) {
+  return useQuery({
+    queryKey: ["datasets", datasetId],
+    queryFn: () => invokeCommand("dataset_get", datasetDetailSchema, { datasetId }),
+    retry: false,
+  });
+}
+
+export function useDeleteDataset(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (datasetId: string) => invokeCommand("dataset_delete", z.null(), { datasetId }),
+    onSuccess: (_data, datasetId) => {
+      client.removeQueries({ queryKey: ["datasets", datasetId] });
+      return client.invalidateQueries({ queryKey: datasetsKey(projectId) });
+    },
   });
 }
 

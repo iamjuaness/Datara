@@ -1,9 +1,8 @@
-//! Import commands: `import_list_sheets`, `import_preview`, `import_dataset`, `dataset_list`.
+//! Import commands: `import_list_sheets`, `import_preview`, `import_dataset`.
 
 use std::path::PathBuf;
 
 use datara_application::imports::{ImportInput, ImportService};
-use datara_domain::dataset::Dataset;
 use datara_domain::import::{ColumnInfo, TablePreview};
 use datara_infrastructure::polars::PolarsTabularReader;
 use datara_shared::ids::ProjectId;
@@ -12,6 +11,7 @@ use datara_storage::sqlite::{SqliteDatasetRepository, SqliteProjectRepository};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::commands::datasets::DatasetDto;
 use crate::error::IpcError;
 
 /// The import service that the app keeps in its state.
@@ -77,30 +77,6 @@ impl From<TablePreview> for PreviewDto {
     }
 }
 
-/// A dataset as the frontend receives it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DatasetDto {
-    pub id: String,
-    pub project_id: String,
-    pub name: String,
-    pub row_count: Option<u64>,
-    pub column_count: u32,
-    pub created_at: String,
-}
-
-impl From<Dataset> for DatasetDto {
-    fn from(dataset: Dataset) -> Self {
-        Self {
-            id: dataset.id.to_string(),
-            project_id: dataset.project_id.to_string(),
-            name: dataset.name,
-            row_count: dataset.row_count,
-            column_count: dataset.column_count,
-            created_at: dataset.created_at.to_string(),
-        }
-    }
-}
-
 /// Returns the sheet names of a workbook that the user selected in the file dialog.
 #[tauri::command]
 pub async fn import_list_sheets(
@@ -133,15 +109,6 @@ pub async fn import_dataset(
         .into())
 }
 
-#[tauri::command]
-pub async fn dataset_list(
-    imports: State<'_, Imports>,
-    project_id: ProjectId,
-) -> Result<Vec<DatasetDto>, IpcError> {
-    let datasets = imports.list_datasets(project_id).await?;
-    Ok(datasets.into_iter().map(DatasetDto::from).collect())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -156,6 +123,7 @@ mod tests {
     use tauri::{App, WebviewWindow};
 
     use super::*;
+    use crate::commands::datasets::{self, Datasets};
     use crate::commands::projects::{self, Projects};
 
     struct TestApp {
@@ -175,13 +143,19 @@ mod tests {
                 storage.clone(),
                 PolarsTabularReader,
             ))
+            .manage(Datasets::new(
+                SqliteDatasetRepository::new(pool.clone()),
+                storage.clone(),
+            ))
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
                 projects::project_create,
                 import_list_sheets,
                 import_preview,
                 import_dataset,
-                dataset_list
+                datasets::dataset_list,
+                datasets::dataset_get,
+                datasets::dataset_delete
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -258,6 +232,23 @@ mod tests {
 
         let list = invoke(&app, "dataset_list", json!({ "projectId": project_id })).unwrap();
         assert_eq!(list, json!([dataset]));
+
+        let id = dataset["id"].clone();
+        let detail = invoke(&app, "dataset_get", json!({ "datasetId": id })).unwrap();
+        assert_eq!(detail["name"], "Ventas");
+        assert_eq!(detail["version_number"], 1);
+        assert_eq!(detail["source"]["source_type"], "local.csv");
+        assert_eq!(detail["source"]["original_name"], "Ventas.csv");
+        assert_eq!(
+            detail["columns"],
+            json!([{ "name": "producto", "data_type": "String" }, { "name": "precio", "data_type": "Float64" }])
+        );
+
+        invoke(&app, "dataset_delete", json!({ "datasetId": id })).unwrap();
+        assert!(!parquet.exists());
+        assert!(csv.is_file(), "the original file stays");
+        let err = invoke(&app, "dataset_get", json!({ "datasetId": id })).unwrap_err();
+        assert_eq!(err["code"], "DATASET_NOT_FOUND");
     }
 
     #[test]

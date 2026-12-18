@@ -15,6 +15,7 @@ use tauri::Manager;
 use datara_infrastructure::polars::PolarsTabularReader;
 use datara_storage::sqlite::SqliteDatasetRepository;
 
+use crate::commands::datasets::Datasets;
 use crate::commands::imports::Imports;
 use crate::commands::projects::Projects;
 
@@ -45,6 +46,10 @@ pub fn run() {
                 storage.clone(),
                 PolarsTabularReader,
             ));
+            app.manage(Datasets::new(
+                SqliteDatasetRepository::new(pool.clone()),
+                storage.clone(),
+            ));
             app.manage(Projects::new(SqliteProjectRepository::new(pool), storage));
             Ok(())
         })
@@ -58,7 +63,9 @@ pub fn run() {
             commands::imports::import_list_sheets,
             commands::imports::import_preview,
             commands::imports::import_dataset,
-            commands::imports::dataset_list,
+            commands::datasets::dataset_list,
+            commands::datasets::dataset_get,
+            commands::datasets::dataset_delete,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");
