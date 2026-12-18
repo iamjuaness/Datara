@@ -1,6 +1,7 @@
 //! Dataset commands: `dataset_list`, `dataset_get`, `dataset_preview`, `dataset_delete`.
 
 use datara_application::datasets::DatasetService;
+use datara_domain::dataset::transform::Step;
 use datara_domain::dataset::{Dataset, DatasetDetail, PageRequest, Sort, TablePage};
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_shared::ids::{DatasetId, ProjectId};
@@ -93,6 +94,9 @@ pub struct PageRequestDto {
     pub sort_descending: bool,
     #[serde(default)]
     pub search: Option<String>,
+    /// The transformation recipe to preview. The stored dataset does not change.
+    #[serde(default)]
+    pub steps: Vec<Step>,
 }
 
 impl From<PageRequestDto> for PageRequest {
@@ -105,6 +109,7 @@ impl From<PageRequestDto> for PageRequest {
                 descending: dto.sort_descending,
             }),
             search: dto.search,
+            steps: dto.steps,
         }
     }
 }

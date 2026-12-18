@@ -632,6 +632,54 @@ mod tests {
     }
 
     #[test]
+    fn preview_applies_a_recipe_and_keeps_the_stored_file() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &fixture("sales_small.csv"), csv);
+        let steps = json!([
+            { "op": "filter", "column": "quantity", "condition": "greater_or_equal", "value": "3" },
+            { "op": "cast", "column": "sold_on", "to": "Date" },
+            { "op": "rename", "from": "product", "to": "item" },
+            { "op": "select", "columns": ["item", "sold_on"] }
+        ]);
+        let page = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 10, "sortColumn": "item", "steps": steps } }),
+        )
+        .unwrap();
+        assert_eq!(page["total_rows"], 3);
+        assert_eq!(page["columns"][1]["data_type"], "Date");
+        assert_eq!(
+            page["rows"],
+            json!([
+                ["Cocoa", "2026-02-03"],
+                ["Coffee", "2026-02-01"],
+                ["Water", "2026-02-05"]
+            ])
+        );
+        assert_eq!(
+            rows(&app, &dataset).as_array().unwrap().len(),
+            5,
+            "the stored file stays"
+        );
+
+        let err = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 10, "steps": [{ "op": "sort", "column": "missing", "descending": false }] } }),
+        )
+        .unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+        assert_eq!(
+            err["message"],
+            "Step 1: the column `missing` does not exist."
+        );
+    }
+
+    #[test]
     fn excel_fixtures_type_dates_and_reject_empty_sheets() {
         let app = app();
         let project_id = create_project(&app);

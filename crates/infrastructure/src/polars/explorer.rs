@@ -7,7 +7,7 @@ use datara_domain::dataset::{DatasetReader, PageRequest, TablePage};
 use datara_domain::error::{DomainError, ErrorCode};
 use polars::prelude::*;
 
-use super::{columns, rows, run_blocking};
+use super::{columns, rows, run_blocking, transform};
 
 /// Reads pages of Parquet files. The scan reads only the rows and columns that it needs.
 #[derive(Debug, Clone, Copy, Default)]
@@ -42,8 +42,9 @@ fn read_page(
     let text = path
         .to_str()
         .ok_or_else(|| error("the path is not UTF-8".into()))?;
-    let mut frame = LazyFrame::scan_parquet(PlRefPath::new(text), ScanArgsParquet::default())
+    let frame = LazyFrame::scan_parquet(PlRefPath::new(text), ScanArgsParquet::default())
         .map_err(|e| error(e.to_string()))?;
+    let mut frame = transform::apply(frame, &request.steps)?;
     let schema = frame.collect_schema().map_err(|e| error(e.to_string()))?;
     let names: Vec<PlSmallStr> = schema.iter_names().cloned().collect();
 

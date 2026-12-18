@@ -35,7 +35,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     ///
     /// # Errors
     ///
-    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` for a bad limit or sort column, or `STORAGE_ERROR`.
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` for a bad limit, sort column or recipe, or `STORAGE_ERROR`.
     pub async fn page(
         &self,
         id: DatasetId,
@@ -47,6 +47,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
                 format!("The page size must be from 1 to {MAX_PAGE_ROWS} rows."),
             ));
         }
+        datara_domain::dataset::transform::validate(&request.steps)?;
         let detail = self.get(id).await?;
         let path = self
             .storage

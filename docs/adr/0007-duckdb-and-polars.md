@@ -20,3 +20,13 @@ The two engines have complementary responsibilities.
 - Exchange results through Parquet files and Arrow when possible (ADR-009, ADR-010).
 - Do not make unnecessary conversions between DataFrames.
 - Business logic does not depend on Polars or DuckDB. Only `datara-infrastructure` uses them.
+
+## Update (2026-12-18): DuckDB moves to Stage 5
+
+Stage 2 (Data Engine) uses only Polars.
+
+- Polars does the Stage 2 operations: recipes, group-by, joins and unions.
+- The main use of DuckDB is user SQL. User SQL starts in Stage 5.
+- The `duckdb` crate builds DuckDB from C++ source. This adds about 10 to 15 minutes to each CI build and several GB to `target`.
+
+Add DuckDB in Stage 5, behind a port in `datara-infrastructure`.

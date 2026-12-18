@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::dataset::transform::Step;
 use crate::error::DomainError;
 use crate::import::ColumnInfo;
 
@@ -10,7 +11,7 @@ pub struct Sort {
     pub descending: bool,
 }
 
-/// One page of a dataset, with an optional sort and an optional text search (spec 11.6).
+/// One page of a dataset, with an optional recipe, sort and text search (spec 11.6, 11.11).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PageRequest {
     /// The number of rows to skip, after the search and the sort.
@@ -20,6 +21,8 @@ pub struct PageRequest {
     pub sort: Option<Sort>,
     /// Keeps the rows that contain this text in one or more cells. Case is ignored.
     pub search: Option<String>,
+    /// The recipe to apply before the search and the sort. The stored file does not change.
+    pub steps: Vec<Step>,
 }
 
 /// One page of rows. A `None` cell is a null value.

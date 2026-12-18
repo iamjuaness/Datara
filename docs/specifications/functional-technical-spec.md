@@ -1818,6 +1818,43 @@ Mantener intactos los archivos originales.
 
 Completar pruebas de integración de importación y almacenamiento.
 
+\## \*\*11.11. Etapa 2 — Data Engine\*\*
+
+Objetivo: transformar datasets sin modificar los archivos originales. Cada transformación aplicada crea una versión nueva del dataset.
+
+\*\*Alcance\*\*
+
+\- Recetas declarativas: una lista ordenada de pasos (seleccionar, renombrar, cambiar tipo, filtrar, ordenar, quitar duplicados).\
+\- Vista previa de una receta sobre la página del Data Explorer, sin escribir archivos.\
+\- Versiones de dataset: \`vN.parquet\`, la versión padre y la receta en SQLite.\
+\- Agregaciones (group-by), joins y unions entre datasets del mismo proyecto.\
+\- Exportar una versión a CSV, Parquet o XLSX.
+
+\*\*Fuera de alcance\*\*
+
+\- Perfilado, limpieza asistida y EDA (Etapa 3).\
+\- SQL del usuario y DuckDB (Etapa 5). Ver ADR-007.
+
+\*\*Reglas\*\*
+
+\- Polars ejecuta las recetas con la API lazy.\
+\- La receta es un dato del dominio. La lógica de negocio no depende de Polars.\
+\- Un paso inválido da \`VALIDATION\_FAILED\` con el número del paso.\
+\- Una receta tiene un máximo de 50 pasos.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Previsualizar una receta sin cambiar el archivo guardado.\
+2\. Aplicar una receta como job y crear una versión nueva.\
+3\. Listar y abrir cada versión de un dataset.\
+4\. Ver la receta y la versión padre de cada versión.\
+5\. Agregar filas por columnas con count, sum, mean, min y max.\
+6\. Unir dos datasets por columnas clave (inner, left).\
+7\. Concatenar datasets con columnas compatibles.\
+8\. Exportar una versión a CSV, Parquet y XLSX.\
+9\. Mantener la vista previa por debajo de 1 s con 1 000 000 de filas en build release, sin búsqueda.\
+10\. Pruebas de integración de cada operación.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
@@ -1904,6 +1941,18 @@ Open project and recover dataset\
 
 Este flujo deberá funcionar sin conexión a Internet.
 
+\## \*\*12.4. Etapa 2 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades                \| Entregable                          \|\
+\| ------ \| -------------------------- \| ----------------------------------- \|\
+\| S2.1   \| Recetas y motor Polars     \| Vista previa de transformaciones    \|\
+\| S2.2   \| Versiones de dataset       \| Aplicar recetas como versiones       \|\
+\| S2.3   \| UI de transformación       \| Editor de pasos con vista previa    \|\
+\| S2.4   \| Agregaciones               \| Group-by como dataset nuevo         \|\
+\| S2.5   \| Joins y unions             \| Combinar datasets del proyecto      \|\
+\| S2.6   \| Exportación                \| CSV, Parquet y XLSX                 \|\
+\| S2.7   \| Integración completa       \| Flujo end-to-end y v0.2.0-alpha.1   \|
+
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 
 Para evitar problemas de mantenibilidad, establecería estas reglas desde el primer commit.
@@ -1982,10 +2031,10 @@ Una vez completada la base, esta sería la siguiente secuencia:
 
 \| Etapa \| Desarrollo                        \| Resultado                      \|\
 \| ----- \| --------------------------------- \| ------------------------------ \|\
-\| 2     \| Polars + DuckDB + Arrow           \| Data Engine                    \|\
+\| 2     \| Polars + Arrow (ver 11.11)        \| Data Engine                    \|\
 \| 3     \| Profiling + Cleaning + EDA        \| Data Preparation Studio        \|\
 \| 4     \| ECharts + dashboards              \| BI Studio                      \|\
-\| 5     \| Python Worker + SQL + estadística \| Professional Analytics         \|\
+\| 5     \| Python Worker + SQL (DuckDB) + estadística \| Professional Analytics \|\
 \| 6     \| ML + forecasting                  \| Predictive Analytics           \|\
 \| 7     \| AI Provider Registry              \| AI Data Analyst                \|\
 \| 8     \| Opportunity Discovery             \| Business Intelligence avanzado \|\
