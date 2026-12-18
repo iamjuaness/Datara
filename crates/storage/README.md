@@ -33,3 +33,12 @@ Run `cargo test -p datara-storage`.
 ## Related decisions
 
 - `docs/architecture/dependency-rules.md`
+
+## Local storage
+
+`local::LocalStorageProvider` implements the `StorageProvider` port (spec 11.3). The root is the application data folder.
+
+- A project folder is `<root>/projects/<project id>/`.
+- `write_atomic` writes a temporary file in the same folder, then renames it. It accepts only paths in the root, with no `..` components.
+- `calculate_hash` returns `sha256:<lowercase hex>`. It reads the file in 64 KiB blocks.
+- The port returns `DomainError`, not a separate `StorageError` type. A permission error becomes `FILE_ACCESS_DENIED`. Other I/O errors become `STORAGE_ERROR`. The path goes in the log detail only.

@@ -3,6 +3,7 @@
 use datara_application::projects::{ProjectInput, ProjectService};
 use datara_domain::project::{Project, ProjectDescription};
 use datara_shared::ids::ProjectId;
+use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteProjectRepository;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -10,7 +11,7 @@ use tauri::State;
 use crate::error::IpcError;
 
 /// The project service that the app keeps in its state.
-pub type Projects = ProjectService<SqliteProjectRepository>;
+pub type Projects = ProjectService<SqliteProjectRepository, LocalStorageProvider>;
 
 /// A project as the frontend receives it. Timestamps are RFC 3339 text in UTC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -106,10 +107,18 @@ mod tests {
 
     use super::*;
 
-    fn app() -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
+    fn app() -> (
+        App<MockRuntime>,
+        WebviewWindow<MockRuntime>,
+        tempfile::TempDir,
+    ) {
         let pool = tauri::async_runtime::block_on(open_in_memory()).unwrap();
+        let data = tempfile::tempdir().unwrap();
         let app = mock_builder()
-            .manage(Projects::new(SqliteProjectRepository::new(pool)))
+            .manage(Projects::new(
+                SqliteProjectRepository::new(pool),
+                LocalStorageProvider::new(data.path()),
+            ))
             .invoke_handler(tauri::generate_handler![
                 project_create,
                 project_list,
@@ -122,7 +131,7 @@ mod tests {
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
-        (app, webview)
+        (app, webview, data)
     }
 
     fn invoke(
@@ -147,7 +156,7 @@ mod tests {
 
     #[test]
     fn create_list_update_and_delete_through_ipc() {
-        let (_app, webview) = app();
+        let (_app, webview, data) = app();
 
         let created = invoke(
             &webview,
@@ -157,6 +166,8 @@ mod tests {
         .unwrap();
         assert_eq!(created["name"], "Sales");
         let id = created["id"].clone();
+        let folder = data.path().join("projects").join(id.as_str().unwrap());
+        assert!(folder.is_dir());
 
         let list = invoke(&webview, "project_list", json!({})).unwrap();
         assert_eq!(list.as_array().unwrap().len(), 1);
@@ -171,13 +182,14 @@ mod tests {
         assert_eq!(updated["description"], "Europe");
 
         invoke(&webview, "project_delete", json!({ "projectId": id })).unwrap();
+        assert!(!folder.exists());
         let err = invoke(&webview, "project_get", json!({ "projectId": id })).unwrap_err();
         assert_eq!(err["code"], "PROJECT_NOT_FOUND");
     }
 
     #[test]
     fn invalid_name_returns_a_validation_error() {
-        let (_app, webview) = app();
+        let (_app, webview, _data) = app();
         let err = invoke(
             &webview,
             "project_create",

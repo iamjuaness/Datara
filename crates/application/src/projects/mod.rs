@@ -2,6 +2,7 @@
 
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::project::{Project, ProjectDescription, ProjectName, ProjectRepository};
+use datara_domain::storage::StorageProvider;
 use datara_shared::ids::ProjectId;
 use jiff::Timestamp;
 
@@ -12,27 +13,37 @@ pub struct ProjectInput {
     pub description: Option<String>,
 }
 
-/// Runs the project use cases on a [`ProjectRepository`].
+/// Runs the project use cases on a [`ProjectRepository`] and a [`StorageProvider`].
 #[derive(Debug, Clone)]
-pub struct ProjectService<R> {
+pub struct ProjectService<R, S> {
     repository: R,
+    storage: S,
 }
 
-impl<R: ProjectRepository> ProjectService<R> {
+impl<R: ProjectRepository, S: StorageProvider> ProjectService<R, S> {
     #[must_use]
-    pub fn new(repository: R) -> Self {
-        Self { repository }
+    pub fn new(repository: R, storage: S) -> Self {
+        Self {
+            repository,
+            storage,
+        }
     }
 
-    /// Validates the input and saves a new project (PR-001, PR-008).
+    /// Validates the input, creates the project folder and saves the project (PR-001, PR-008).
+    /// If the save fails, the folder is removed, so no project is partly created (spec 11.2).
     ///
     /// # Errors
     ///
-    /// `VALIDATION_FAILED` for invalid input, `STORAGE_ERROR` if the save fails.
+    /// `VALIDATION_FAILED` for invalid input, else a storage error code.
     pub async fn create(&self, input: ProjectInput) -> Result<Project, DomainError> {
         let (name, description) = parse(&input)?;
         let project = Project::new(name, description, Timestamp::now());
-        self.repository.create(&project).await?;
+        self.storage.create_project_directory(project.id)?;
+        if let Err(err) = self.repository.create(&project).await {
+            // Ignore a failed cleanup: the save error is the error to report.
+            let _ = self.storage.delete_project_directory(project.id);
+            return Err(err);
+        }
         Ok(project)
     }
 
@@ -69,14 +80,23 @@ impl<R: ProjectRepository> ProjectService<R> {
         Ok(project)
     }
 
-    /// Deletes a project (PR-005).
+    /// Deletes a project and then its folder (PR-005).
     ///
     /// # Errors
     ///
-    /// `PROJECT_NOT_FOUND` or `STORAGE_ERROR`.
+    /// `PROJECT_NOT_FOUND`, or a storage error code. If only the folder removal
+    /// fails, the project is already deleted and the error says so.
     // shortcut: no check of dependent datasets (PR-009). Add it when datasets exist (S1.6).
     pub async fn delete(&self, id: ProjectId) -> Result<(), DomainError> {
-        self.repository.delete(id).await
+        self.repository.delete(id).await?;
+        self.storage.delete_project_directory(id).map_err(|err| {
+            let detail = err.detail().unwrap_or(err.message()).to_owned();
+            DomainError::new(
+                err.code(),
+                "The project was deleted, but some of its files could not be removed.",
+            )
+            .with_detail(detail)
+        })
     }
 }
 
@@ -91,16 +111,22 @@ fn parse(input: &ProjectInput) -> Result<(ProjectName, Option<ProjectDescription
 
 #[cfg(test)]
 mod tests {
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
+
+    use datara_domain::error::ErrorCode;
 
     use super::*;
 
-    /// An in-memory repository for use case tests.
+    /// An in-memory repository for use case tests. `fail_create` makes `create` fail.
     #[derive(Default)]
-    struct FakeRepository(Mutex<Vec<Project>>);
+    struct FakeRepository(Mutex<Vec<Project>>, bool);
 
     impl ProjectRepository for FakeRepository {
         async fn create(&self, project: &Project) -> Result<(), DomainError> {
+            if self.1 {
+                return Err(DomainError::new(ErrorCode::StorageError, "save failed"));
+            }
             self.0.lock().unwrap().push(project.clone());
             Ok(())
         }
@@ -126,8 +152,42 @@ mod tests {
         }
     }
 
-    fn service() -> ProjectService<FakeRepository> {
-        ProjectService::new(FakeRepository::default())
+    /// Records the project folders that exist.
+    #[derive(Default)]
+    struct FakeStorage(Mutex<Vec<ProjectId>>);
+
+    impl StorageProvider for FakeStorage {
+        fn project_root(&self, project_id: ProjectId) -> PathBuf {
+            PathBuf::from(project_id.to_string())
+        }
+
+        fn create_project_directory(&self, project_id: ProjectId) -> Result<PathBuf, DomainError> {
+            self.0.lock().unwrap().push(project_id);
+            Ok(self.project_root(project_id))
+        }
+
+        fn delete_project_directory(&self, project_id: ProjectId) -> Result<(), DomainError> {
+            self.0.lock().unwrap().retain(|id| *id != project_id);
+            Ok(())
+        }
+
+        fn write_atomic(&self, _path: &Path, _contents: &[u8]) -> Result<(), DomainError> {
+            unimplemented!()
+        }
+
+        fn calculate_hash(&self, _path: &Path) -> Result<String, DomainError> {
+            unimplemented!()
+        }
+    }
+
+    impl FakeStorage {
+        fn folders(&self) -> Vec<ProjectId> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    fn service() -> ProjectService<FakeRepository, FakeStorage> {
+        ProjectService::new(FakeRepository::default(), FakeStorage::default())
     }
 
     fn input(name: &str, description: Option<&str>) -> ProjectInput {
@@ -144,7 +204,26 @@ mod tests {
         assert_eq!(project.name.as_str(), "Sales");
         assert_eq!(project.description, None);
         assert_eq!(project.created_at, project.updated_at);
+        assert_eq!(service.storage.folders(), vec![project.id]);
         assert_eq!(service.list().await.unwrap(), vec![project]);
+    }
+
+    #[tokio::test]
+    async fn create_removes_the_folder_when_the_save_fails() {
+        let repository = FakeRepository(Mutex::default(), true);
+        let service = ProjectService::new(repository, FakeStorage::default());
+        let err = service.create(input("Sales", None)).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::StorageError);
+        assert!(service.storage.folders().is_empty());
+    }
+
+    #[tokio::test]
+    async fn delete_removes_the_project_and_its_folder() {
+        let service = service();
+        let project = service.create(input("Sales", None)).await.unwrap();
+        service.delete(project.id).await.unwrap();
+        assert!(service.list().await.unwrap().is_empty());
+        assert!(service.storage.folders().is_empty());
     }
 
     #[tokio::test]
@@ -153,6 +232,7 @@ mod tests {
         let err = service.create(input("  ", None)).await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::ValidationFailed);
         assert!(service.list().await.unwrap().is_empty());
+        assert!(service.storage.folders().is_empty());
     }
 
     #[tokio::test]

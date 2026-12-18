@@ -11,9 +11,12 @@ publish.workspace = true
 jiff.workspace = true
 datara-domain.workspace = true
 datara-shared.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio.workspace = true
 
 [lints]
