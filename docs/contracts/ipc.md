@@ -35,12 +35,24 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 `ImportOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[], "sheetName": string | null }`.
 The file extension selects the format: `.csv`, `.tsv`, `.xlsx` or `.xls`. The backend ignores the options of the other format.
 A `null` delimiter uses a comma for `.csv` and a tab for `.tsv`. A `null` sheet name reads the first sheet.
-In a workbook, empty cells and Excel errors are null, and dates are ISO 8601 text.
+In a workbook, empty cells and Excel errors are null. Date cells make a `Date` column, or a `Datetime` column if a cell has a time.
 `Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.
 `Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.
 `Job` has `id`, `project_id`, `operation` (for example `dataset.import`), `label`, `status` (`pending`, `running`, `completed`, `failed`, `cancelled`), `progress` (0 to 1, or `null` before the start), `message` (the current step, or the error message), `error_code`, `result_ref`, `created_at`, `started_at` and `finished_at`.
 
 `PageRequest` has `offset`, `limit` (1 to 500), `sortColumn` (`null` keeps the file order), `sortDescending` and `search`. The search keeps the rows that contain the text in one or more cells and ignores case. Nulls sort last. A page has at most the first 200 columns. `total_rows` counts the rows that match the search.
+`PageRequest` also has `steps`, a transformation recipe (spec 11.11). The backend applies the steps in order, before the search and the sort. The stored file does not change. Each step is an object with an `op` field:
+
+| `op` | Fields | Effect |
+| --- | --- | --- |
+| `select` | `columns: string[]` | Keeps these columns, in this order. |
+| `rename` | `from`, `to` | Gives a column a new name. |
+| `cast` | `column`, `to`: `String`, `Int64`, `Float64`, `Boolean`, `Date` or `Datetime` | Changes the type. A value that does not convert becomes null. |
+| `filter` | `column`, `condition`, `value` | Keeps the rows that meet the condition. `condition` is `equals`, `not_equals`, `greater`, `greater_or_equal`, `less`, `less_or_equal`, `contains`, `is_null` or `is_not_null`. `is_null` and `is_not_null` do not use `value`. A null cell does not meet a comparison. `contains` ignores case. |
+| `sort` | `column`, `descending` | Sorts the rows. Nulls go last. Equal rows keep their order. |
+| `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
+
+A recipe has a maximum of 50 steps. A bad step gives `VALIDATION_FAILED` with the step number, for example "Step 2: the column `price` does not exist.".
 
 `DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.

@@ -3,6 +3,7 @@
 mod entity;
 mod explorer;
 mod repository;
+pub mod transform;
 
 pub use entity::{DataSource, Dataset, DatasetDetail, DatasetVersion, SourceType};
 pub use explorer::{DatasetReader, PageRequest, Sort, TablePage};
