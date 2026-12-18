@@ -4,7 +4,11 @@ Discover what data holds.
 
 Datara is a local-first desktop app for data analysis. Stack: Tauri 2, Rust, React, TypeScript.
 
-Status: pre-code. Read `docs/specifications/functional-technical-spec.md`.
+Status: Stage 0 (Foundation). Read `docs/specifications/functional-technical-spec.md`.
+
+## Development
+
+Read `docs/development/setup.md`. Read `docs/architecture/overview.md` for the repo structure.
 
 ## Branches
 
