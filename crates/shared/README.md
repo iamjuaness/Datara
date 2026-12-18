@@ -16,6 +16,7 @@ Technical types that all crates share. No business logic.
 ## Public contracts
 
 - `ids`: typed identifiers (`ProjectId`, `DatasetId`, `DatasetVersionId`, `JobId`, `ProviderId`, `SourceId`, `TraceId`). Each wraps a UUID v7.
+- `redact::redact_home`: replaces the user's home folder in a text with `~` before logging.
 
 Example:
 

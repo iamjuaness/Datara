@@ -3,3 +3,4 @@
 //! This crate contains no business logic.
 
 pub mod ids;
+pub mod redact;
