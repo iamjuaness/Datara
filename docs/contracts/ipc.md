@@ -24,6 +24,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Job`. The command checks the request, then the import runs in the job. The job `result_ref` is the dataset ID. |
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
 | `dataset_get` | `{ "datasetId" }` | `DatasetDetail` |
+| `dataset_preview` | `{ "datasetId", "page": PageRequest }` | `Page`: `columns`, `rows` and `total_rows`. A `null` cell is a null value. |
 | `dataset_delete` | `{ "datasetId" }` | `null`. Deletes the records and the Parquet files. The original file stays. |
 | `job_get` | `{ "jobId" }` | `Job` |
 | `job_list` | `{ "projectId" }` | `Job[]`, the newest 50, newest first |
@@ -38,6 +39,8 @@ In a workbook, empty cells and Excel errors are null, and dates are ISO 8601 tex
 `Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.
 `Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.
 `Job` has `id`, `project_id`, `operation` (for example `dataset.import`), `label`, `status` (`pending`, `running`, `completed`, `failed`, `cancelled`), `progress` (0 to 1, or `null` before the start), `message` (the current step, or the error message), `error_code`, `result_ref`, `created_at`, `started_at` and `finished_at`.
+
+`PageRequest` has `offset`, `limit` (1 to 500), `sortColumn` (`null` keeps the file order), `sortDescending` and `search`. The search keeps the rows that contain the text in one or more cells and ignores case. Nulls sort last. A page has at most the first 200 columns. `total_rows` counts the rows that match the search.
 
 `DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.

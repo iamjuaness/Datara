@@ -63,6 +63,7 @@ type Job = Omit<typeof job, "status" | "progress" | "message" | "error_code" | "
 
 type Args = {
   jobId?: string;
+  page?: { offset: number; limit: number; sortColumn: string | null; sortDescending: boolean; search: string | null };
   path?: string;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
 };
@@ -115,6 +116,15 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
       case "dataset_get":
         if (!datasets.length) throw { code: "DATASET_NOT_FOUND", message: "The dataset does not exist.", trace_id: "t" };
         return { ...dataset, ...detail };
+      case "dataset_preview":
+        return {
+          columns: detail.columns,
+          rows: [
+            ["Café", "1.5"],
+            ["Té", null],
+          ],
+          total_rows: 120,
+        };
       case "dataset_delete":
         datasets = [];
         return null;
@@ -182,6 +192,29 @@ describe("datasets", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete dataset" }));
     expect(await screen.findByText("No datasets yet. Import a CSV or Excel file to start.")).toBeInTheDocument();
     expect(window.location.hash).toBe(`#/projects/${project.id}`);
+  });
+
+  it("explores rows with paging, sort and search", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const lastPage = () => calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+
+    expect(await screen.findByText("Rows 1–50 of 120")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Rows of ventas" })).toHaveTextContent("null");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("Rows 51–100 of 120")).toBeInTheDocument();
+    expect(lastPage()?.offset).toBe(50);
+
+    fireEvent.click(screen.getByRole("button", { name: /^precio/ }));
+    await waitFor(() => expect(lastPage()).toMatchObject({ offset: 0, sortColumn: "precio", sortDescending: false }));
+    expect(screen.getByRole("columnheader", { name: /^precio/ })).toHaveAttribute("aria-sort", "ascending");
+    fireEvent.click(screen.getByRole("button", { name: /^precio/ }));
+    await waitFor(() => expect(lastPage()?.sortDescending).toBe(true));
+
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: " caf " } });
+    fireEvent.submit(screen.getByRole("search"));
+    await waitFor(() => expect(lastPage()?.search).toBe("caf"));
   });
 
   it("warns about dependent datasets before a project delete (PR-009)", async () => {

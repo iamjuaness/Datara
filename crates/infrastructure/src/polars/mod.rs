@@ -1,5 +1,9 @@
 //! [`TabularReader`] with Polars. CSV files go through the Polars CSV reader, workbooks through [`crate::excel`].
 
+mod explorer;
+
+pub use explorer::PolarsDatasetReader;
+
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
@@ -167,10 +171,17 @@ fn rows(df: &DataFrame) -> PolarsResult<Vec<Vec<Option<String>>>> {
             df.columns()
                 .iter()
                 .map(|c| {
-                    Ok(match c.get(row)? {
-                        AnyValue::Null => None,
-                        AnyValue::String(s) => Some(s.to_owned()),
-                        value => Some(value.to_string()),
+                    let value = c.get(row)?;
+                    Ok(match value.get_str() {
+                        // Text values come as borrowed or owned strings. Both print without quotes.
+                        Some(text) => Some(text.to_owned()),
+                        None if value.is_null() => None,
+                        // Polars prints large floats as `2.5000e6`. Debug prints `2500000.0`.
+                        None => Some(match value {
+                            AnyValue::Float64(f) => format!("{f:?}"),
+                            AnyValue::Float32(f) => format!("{f:?}"),
+                            value => value.to_string(),
+                        }),
                     })
                 })
                 .collect()
@@ -206,6 +217,19 @@ mod tests {
         let path = dir.path().join(name);
         fs::write(&path, text).unwrap();
         path
+    }
+
+    #[test]
+    fn floats_print_without_exponent() {
+        let df = df!("x" => [2_500_000.0_f64, 1.25, 5.0]).unwrap();
+        assert_eq!(
+            rows(&df).unwrap(),
+            [
+                [Some("2500000.0".to_owned())],
+                [Some("1.25".to_owned())],
+                [Some("5.0".to_owned())]
+            ]
+        );
     }
 
     #[tokio::test]

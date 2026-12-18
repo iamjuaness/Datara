@@ -164,6 +164,7 @@ mod tests {
             .manage(Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
+                datara_infrastructure::polars::PolarsDatasetReader,
             ))
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
@@ -173,6 +174,7 @@ mod tests {
                 import_dataset,
                 datasets::dataset_list,
                 datasets::dataset_get,
+                datasets::dataset_preview,
                 datasets::dataset_delete,
                 jobs::job_get,
                 jobs::job_list,
@@ -319,6 +321,22 @@ mod tests {
             detail["columns"],
             json!([{ "name": "producto", "data_type": "String" }, { "name": "precio", "data_type": "Float64" }])
         );
+
+        let page = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": id, "page": { "offset": 0, "limit": 1, "sortColumn": "precio", "sortDescending": false, "search": "é" } }),
+        )
+        .unwrap();
+        assert_eq!(page["total_rows"], 2);
+        assert_eq!(page["rows"], json!([["Café", "1.5"]]), "nulls sort last");
+        let err = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": id, "page": { "offset": 0, "limit": 0 } }),
+        )
+        .unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
 
         invoke(&app, "dataset_delete", json!({ "datasetId": id })).unwrap();
         assert!(!parquet.exists());

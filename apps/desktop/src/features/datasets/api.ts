@@ -34,7 +34,23 @@ const datasetDetailSchema = datasetSchema.extend({
   columns: z.array(columnSchema),
 });
 
+const pageSchema = z.object({
+  columns: z.array(columnSchema),
+  rows: z.array(z.array(z.string().nullable())),
+  total_rows: z.number(),
+});
+
 export type Dataset = z.infer<typeof datasetSchema>;
+export type DatasetPageData = z.infer<typeof pageSchema>;
+
+/** The page that the Data Explorer asks for. `sortColumn: null` keeps the file order. */
+export type PageRequest = {
+  offset: number;
+  limit: number;
+  sortColumn: string | null;
+  sortDescending: boolean;
+  search: string | null;
+};
 export type DatasetDetail = z.infer<typeof datasetDetailSchema>;
 export type Preview = z.infer<typeof previewSchema>;
 
@@ -68,6 +84,15 @@ export function useDataset(datasetId: string) {
   return useQuery({
     queryKey: ["datasets", datasetId],
     queryFn: () => invokeCommand("dataset_get", datasetDetailSchema, { datasetId }),
+    retry: false,
+  });
+}
+
+export function useDatasetPage(datasetId: string, page: PageRequest) {
+  return useQuery({
+    queryKey: ["datasets", datasetId, "page", page],
+    queryFn: () => invokeCommand("dataset_preview", pageSchema, { datasetId, page }),
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }
