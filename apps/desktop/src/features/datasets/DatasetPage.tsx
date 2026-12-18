@@ -5,6 +5,7 @@ import { Button, Card, Dialog, DialogClose, DialogContent, DialogTrigger } from 
 import { JobsCard } from "../jobs/JobsCard";
 import { useDataset, useDeleteDataset, type DatasetDetail, type Step, type Version } from "./api";
 import { DataExplorer } from "./DataExplorer";
+import { ExportDialog } from "./ExportDialog";
 import { RecipeEditor } from "./RecipeEditor";
 import { VersionsCard } from "./VersionsCard";
 
@@ -51,7 +52,10 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
     <>
       <header className="flex items-start justify-between gap-4">
         <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight">{dataset.name}</h1>
-        <DeleteDatasetDialog dataset={dataset} />
+        <div className="flex gap-2">
+          <ExportDialog dataset={dataset} version={shown} />
+          <DeleteDatasetDialog dataset={dataset} />
+        </div>
       </header>
 
       <Card title="Overview">

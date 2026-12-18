@@ -3,6 +3,31 @@ use std::path::Path;
 use crate::dataset::transform::{Step, StepInputs};
 use crate::error::DomainError;
 use crate::import::{ColumnInfo, ImportSummary};
+use serde::{Deserialize, Serialize};
+
+/// The file format of an export (spec 11.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    Csv,
+    Parquet,
+    Xlsx,
+}
+
+impl ExportFormat {
+    /// The file extension, without the dot.
+    #[must_use]
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Parquet => "parquet",
+            Self::Xlsx => "xlsx",
+        }
+    }
+}
+
+/// The maximum number of data rows in an XLSX sheet. The header uses one more row.
+pub const MAX_XLSX_ROWS: u64 = 1_048_575;
 
 /// A sort on one column.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,4 +80,13 @@ pub trait DatasetReader: Send + Sync {
         inputs: &StepInputs,
         target: &Path,
     ) -> impl Future<Output = Result<ImportSummary, DomainError>> + Send;
+
+    /// Writes a Parquet file in another format and returns the number of rows.
+    /// A failed write leaves no file at `target`, and an existing file there does not change.
+    fn export(
+        &self,
+        source: &Path,
+        format: ExportFormat,
+        target: &Path,
+    ) -> impl Future<Output = Result<u64, DomainError>> + Send;
 }

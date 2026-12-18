@@ -180,6 +180,18 @@ export function useApplyRecipe(projectId: string) {
   });
 }
 
+export type ExportFormat = "csv" | "parquet" | "xlsx";
+
+/** Starts a job that writes a version to a file. A `null` version is the current version. */
+export function useExportDataset(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { datasetId: string; versionId: string | null; format: ExportFormat; path: string }) =>
+      invokeCommand("dataset_export", jobSchema, args),
+    onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
+  });
+}
+
 export function useDeleteDataset(projectId: string) {
   const client = useQueryClient();
   return useMutation({

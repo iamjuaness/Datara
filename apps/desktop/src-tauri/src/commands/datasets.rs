@@ -1,10 +1,11 @@
 //! Dataset commands: `dataset_list`, `dataset_get`, `dataset_preview`, `dataset_delete`,
-//! `dataset_versions` and `dataset_apply_recipe`. `dataset_apply_recipe` runs in a job.
+//! `dataset_versions`, `dataset_apply_recipe` and `dataset_export`. `dataset_apply_recipe` and
+//! `dataset_export` run in a job.
 
-use datara_application::datasets::{DatasetService, TRANSFORM_OPERATION};
+use datara_application::datasets::{DatasetService, EXPORT_OPERATION, TRANSFORM_OPERATION};
 use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{
-    Dataset, DatasetDetail, DatasetVersion, PageRequest, Sort, TablePage,
+    Dataset, DatasetDetail, DatasetVersion, ExportFormat, PageRequest, Sort, TablePage,
 };
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
@@ -228,6 +229,37 @@ pub async fn dataset_apply_recipe(
             move |job| async move {
                 let version = service.apply_recipe(request, &job).await?;
                 Ok(Some(version.id.to_string()))
+            },
+        )
+        .await?;
+    Ok(job.into())
+}
+
+/// Checks an export, then starts a job that writes a version to `path` in `format`.
+/// `None` exports the current version. The job has no result reference.
+#[tauri::command]
+pub async fn dataset_export(
+    datasets: State<'_, Datasets>,
+    jobs: State<'_, Jobs>,
+    dataset_id: DatasetId,
+    version_id: Option<DatasetVersionId>,
+    format: ExportFormat,
+    path: String,
+) -> Result<JobDto, IpcError> {
+    let request = datasets
+        .prepare_export(dataset_id, version_id, format, path.into())
+        .await?;
+    let label = request.label().to_owned();
+    let project_id = request.project_id();
+    let service = datasets.inner().clone();
+    let job = jobs
+        .submit(
+            project_id,
+            EXPORT_OPERATION,
+            &label,
+            move |job| async move {
+                service.export(request, &job).await?;
+                Ok(None)
             },
         )
         .await?;

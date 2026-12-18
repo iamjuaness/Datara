@@ -2,9 +2,11 @@
 //! and apply recipes as new versions (spec 11.11).
 
 use datara_domain::dataset::transform::{self, Step, StepInputs};
+use std::path::PathBuf;
+
 use datara_domain::dataset::{
-    Dataset, DatasetDetail, DatasetReader, DatasetRepository, DatasetVersion, PageRequest,
-    TablePage,
+    Dataset, DatasetDetail, DatasetReader, DatasetRepository, DatasetVersion, ExportFormat,
+    PageRequest, TablePage,
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::storage::StorageProvider;
@@ -14,6 +16,9 @@ use crate::jobs::JobContext;
 
 /// The job operation of a recipe that makes a new version.
 pub const TRANSFORM_OPERATION: &str = "dataset.transform";
+
+/// The job operation of an export.
+pub const EXPORT_OPERATION: &str = "dataset.export";
 
 /// The maximum number of rows in one page.
 pub const MAX_PAGE_ROWS: u32 = 500;
@@ -59,24 +64,11 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             ));
         }
         transform::validate(&request.steps)?;
-        let detail = self.get(id).await?;
-        let storage_uri = match version {
-            None => detail.version.storage_uri,
-            Some(version) => {
-                self.versions(id)
-                    .await?
-                    .into_iter()
-                    .find(|v| v.id == version)
-                    .ok_or_else(|| {
-                        DomainError::new(ErrorCode::DatasetNotFound, "The version does not exist.")
-                    })?
-                    .storage_uri
-            }
-        };
+        let (detail, version) = self.version(id, version).await?;
         let path = self
             .storage
             .project_root(detail.dataset.project_id)
-            .join(storage_uri);
+            .join(version.storage_uri);
         let (steps, inputs) = self
             .resolve(detail.dataset.project_id, &request.steps)
             .await?;
@@ -86,6 +78,92 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             ..request.clone()
         };
         self.reader.page(&path, &request, MAX_PAGE_COLUMNS).await
+    }
+
+    /// Returns a dataset and one of its versions. `None` gives the current version.
+    async fn version(
+        &self,
+        id: DatasetId,
+        version: Option<DatasetVersionId>,
+    ) -> Result<(DatasetDetail, DatasetVersion), DomainError> {
+        let detail = self.get(id).await?;
+        let version = match version {
+            None => detail.version.clone(),
+            Some(version) => self
+                .datasets
+                .versions(id)
+                .await?
+                .into_iter()
+                .find(|v| v.id == version)
+                .ok_or_else(|| {
+                    DomainError::new(ErrorCode::DatasetNotFound, "The version does not exist.")
+                })?,
+        };
+        Ok((detail, version))
+    }
+
+    /// Checks an export before its job starts. `None` exports the current version.
+    /// `target` is the file that the user selected. Its extension must match the format.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a bad target, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
+    pub async fn prepare_export(
+        &self,
+        id: DatasetId,
+        version: Option<DatasetVersionId>,
+        format: ExportFormat,
+        target: PathBuf,
+    ) -> Result<PreparedExport, DomainError> {
+        let extension = format.extension();
+        let matches = target
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(extension));
+        if !target.is_absolute() || !matches {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                format!("Select a full file path that ends with .{extension}."),
+            ));
+        }
+        let (detail, version) = self.version(id, version).await?;
+        let source = self
+            .storage
+            .project_root(detail.dataset.project_id)
+            .join(&version.storage_uri);
+        Ok(PreparedExport {
+            project_id: detail.dataset.project_id,
+            label: format!(
+                "Export {} version {} as {}",
+                detail.dataset.name,
+                version.version_number,
+                match format {
+                    ExportFormat::Csv => "CSV",
+                    ExportFormat::Parquet => "Parquet",
+                    ExportFormat::Xlsx => "XLSX",
+                }
+            ),
+            source,
+            format,
+            target,
+        })
+    }
+
+    /// Writes the export file and returns the number of rows. Runs in a job.
+    /// A failed export leaves no new file and does not change an existing file.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` if the data does not fit the format, `JOB_CANCELLED`, or `STORAGE_ERROR`.
+    pub async fn export(
+        &self,
+        request: PreparedExport,
+        job: &JobContext,
+    ) -> Result<u64, DomainError> {
+        job.check_cancelled()?;
+        job.report(0.1, "Writing the file");
+        self.reader
+            .export(&request.source, request.format, &request.target)
+            .await
     }
 
     /// Returns the versions of a dataset, newest first.
@@ -293,6 +371,29 @@ pub struct PreparedRecipe {
     /// The steps with the version of each other dataset that they read.
     steps: Vec<Step>,
     inputs: StepInputs,
+}
+
+/// An export that [`DatasetService::prepare_export`] checked.
+#[derive(Debug, Clone)]
+pub struct PreparedExport {
+    project_id: ProjectId,
+    label: String,
+    source: PathBuf,
+    format: ExportFormat,
+    target: PathBuf,
+}
+
+impl PreparedExport {
+    #[must_use]
+    pub fn project_id(&self) -> ProjectId {
+        self.project_id
+    }
+
+    /// The job label, for example "Export sales version 2 as CSV".
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
 }
 
 impl PreparedRecipe {

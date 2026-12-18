@@ -163,6 +163,11 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
         return null;
       case "dataset_versions":
         return versions;
+      case "plugin:dialog|save":
+        return "C:\\data\\ventas.xlsx";
+      case "dataset_export":
+        jobs = [{ ...job, operation: "dataset.export", label: "Export ventas version 1 as XLSX", status: "running", progress: 0.1, message: "Writing the file" }];
+        return jobs[0];
       case "dataset_apply_recipe":
         jobs = [{ ...job, operation: "dataset.transform", label: "Transform ventas", status: "running", progress: 0.1, message: "Applying the recipe" }];
         return jobs[0];
@@ -357,6 +362,29 @@ describe("datasets", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("The recipe runs in a job.");
     expect(await screen.findByText("Transform ventas")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Recipe steps" })).not.toBeInTheDocument();
+  });
+
+  it("exports the shown version as a job", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByLabelText("Excel (XLSX)"));
+    expect(dialog.getByText("An XLSX sheet holds a maximum of 1,048,575 rows.")).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Choose file and export" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "dataset_export")?.args).toEqual({
+        datasetId: dataset.id,
+        versionId: null,
+        format: "xlsx",
+        path: "C:\\data\\ventas.xlsx",
+      }),
+    );
+    expect(calls.find((c) => c.cmd === "plugin:dialog|save")?.args).toMatchObject({
+      options: { defaultPath: "ventas.xlsx" },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByText("Export ventas version 1 as XLSX")).toBeInTheDocument();
   });
 
   it("warns about dependent datasets before a project delete (PR-009)", async () => {
