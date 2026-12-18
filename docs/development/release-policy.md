@@ -38,3 +38,17 @@ Use SemVer. The tag sets the channel.
 | `vX.Y.Z` | stable |
 | `vX.Y.Z-beta.N` | beta (prerelease) |
 | `vX.Y.Z-alpha.N` | alpha (prerelease) |
+
+## Tools
+
+- Set the version in all manifests: `node scripts/bump-version.mjs 0.1.0-alpha.1`. The script also updates `Cargo.lock`. It does not create a tag.
+- Check the manifests: `node scripts/bump-version.mjs --check 0.1.0-alpha.1`.
+- The Release workflow (`.github/workflows/release.yml`) builds the Windows NSIS installer.
+  - A PR from a `release/*` branch builds the installer only. The installer is a workflow artifact.
+  - A `v*` tag checks the version, builds the installer and creates the release. A tag with `-` creates a prerelease.
+
+## Limits
+
+- The installer has no code signature. Windows SmartScreen shows a warning at the first start.
+- The app has no auto-update. The user installs each release by hand.
+- The bundle targets only NSIS. MSI (WiX) does not accept prerelease versions such as `0.1.0-alpha.1`.

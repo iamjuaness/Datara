@@ -1,0 +1,54 @@
+name: Release
+
+# A tag `vX.Y.Z[-alpha.N|-beta.N]` builds the Windows installer and publishes a release.
+# A PR from a `release/*` branch builds the installer without a release, to test the build
+# before the tag. See docs/development/release-policy.md.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: release build
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.head_ref, 'release/')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install the pinned toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
+      - name: Install with the lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Check that the tag and the manifests have the same version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: node scripts/bump-version.mjs --check "${GITHUB_REF_NAME#v}"
+      - name: Build the installer
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/desktop
+          tauriScript: pnpm tauri
+          # Without a tag, the action builds only. With a tag, it also creates the release.
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: Datara ${{ github.ref_name }}
+          releaseBody: See docs/development/stage-1-acceptance.md for the scope and the known limits.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          uploadUpdaterJson: false
+          uploadWorkflowArtifacts: true
