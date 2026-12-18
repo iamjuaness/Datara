@@ -1,0 +1,15 @@
+[package]
+name = "datara-application"
+description = "Use cases and orchestration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+datara-domain.workspace = true
+datara-shared.workspace = true
+
+[lints]
+workspace = true

@@ -21,3 +21,21 @@ The desktop app (`apps/desktop/src-tauri`) connects the implementations to the u
 
 The import module does not know the internal implementation of Polars.
 It requests the import through a contract. The infrastructure selects the adapter.
+
+## Crate graph
+
+| Crate | Depends on |
+| --- | --- |
+| `datara-shared` | No internal crate |
+| `datara-domain` | `datara-shared` |
+| `datara-core` | `datara-shared` |
+| `datara-application` | `datara-domain`, `datara-shared` |
+| `datara-storage` | `datara-domain`, `datara-shared` |
+| `datara-infrastructure` | `datara-application`, `datara-domain`, `datara-shared` |
+
+Cargo rejects circular dependencies. Do a review of each new internal dependency against this table.
+
+## Lints
+
+- `unsafe_code` is forbidden in all crates.
+- `clippy::unwrap_used` and `clippy::expect_used` are warnings. The CI makes them errors. Tests can use them.

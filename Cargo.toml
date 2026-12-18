@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+# apps/desktop/src-tauri joins the workspace in S0.3.
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+datara-shared = { path = "crates/shared" }
+datara-domain = { path = "crates/domain" }
+datara-application = { path = "crates/application" }
+
+# External crates. Add a crate here only when code uses it.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v7", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
