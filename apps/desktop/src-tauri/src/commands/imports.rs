@@ -912,6 +912,11 @@ mod tests {
                 .len(),
             5
         );
+        // Quantity 10 is above the IQR fence (Q3 + 1.5 IQR = 5 + 1.5 * 3 = 9.5).
+        assert_eq!(profile["duplicate_rows"], 0);
+        assert_eq!(profile["issues"][0]["kind"], "outliers");
+        assert_eq!(profile["issues"][0]["column"], "quantity");
+        assert_eq!(profile["issues"][0]["severity"], "low");
 
         let err = invoke(
             &app,

@@ -87,12 +87,19 @@ const versions = [
 
 const savedProfile = {
   row_count: 2,
+  duplicate_rows: 0,
+  issues: [
+    { kind: "nulls", severity: "high", column: "precio", count: 1, message: "1 value is null (50.0%)." },
+    { kind: "whitespace", severity: "medium", column: "producto", count: 1, message: "1 text value starts or ends with white space." },
+  ],
   columns: [
     {
       name: "producto",
       data_type: "String",
       null_count: 0,
       distinct_count: 2,
+      whitespace_count: 1,
+      outlier_count: 0,
       min: "Café",
       max: "Té",
       numeric: null,
@@ -107,6 +114,8 @@ const savedProfile = {
       data_type: "Float64",
       null_count: 1,
       distinct_count: 12,
+      whitespace_count: 0,
+      outlier_count: 0,
       min: "1.5",
       max: "9.0",
       numeric: { mean: 1.5, std: null, q1: 1.5, median: 1.5, q3: 1.5 },
@@ -443,6 +452,11 @@ describe("datasets", () => {
     );
     expect(await screen.findByText("Nulls 1 (50%) · Distinct 12")).toBeInTheDocument();
     expect(screen.getByText("2 rows · 2 columns")).toBeInTheDocument();
+    const issues = within(screen.getByRole("region", { name: "Quality issues" }));
+    expect(issues.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "highprecio: 1 value is null (50.0%).",
+      "mediumproducto: 1 text value starts or ends with white space.",
+    ]);
     expect(screen.getByRole("img", { name: "Histogram of precio in 2 bins from 1.5 to 9" })).toBeInTheDocument();
     // A column with few values shows its frequent values and no histogram.
     expect(screen.queryByRole("img", { name: /Histogram of producto/ })).not.toBeInTheDocument();

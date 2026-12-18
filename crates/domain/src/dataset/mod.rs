@@ -3,6 +3,7 @@
 mod entity;
 mod explorer;
 pub mod profile;
+pub mod quality;
 mod repository;
 pub mod transform;
 

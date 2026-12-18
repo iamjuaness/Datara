@@ -103,6 +103,8 @@ const columnProfileSchema = z.object({
   data_type: z.string(),
   null_count: z.number(),
   distinct_count: z.number(),
+  whitespace_count: z.number(),
+  outlier_count: z.number(),
   min: z.string().nullable(),
   max: z.string().nullable(),
   numeric: z
@@ -118,10 +120,25 @@ const columnProfileSchema = z.object({
   histogram: z.array(z.object({ start: z.number(), end: z.number(), count: z.number() })),
 });
 
-const profileSchema = z.object({ row_count: z.number(), columns: z.array(columnProfileSchema) });
+// Keep in sync with crates/domain/src/dataset/quality.rs.
+const issueSchema = z.object({
+  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers"]),
+  severity: z.enum(["low", "medium", "high"]),
+  column: z.string().nullable(),
+  count: z.number(),
+  message: z.string(),
+});
+
+const profileSchema = z.object({
+  row_count: z.number(),
+  duplicate_rows: z.number(),
+  columns: z.array(columnProfileSchema),
+  issues: z.array(issueSchema),
+});
 
 export type ColumnProfile = z.infer<typeof columnProfileSchema>;
 export type Profile = z.infer<typeof profileSchema>;
+export type QualityIssue = z.infer<typeof issueSchema>;
 export type Step = z.infer<typeof stepSchema>;
 export type Version = z.infer<typeof versionSchema>;
 export type Dataset = z.infer<typeof datasetSchema>;

@@ -5,6 +5,7 @@
 use datara_application::datasets::{
     DatasetService, EXPORT_OPERATION, PROFILE_OPERATION, TRANSFORM_OPERATION,
 };
+use datara_domain::dataset::quality::{self, QualityIssue};
 use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{
     Dataset, DatasetDetail, DatasetProfile, DatasetVersion, ExportFormat, PageRequest, Sort,
@@ -269,15 +270,27 @@ pub async fn dataset_export(
     Ok(job.into())
 }
 
-/// Returns the saved profile of a version, or `null` if no job made it.
+/// A profile with the quality issues that the rules find in it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProfileDto {
+    #[serde(flatten)]
+    pub profile: DatasetProfile,
+    pub issues: Vec<QualityIssue>,
+}
+
+/// Returns the saved profile of a version with its quality issues, or `null` if no job made it.
 /// `None` reads the current version.
 #[tauri::command]
 pub async fn dataset_profile(
     datasets: State<'_, Datasets>,
     dataset_id: DatasetId,
     version_id: Option<DatasetVersionId>,
-) -> Result<Option<DatasetProfile>, IpcError> {
-    Ok(datasets.profile(dataset_id, version_id).await?)
+) -> Result<Option<ProfileDto>, IpcError> {
+    let profile = datasets.profile(dataset_id, version_id).await?;
+    Ok(profile.map(|profile| ProfileDto {
+        issues: quality::issues(&profile),
+        profile,
+    }))
 }
 
 /// Starts a job that computes and saves the profile of a version.
