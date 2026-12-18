@@ -9,6 +9,11 @@ publish.workspace = true
 
 [dependencies]
 datara-shared.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

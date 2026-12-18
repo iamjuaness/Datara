@@ -6,7 +6,7 @@ Entities, value objects, rules and ports (traits) of the domain.
 
 ## Allowed dependencies
 
-- `datara-shared`.
+- `datara-shared`, `serde`, `thiserror`.
 
 ## Forbidden dependencies
 
@@ -15,7 +15,10 @@ Entities, value objects, rules and ports (traits) of the domain.
 
 ## Public contracts
 
-None yet. Entities and ports come in Stage 1 (S1.1).
+- `error::ErrorCode`: stable error codes. The frontend uses them.
+- `error::DomainError`: an error with a code and a user-safe message.
+
+Entities and ports come in Stage 1 (S1.1).
 
 ## Tests
 

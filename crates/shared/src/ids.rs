@@ -61,6 +61,8 @@ define_id!(
     ProviderId,
     /// Identifies a data source.
     SourceId,
+    /// Identifies one error or request in logs and IPC responses.
+    TraceId,
 );
 
 #[cfg(test)]
