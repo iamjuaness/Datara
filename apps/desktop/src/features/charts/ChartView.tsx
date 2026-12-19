@@ -17,11 +17,14 @@ export function ChartView({
   versionId,
   spec,
   steps,
+  name,
 }: {
   datasetId: string;
   versionId: string | null;
   spec: ChartSpec;
   steps: Step[];
+  /** The file name of the PNG image, without the extension. */
+  name: string;
 }) {
   const page = useDatasetPage(datasetId, chartRequest(spec, steps, versionId));
   if (page.error) {
@@ -33,5 +36,5 @@ export function ChartView({
   }
   if (!page.data) return <p className="mt-3 text-text-muted">Loading the chart…</p>;
   const option = chartOption(spec, page.data.rows, themeColors());
-  return <EChart option={option} label={`${CHART_KINDS[spec.kind]} chart of ${spec.x}`} />;
+  return <EChart option={option} label={`${CHART_KINDS[spec.kind]} chart of ${spec.x}`} fileName={name} />;
 }

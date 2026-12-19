@@ -71,6 +71,19 @@ export type ChartInput = {
 
 export type DashboardInput = { id: string | null; projectId: string; name: string; layout: Layout };
 
+/** The bytes of a base64 data URL, for example a PNG image from ECharts. */
+export function dataUrlBytes(url: string): number[] {
+  const text = atob(url.slice(url.indexOf(",") + 1));
+  return Array.from(text, (c) => c.charCodeAt(0));
+}
+
+/** Writes a PNG image to a file that the user selected. */
+export function useExportPng() {
+  return useMutation({
+    mutationFn: (args: { path: string; bytes: number[] }) => invokeCommand("chart_export_png", z.null(), args),
+  });
+}
+
 const chartsKey = (projectId: string) => ["projects", projectId, "charts"] as const;
 const dashboardsKey = (projectId: string) => ["projects", projectId, "dashboards"] as const;
 

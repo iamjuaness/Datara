@@ -107,7 +107,13 @@ export function ChartBuilder({
         )}
       </div>
       {ready ? (
-        <ChartView datasetId={datasetId} versionId={versionId} spec={shown} steps={steps} />
+        <ChartView
+          datasetId={datasetId}
+          versionId={versionId}
+          spec={shown}
+          steps={steps}
+          name={name.trim() || "chart"}
+        />
       ) : (
         <p className="mt-3 text-text-muted">Select the columns of the chart.</p>
       )}

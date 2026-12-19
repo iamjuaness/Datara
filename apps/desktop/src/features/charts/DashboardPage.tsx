@@ -98,6 +98,7 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <ul className="grid grid-cols-2 gap-4" aria-label="Dashboard charts">
         {layout.items.map((item, index) => {
           const chart = byId.get(item.chart_id);
+          // shortcut: a deleted chart stays until the user removes it. Remove it in chart_delete if users ask.
           const name = chart?.name ?? "Deleted chart";
           return (
             <li key={item.chart_id} className={item.wide ? "col-span-2" : "col-span-2 md:col-span-1"} aria-label={name}>
@@ -138,6 +139,7 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                     versionId={chart.version_id}
                     spec={chart.spec}
                     steps={dashboardSteps(chart, layout.filter)}
+                    name={chart.name}
                   />
                 ) : (
                   charts.isSuccess && <p className="mt-3 text-text-muted">The chart was deleted.</p>
@@ -192,6 +194,7 @@ function FilterForm({
           ))}
         </select>
       </label>
+      {/* shortcut: the column is free text. Offer the columns of the dataset if wrong names are frequent. */}
       <TextField label="Column" value={column} onChange={(e) => setColumn(e.target.value)} />
       <label className="flex flex-col gap-1.5 font-medium">
         Condition
