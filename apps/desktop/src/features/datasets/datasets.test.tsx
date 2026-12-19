@@ -161,12 +161,32 @@ type Args = {
 };
 
 /** A fake backend. `calls` records the commands with their arguments. */
+const analysis = {
+  id: "019b2c4e-0000-7000-8000-0000000000a1",
+  dataset_id: dataset.id,
+  version_id: versions[0].id,
+  title: "t-test of precio by producto",
+  test: { test: "t_test", column: "precio", group: "producto" },
+  steps: [],
+  result: {
+    metrics: [
+      { name: "t", value: 3.5 },
+      { name: "p-value", value: 0.012 },
+      { name: "Degrees of freedom", value: null },
+    ],
+    table: { columns: ["Group", "Rows"], rows: [["Café", "3"], ["Té", "4"]] },
+    conclusion: "p = 0.012 < 0.05: the means of Café and Té are different.",
+  },
+  created_at: "2026-12-19T10:00:00Z",
+};
+
 function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = [], initialJobs: Job[] = []) {
   const calls: { cmd: string; args: Args }[] = [];
   let datasets = [...initial];
   let jobs = [...initialJobs];
   let profile: typeof savedProfile | null = null;
   let charts: Record<string, unknown>[] = [];
+  let analyses: Record<string, unknown>[] = [];
   // The import job completes after the command returns, like the real backend.
   async function completeImport() {
     datasets = [dataset];
@@ -253,6 +273,22 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
         setTimeout(() => {
           profile = savedProfile;
           const done = { ...jobs[0], status: "completed", progress: 1, result_ref: versions[1].id };
+          jobs = [done];
+          void emit("job:completed", done);
+        }, 0);
+        return jobs[0];
+      case "statistics_status":
+        return { available: true, version: "uv 0.9.24", message: null };
+      case "analysis_list":
+        return analyses;
+      case "analysis_delete":
+        analyses = [];
+        return null;
+      case "statistics_run":
+        jobs = [{ ...job, operation: "statistics.test", label: "t-test", status: "running", progress: 0.3, message: "Running the test" }];
+        setTimeout(() => {
+          analyses = [analysis];
+          const done = { ...jobs[0], status: "completed", progress: 1, result_ref: analysis.id };
           jobs = [done];
           void emit("job:completed", done);
         }, 0);
@@ -478,6 +514,33 @@ describe("datasets", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("The recipe runs in a job.");
     expect(await screen.findByText("Transform ventas")).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Recipe steps" })).not.toBeInTheDocument();
+  });
+
+  it("runs a statistics test as a job and shows the saved result", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const form = within(await screen.findByRole("form", { name: "Run a test" }));
+    await waitFor(() => expect(form.getByLabelText("Value column")).toHaveValue("producto"));
+    fireEvent.change(form.getByLabelText("Group column"), { target: { value: "producto" } });
+    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Select a group column that is not the value column.");
+
+    fireEvent.change(form.getByLabelText("Value column"), { target: { value: "precio" } });
+    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "statistics_run")).toBe(true));
+    expect(calls.find((c) => c.cmd === "statistics_run")?.args).toEqual({
+      datasetId: dataset.id,
+      versionId: null,
+      steps: [],
+      test: { test: "t_test", column: "precio", group: "producto" },
+    });
+    const list = within(await screen.findByRole("list", { name: "Analyses" }));
+    expect(list.getByText("t-test of precio by producto")).toBeInTheDocument();
+    expect(list.getByText("0.01200")).toBeInTheDocument();
+    expect(list.getByText("n/a")).toBeInTheDocument();
+    expect(list.getByText(/the means of Café and Té are different/)).toBeInTheDocument();
+    fireEvent.click(list.getByRole("button", { name: "Delete t-test of precio by producto" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Analyses" })).not.toBeInTheDocument());
   });
 
   it("adds cleaning steps to the recipe", async () => {

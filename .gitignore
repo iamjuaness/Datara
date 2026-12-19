@@ -11,3 +11,8 @@ __pycache__/
 .idea/
 .vscode/
 apps/desktop/src-tauri/gen/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/

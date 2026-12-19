@@ -3,6 +3,7 @@
 //! The database uses foreign keys, WAL journal mode and versioned migrations
 //! from `crates/storage/migrations`.
 
+mod analysis_repository;
 mod dataset_repository;
 mod job_repository;
 mod project_repository;
@@ -17,6 +18,7 @@ use jiff::fmt::temporal::DateTimePrinter;
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+pub use analysis_repository::SqliteAnalysisRepository;
 pub use dataset_repository::SqliteDatasetRepository;
 pub use job_repository::SqliteJobRepository;
 pub use project_repository::SqliteProjectRepository;

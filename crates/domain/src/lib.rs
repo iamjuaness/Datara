@@ -7,5 +7,6 @@ pub mod error;
 pub mod import;
 pub mod job;
 pub mod project;
+pub mod statistics;
 pub mod storage;
 pub mod visual;

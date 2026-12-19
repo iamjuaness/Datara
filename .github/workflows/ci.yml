@@ -21,10 +21,23 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+      # The worker tests of the Rust crates start the real Python Worker.
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: cargo fmt --all --check
       - run: cargo check --workspace --all-targets --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  python:
+    name: python
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: runtimes/python/worker
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv run --frozen pytest -q
 
   frontend:
     name: frontend

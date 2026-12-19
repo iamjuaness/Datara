@@ -1,0 +1,251 @@
+//! Statistics tests and their saved results (spec 11.14). The Python Worker computes them.
+
+use std::future::Future;
+use std::path::Path;
+
+use datara_shared::ids::{AnalysisId, DatasetId, DatasetVersionId, ProjectId};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use crate::dataset::transform::{self, Step};
+use crate::error::{DomainError, ErrorCode};
+
+/// The maximum number of features of a regression.
+pub const MAX_FEATURES: usize = 10;
+
+/// A statistics test on the columns of a dataset version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "test", rename_all = "snake_case")]
+pub enum StatTest {
+    /// Compares the means of a number column in 2 groups (Welch t-test).
+    TTest { column: String, group: String },
+    /// Compares the means of a number column in 2 or more groups (one-way ANOVA).
+    Anova { column: String, group: String },
+    /// Tests if two category columns are independent.
+    ChiSquare { left: String, right: String },
+    /// Tests if a number column has a normal distribution.
+    Normality { column: String },
+    /// Fits a linear regression of `target` on the `features`, with an intercept.
+    Regression {
+        target: String,
+        features: Vec<String>,
+    },
+}
+
+impl StatTest {
+    /// The columns that the test reads, without duplicates, in order.
+    #[must_use]
+    pub fn columns(&self) -> Vec<String> {
+        let mut columns: Vec<String> = match self {
+            Self::TTest { column, group } | Self::Anova { column, group } => {
+                vec![column.clone(), group.clone()]
+            }
+            Self::ChiSquare { left, right } => vec![left.clone(), right.clone()],
+            Self::Normality { column } => vec![column.clone()],
+            Self::Regression { target, features } => {
+                std::iter::once(target).chain(features).cloned().collect()
+            }
+        };
+        let mut seen = std::collections::HashSet::new();
+        columns.retain(|c| seen.insert(c.clone()));
+        columns
+    }
+
+    /// The name that the UI shows.
+    #[must_use]
+    pub fn title(&self) -> String {
+        match self {
+            Self::TTest { column, group } => format!("t-test of {column} by {group}"),
+            Self::Anova { column, group } => format!("ANOVA of {column} by {group}"),
+            Self::ChiSquare { left, right } => format!("Chi-square of {left} and {right}"),
+            Self::Normality { column } => format!("Normality of {column}"),
+            Self::Regression { target, features } => {
+                format!("Regression of {target} on {}", features.join(", "))
+            }
+        }
+    }
+
+    /// Checks the rules that do not depend on the data.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED`.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        let invalid = |message: &str| DomainError::new(ErrorCode::ValidationFailed, message);
+        match self {
+            Self::TTest { column, group } | Self::Anova { column, group } if column == group => {
+                Err(invalid(
+                    "Select a group column that is not the value column.",
+                ))
+            }
+            Self::ChiSquare { left, right } if left == right => {
+                Err(invalid("Select two different columns."))
+            }
+            Self::Regression { features, .. }
+                if features.is_empty() || features.len() > MAX_FEATURES =>
+            {
+                Err(invalid(&format!(
+                    "Select from 1 to {MAX_FEATURES} features."
+                )))
+            }
+            Self::Regression { target, features }
+                if features.contains(target) || self.columns().len() != features.len() + 1 =>
+            {
+                Err(invalid(
+                    "Each feature must be a different column, not the target.",
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// One number of a result. `None` is a value that the test cannot compute.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Metric {
+    pub name: String,
+    pub value: Option<f64>,
+}
+
+/// A table of a result, as text cells.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatTable {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+/// The result of a statistics test.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StatResult {
+    pub metrics: Vec<Metric>,
+    #[serde(default)]
+    pub table: Option<StatTable>,
+    /// One sentence that explains the p-value at the level 0.05.
+    pub conclusion: String,
+}
+
+/// A saved analysis: a test on a dataset version, with its recipe and its result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Analysis {
+    pub id: AnalysisId,
+    pub project_id: ProjectId,
+    pub dataset_id: DatasetId,
+    pub version_id: DatasetVersionId,
+    pub test: StatTest,
+    pub steps: Vec<Step>,
+    pub result: StatResult,
+    pub created_at: Timestamp,
+}
+
+/// Checks a test and the recipe before it runs.
+///
+/// # Errors
+///
+/// `VALIDATION_FAILED`.
+pub fn validate(test: &StatTest, steps: &[Step]) -> Result<(), DomainError> {
+    test.validate()?;
+    transform::validate(steps)
+}
+
+/// The state of the statistics engine on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineStatus {
+    pub available: bool,
+    /// The version of the tool that runs the engine, for example `uv 0.9.24`.
+    pub version: Option<String>,
+    /// What the user must do when the engine is not available.
+    pub message: Option<String>,
+}
+
+/// The port of the statistics engine.
+pub trait StatisticsEngine: Send + Sync {
+    /// Tells if the engine can run on this computer.
+    fn status(&self) -> impl Future<Output = EngineStatus> + Send;
+
+    /// Runs a test on a Parquet file that has the columns of the test.
+    /// A drop of the future stops the work.
+    fn run(
+        &self,
+        data: &Path,
+        test: &StatTest,
+    ) -> impl Future<Output = Result<StatResult, DomainError>> + Send;
+}
+
+/// The port that stores the analyses.
+pub trait AnalysisRepository: Send + Sync {
+    fn save(&self, analysis: &Analysis) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    fn get(
+        &self,
+        id: AnalysisId,
+    ) -> impl Future<Output = Result<Option<Analysis>, DomainError>> + Send;
+
+    /// Returns the analyses of a dataset, newest first.
+    fn list(
+        &self,
+        dataset_id: DatasetId,
+    ) -> impl Future<Output = Result<Vec<Analysis>, DomainError>> + Send;
+
+    /// Deletes an analysis. An analysis that does not exist is not an error.
+    fn delete(&self, id: AnalysisId) -> impl Future<Output = Result<(), DomainError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tests_use_a_tagged_json_shape_and_list_their_columns() {
+        let test: StatTest =
+            serde_json::from_str(r#"{"test":"regression","target":"y","features":["a","b"]}"#)
+                .unwrap();
+        assert_eq!(test.columns(), ["y", "a", "b"]);
+        assert_eq!(test.title(), "Regression of y on a, b");
+        let t = StatTest::TTest {
+            column: "price".into(),
+            group: "region".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&t).unwrap(),
+            serde_json::json!({"test":"t_test","column":"price","group":"region"})
+        );
+    }
+
+    #[test]
+    fn validation_refuses_repeated_columns() {
+        let bad = [
+            StatTest::Anova {
+                column: "a".into(),
+                group: "a".into(),
+            },
+            StatTest::ChiSquare {
+                left: "a".into(),
+                right: "a".into(),
+            },
+            StatTest::Regression {
+                target: "y".into(),
+                features: vec![],
+            },
+            StatTest::Regression {
+                target: "y".into(),
+                features: vec!["y".into()],
+            },
+            StatTest::Regression {
+                target: "y".into(),
+                features: vec!["a".into(), "a".into()],
+            },
+        ];
+        for test in bad {
+            assert_eq!(
+                test.validate().unwrap_err().code(),
+                ErrorCode::ValidationFailed,
+                "{test:?}"
+            );
+        }
+        assert!(
+            StatTest::Normality { column: "a".into() }
+                .validate()
+                .is_ok()
+        );
+    }
+}
