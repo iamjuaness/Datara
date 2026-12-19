@@ -156,6 +156,7 @@ type Args = {
   };
   steps?: unknown[];
   path?: string;
+  input?: Record<string, unknown>;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
 };
 
@@ -165,6 +166,7 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
   let datasets = [...initial];
   let jobs = [...initialJobs];
   let profile: typeof savedProfile | null = null;
+  let charts: Record<string, unknown>[] = [];
   // The import job completes after the command returns, like the real backend.
   async function completeImport() {
     datasets = [dataset];
@@ -222,6 +224,23 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
         return null;
       case "dataset_versions":
         return versions;
+      case "chart_list":
+        return charts;
+      case "chart_save": {
+        const input = (args as Args).input ?? {};
+        const chart = {
+          id: "019b2c4e-0000-7000-8000-0000000000c1",
+          project_id: input.projectId,
+          dataset_id: input.datasetId,
+          version_id: input.versionId,
+          name: String(input.name).trim(),
+          spec: input.spec,
+          created_at: "2026-12-18T10:00:00Z",
+          updated_at: "2026-12-18T10:00:00Z",
+        };
+        charts = [chart];
+        return chart;
+      }
       case "plugin:dialog|save":
         return "C:\\data\\ventas.xlsx";
       case "dataset_export":
@@ -314,6 +333,24 @@ describe("datasets", () => {
     const request = calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
     expect(request?.steps).toEqual([{ op: "aggregate", by: ["producto"], aggregations: [{ function: "count" }] }]);
     expect(chart).toHaveTextContent('"data":["Café","Té"]');
+
+    // A saved chart keeps the current version and the recipe, and the project lists it.
+    fireEvent.change(screen.getByLabelText("Chart name"), { target: { value: " Rows by product " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save chart" }));
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(calls.find((c) => c.cmd === "chart_save")?.args.input).toEqual({
+      id: null,
+      projectId: project.id,
+      datasetId: dataset.id,
+      versionId: versions[0].id,
+      name: " Rows by product ",
+      spec: { kind: "bar", x: "producto", y: null, aggregation: "count", steps: [] },
+    });
+    fireEvent.click(screen.getByRole("link", { name: "Back to project" }));
+    const list = await screen.findByRole("list", { name: "Charts" });
+    fireEvent.click(within(list).getByRole("link", { name: /Rows by product/ }));
+    expect(await screen.findByRole("heading", { name: "Rows by product" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Save changes" })).toBeInTheDocument();
   });
 
   it("explores rows with paging, sort and search", async () => {

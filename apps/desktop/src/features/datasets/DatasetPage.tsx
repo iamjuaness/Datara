@@ -93,7 +93,14 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
         />
       )}
 
-      <ChartBuilder dataset={dataset} version={shown} steps={shown ? [] : steps} columns={columns} />
+      <ChartBuilder
+        key={shown?.id ?? "current"}
+        projectId={dataset.project_id}
+        datasetId={dataset.id}
+        versionId={shown?.id ?? null}
+        steps={shown ? [] : steps}
+        columns={columns}
+      />
 
       <VersionsCard datasetId={dataset.id} projectId={dataset.project_id} shown={shown?.id ?? null} onOpen={setShown} />
 

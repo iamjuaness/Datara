@@ -41,7 +41,7 @@ const pageSchema = z.object({
 });
 
 // Keep in sync with crates/domain/src/dataset/transform.rs.
-const stepSchema = z.discriminatedUnion("op", [
+export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("select"), columns: z.array(z.string()) }),
   z.object({ op: z.literal("rename"), from: z.string(), to: z.string() }),
   z.object({
