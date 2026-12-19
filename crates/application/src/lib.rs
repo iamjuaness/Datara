@@ -4,6 +4,7 @@ pub mod datasets;
 pub mod imports;
 pub mod jobs;
 pub mod projects;
+pub mod visuals;
 
 use std::path::Path;
 

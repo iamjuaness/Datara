@@ -8,3 +8,4 @@ pub mod import;
 pub mod job;
 pub mod project;
 pub mod storage;
+pub mod visual;

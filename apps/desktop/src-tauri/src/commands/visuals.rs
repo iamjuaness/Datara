@@ -1,0 +1,263 @@
+//! Chart and dashboard commands: `chart_list`, `chart_save`, `chart_delete`,
+//! `dashboard_list`, `dashboard_save`, `dashboard_delete` (spec 11.13).
+
+use datara_application::visuals::{ChartInput, DashboardInput, VisualService};
+use datara_domain::visual::{Chart, ChartSpec, Dashboard, DashboardLayout};
+use datara_shared::ids::{ChartId, DashboardId, DatasetId, DatasetVersionId, ProjectId};
+use datara_storage::sqlite::SqliteVisualRepository;
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::error::IpcError;
+
+/// The chart and dashboard service that the app keeps in its state.
+pub type Visuals = VisualService<SqliteVisualRepository>;
+
+/// A chart as the frontend receives it. Timestamps are RFC 3339 text in UTC.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ChartDto {
+    pub id: ChartId,
+    pub project_id: ProjectId,
+    pub dataset_id: DatasetId,
+    pub version_id: DatasetVersionId,
+    pub name: String,
+    pub spec: ChartSpec,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<Chart> for ChartDto {
+    fn from(chart: Chart) -> Self {
+        Self {
+            id: chart.id,
+            project_id: chart.project_id,
+            dataset_id: chart.dataset_id,
+            version_id: chart.version_id,
+            name: chart.name,
+            spec: chart.spec,
+            created_at: chart.created_at.to_string(),
+            updated_at: chart.updated_at.to_string(),
+        }
+    }
+}
+
+/// A dashboard as the frontend receives it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DashboardDto {
+    pub id: DashboardId,
+    pub project_id: ProjectId,
+    pub name: String,
+    pub layout: DashboardLayout,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<Dashboard> for DashboardDto {
+    fn from(dashboard: Dashboard) -> Self {
+        Self {
+            id: dashboard.id,
+            project_id: dashboard.project_id,
+            name: dashboard.name,
+            layout: dashboard.layout,
+            created_at: dashboard.created_at.to_string(),
+            updated_at: dashboard.updated_at.to_string(),
+        }
+    }
+}
+
+/// The input of `chart_save`. `id: null` makes a new chart.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChartInputDto {
+    pub id: Option<ChartId>,
+    pub project_id: ProjectId,
+    pub dataset_id: DatasetId,
+    pub version_id: DatasetVersionId,
+    pub name: String,
+    pub spec: ChartSpec,
+}
+
+/// The input of `dashboard_save`. `id: null` makes a new dashboard.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DashboardInputDto {
+    pub id: Option<DashboardId>,
+    pub project_id: ProjectId,
+    pub name: String,
+    pub layout: DashboardLayout,
+}
+
+#[tauri::command]
+pub async fn chart_list(
+    visuals: State<'_, Visuals>,
+    project_id: ProjectId,
+) -> Result<Vec<ChartDto>, IpcError> {
+    let list = visuals.list_charts(project_id).await?;
+    Ok(list.into_iter().map(ChartDto::from).collect())
+}
+
+#[tauri::command]
+pub async fn chart_save(
+    visuals: State<'_, Visuals>,
+    input: ChartInputDto,
+) -> Result<ChartDto, IpcError> {
+    let input = ChartInput {
+        id: input.id,
+        project_id: input.project_id,
+        dataset_id: input.dataset_id,
+        version_id: input.version_id,
+        name: input.name,
+        spec: input.spec,
+    };
+    Ok(visuals.save_chart(input).await?.into())
+}
+
+#[tauri::command]
+pub async fn chart_delete(visuals: State<'_, Visuals>, chart_id: ChartId) -> Result<(), IpcError> {
+    Ok(visuals.delete_chart(chart_id).await?)
+}
+
+#[tauri::command]
+pub async fn dashboard_list(
+    visuals: State<'_, Visuals>,
+    project_id: ProjectId,
+) -> Result<Vec<DashboardDto>, IpcError> {
+    let list = visuals.list_dashboards(project_id).await?;
+    Ok(list.into_iter().map(DashboardDto::from).collect())
+}
+
+#[tauri::command]
+pub async fn dashboard_save(
+    visuals: State<'_, Visuals>,
+    input: DashboardInputDto,
+) -> Result<DashboardDto, IpcError> {
+    let input = DashboardInput {
+        id: input.id,
+        project_id: input.project_id,
+        name: input.name,
+        layout: input.layout,
+    };
+    Ok(visuals.save_dashboard(input).await?.into())
+}
+
+#[tauri::command]
+pub async fn dashboard_delete(
+    visuals: State<'_, Visuals>,
+    dashboard_id: DashboardId,
+) -> Result<(), IpcError> {
+    Ok(visuals.delete_dashboard(dashboard_id).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use datara_domain::project::{Project, ProjectName, ProjectRepository};
+    use datara_storage::sqlite::{SqliteProjectRepository, open_in_memory};
+    use serde_json::{Value, json};
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{
+        INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
+    };
+    use tauri::webview::InvokeRequest;
+
+    use super::*;
+
+    fn invoke(
+        webview: &tauri::WebviewWindow<MockRuntime>,
+        cmd: &str,
+        args: Value,
+    ) -> Result<Value, Value> {
+        get_ipc_response(
+            webview,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: "http://tauri.localhost".parse().unwrap(),
+                body: InvokeBody::Json(args),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_owned(),
+            },
+        )
+        .map(|body| body.deserialize::<Value>().unwrap())
+    }
+
+    #[test]
+    fn charts_and_dashboards_are_saved_listed_and_deleted_through_ipc() {
+        let pool = tauri::async_runtime::block_on(open_in_memory()).unwrap();
+        let project = Project::new(
+            ProjectName::parse("Sales").unwrap(),
+            None,
+            "2026-12-18T10:00:00Z".parse().unwrap(),
+        );
+        tauri::async_runtime::block_on(SqliteProjectRepository::new(pool.clone()).create(&project))
+            .unwrap();
+        let app = mock_builder()
+            .manage(Visuals::new(SqliteVisualRepository::new(pool)))
+            .invoke_handler(tauri::generate_handler![
+                chart_list,
+                chart_save,
+                chart_delete,
+                dashboard_list,
+                dashboard_save,
+                dashboard_delete
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let spec = json!({
+            "kind": "bar", "x": "region", "y": "amount", "aggregation": "sum",
+            "steps": [{ "op": "trim", "column": "region" }]
+        });
+        let input = json!({
+            "id": null, "projectId": project.id, "datasetId": DatasetId::new(),
+            "versionId": DatasetVersionId::new(), "name": " Sales by region ", "spec": spec
+        });
+
+        let chart = invoke(&webview, "chart_save", json!({ "input": input })).unwrap();
+        assert_eq!(chart["name"], "Sales by region");
+        assert_eq!(chart["spec"], spec);
+        let mut changed = input.clone();
+        changed["id"] = chart["id"].clone();
+        changed["name"] = json!("Amount by region");
+        invoke(&webview, "chart_save", json!({ "input": changed })).unwrap();
+        let list = invoke(&webview, "chart_list", json!({ "projectId": project.id })).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["name"], "Amount by region");
+
+        let layout = json!({
+            "items": [{ "chart_id": chart["id"], "wide": true }],
+            "filter": { "dataset_id": DatasetId::new(), "column": "region", "condition": "equals", "value": "EU" }
+        });
+        let dashboard = invoke(
+            &webview,
+            "dashboard_save",
+            json!({ "input": { "id": null, "projectId": project.id, "name": "Overview", "layout": layout } }),
+        )
+        .unwrap();
+        assert_eq!(dashboard["layout"], layout);
+
+        let mut bad = input.clone();
+        bad["name"] = json!("  ");
+        let err = invoke(&webview, "chart_save", json!({ "input": bad })).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+
+        invoke(&webview, "chart_delete", json!({ "chartId": chart["id"] })).unwrap();
+        invoke(
+            &webview,
+            "dashboard_delete",
+            json!({ "dashboardId": dashboard["id"] }),
+        )
+        .unwrap();
+        let list = invoke(&webview, "chart_list", json!({ "projectId": project.id })).unwrap();
+        assert!(list.as_array().unwrap().is_empty());
+        let list = invoke(
+            &webview,
+            "dashboard_list",
+            json!({ "projectId": project.id }),
+        )
+        .unwrap();
+        assert!(list.as_array().unwrap().is_empty());
+    }
+}

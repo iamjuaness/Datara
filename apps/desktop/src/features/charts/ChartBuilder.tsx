@@ -1,44 +1,61 @@
-import { useState } from "react";
-import { Card } from "../../components/ui";
-import { useDatasetPage, type DatasetDetail, type Step, type Version } from "../datasets/api";
+import { useState, type FormEvent } from "react";
+import { Button, Card, TextField } from "../../components/ui";
+import { useVersions, type Step } from "../datasets/api";
 import { FUNCTIONS, type AggregateFunction } from "../datasets/steps";
-import { CHART_KINDS, chartOption, chartRequest, type ChartKind, type ChartSpec } from "./chart";
-import { EChart } from "./EChart";
+import { useSaveChart, type Chart } from "./api";
+import { CHART_KINDS, type ChartKind, type ChartSpec } from "./chart";
+import { ChartView } from "./ChartView";
 
 const SELECT = "h-8 rounded border border-border bg-surface px-2";
 
-/** The theme colors that a canvas needs as values. */
-function themeColors() {
-  const style = getComputedStyle(document.documentElement);
-  return {
-    text: style.getPropertyValue("--color-text-muted").trim() || "#9aa3b2",
-    accent: style.getPropertyValue("--color-accent").trim() || "#2f6fd0",
-  };
-}
-
-/** Builds a chart from a version and its recipe, and shows the preview (spec 11.13). */
+/**
+ * Builds a chart from a version and its recipe, shows the preview and saves it (spec 11.13).
+ * With `saved`, it changes that chart. A `null` version is the current version.
+ */
 export function ChartBuilder({
-  dataset,
-  version,
+  projectId,
+  datasetId,
+  versionId,
   steps,
   columns,
+  saved,
 }: {
-  dataset: DatasetDetail;
-  version: Version | null;
+  projectId: string;
+  datasetId: string;
+  versionId: string | null;
   steps: Step[];
   /** The column names after the recipe. */
   columns: string[];
+  saved?: Chart;
 }) {
-  const [spec, setSpec] = useState<ChartSpec>({ kind: "bar", x: "", y: null, aggregation: "count" });
+  const [spec, setSpec] = useState<ChartSpec>(saved?.spec ?? { kind: "bar", x: "", y: null, aggregation: "count" });
+  const [name, setName] = useState(saved?.name ?? "");
+  const save = useSaveChart(projectId);
+  const versions = useVersions(datasetId);
   const x = columns.includes(spec.x) ? spec.x : (columns[0] ?? "");
   const shown = { ...spec, x, y: spec.y && columns.includes(spec.y) ? spec.y : null };
   const scatter = shown.kind === "scatter";
   // A scatter chart needs a Y column. Other kinds count the rows without one.
   const ready = x !== "" && (!scatter || shown.y !== null);
-  const page = useDatasetPage(dataset.id, chartRequest(shown, steps, version?.id ?? null));
-  const rows = ready ? page.data?.rows : undefined;
-  const option = rows && chartOption(shown, rows, themeColors());
-  const set = (change: Partial<ChartSpec>) => setSpec({ ...shown, ...change });
+  const set = (change: Partial<ChartSpec>) => {
+    save.reset();
+    setSpec({ ...shown, ...change });
+  };
+  // A saved chart keeps its version. A new chart keeps the version that it shows.
+  const pinned = versionId ?? versions.data?.[0]?.id;
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!pinned) return;
+    save.mutate({
+      id: saved?.id ?? null,
+      projectId,
+      datasetId,
+      versionId: pinned,
+      name,
+      spec: { kind: shown.kind, x: shown.x, y: shown.y, aggregation: shown.aggregation, steps },
+    });
+  }
 
   return (
     <Card title="Chart" description="A chart of this version and its recipe.">
@@ -46,9 +63,9 @@ export function ChartBuilder({
         <label className="flex items-center gap-2">
           Type
           <select className={SELECT} value={shown.kind} onChange={(e) => set({ kind: e.target.value as ChartKind })}>
-            {Object.entries(CHART_KINDS).map(([kind, name]) => (
+            {Object.entries(CHART_KINDS).map(([kind, label]) => (
               <option key={kind} value={kind}>
-                {name}
+                {label}
               </option>
             ))}
           </select>
@@ -56,8 +73,8 @@ export function ChartBuilder({
         <label className="flex items-center gap-2">
           X
           <select className={SELECT} value={x} onChange={(e) => set({ x: e.target.value })}>
-            {columns.map((name) => (
-              <option key={name}>{name}</option>
+            {columns.map((column) => (
+              <option key={column}>{column}</option>
             ))}
           </select>
         </label>
@@ -69,9 +86,9 @@ export function ChartBuilder({
               value={shown.aggregation}
               onChange={(e) => set({ aggregation: e.target.value as AggregateFunction })}
             >
-              {Object.entries(FUNCTIONS).map(([fn, name]) => (
+              {Object.entries(FUNCTIONS).map(([fn, label]) => (
                 <option key={fn} value={fn}>
-                  {name}
+                  {label}
                 </option>
               ))}
             </select>
@@ -82,20 +99,39 @@ export function ChartBuilder({
             Y
             <select className={SELECT} value={shown.y ?? ""} onChange={(e) => set({ y: e.target.value || null })}>
               <option value="">Select a column</option>
-              {columns.map((name) => (
-                <option key={name}>{name}</option>
+              {columns.map((column) => (
+                <option key={column}>{column}</option>
               ))}
             </select>
           </label>
         )}
       </div>
-      {page.error && ready && (
-        <p role="alert" className="mt-3 text-danger-text">
-          {page.error.message}
-        </p>
+      {ready ? (
+        <ChartView datasetId={datasetId} versionId={versionId} spec={shown} steps={steps} />
+      ) : (
+        <p className="mt-3 text-text-muted">Select the columns of the chart.</p>
       )}
-      {!ready && <p className="mt-3 text-text-muted">Select the columns of the chart.</p>}
-      {option && <EChart option={option} label={`${CHART_KINDS[shown.kind]} chart of ${x}`} />}
+      {ready && (
+        <form onSubmit={submit} className="mt-3 flex flex-wrap items-end gap-3">
+          <TextField
+            label="Chart name"
+            value={name}
+            onChange={(e) => {
+              save.reset();
+              setName(e.target.value);
+            }}
+            error={save.error?.message}
+          />
+          <Button type="submit" variant="secondary" disabled={save.isPending || !pinned}>
+            {saved ? "Save changes" : "Save chart"}
+          </Button>
+          {save.isSuccess && (
+            <p role="status" className="text-text-muted">
+              Saved.
+            </p>
+          )}
+        </form>
+      )}
     </Card>
   );
 }

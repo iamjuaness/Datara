@@ -13,12 +13,15 @@ use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
 
 use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
-use datara_storage::sqlite::{SqliteDatasetRepository, SqliteJobRepository};
+use datara_storage::sqlite::{
+    SqliteDatasetRepository, SqliteJobRepository, SqliteVisualRepository,
+};
 
 use crate::commands::datasets::Datasets;
 use crate::commands::imports::Imports;
 use crate::commands::jobs::{EventNotifier, Jobs};
 use crate::commands::projects::Projects;
+use crate::commands::visuals::Visuals;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[expect(
@@ -70,6 +73,7 @@ pub fn run() {
                 storage.clone(),
                 PolarsDatasetReader,
             ));
+            app.manage(Visuals::new(SqliteVisualRepository::new(pool.clone())));
             app.manage(Projects::new(SqliteProjectRepository::new(pool), storage));
             Ok(())
         })
@@ -95,6 +99,12 @@ pub fn run() {
             commands::jobs::job_get,
             commands::jobs::job_list,
             commands::jobs::job_cancel,
+            commands::visuals::chart_list,
+            commands::visuals::chart_save,
+            commands::visuals::chart_delete,
+            commands::visuals::dashboard_list,
+            commands::visuals::dashboard_save,
+            commands::visuals::dashboard_delete,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");
