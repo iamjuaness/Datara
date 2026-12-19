@@ -72,6 +72,8 @@ define_id!(
     DashboardId,
     /// Identifies a saved statistics analysis.
     AnalysisId,
+    /// Identifies a trained model.
+    ModelId,
     /// Identifies a provider.
     ProviderId,
     /// Identifies a data source.

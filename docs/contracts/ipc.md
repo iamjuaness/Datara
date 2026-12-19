@@ -45,6 +45,10 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `statistics_run` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "test": StatTest }` | `Job` with the operation `statistics.test`. The job runs the test in the Python Worker. On success, `result_ref` is the id of the saved analysis. Data that do not fit the test fail the job with `VALIDATION_FAILED`. Without `uv`, the job fails with `WORKER_UNAVAILABLE`. |
 | `analysis_list` | `{ "datasetId" }` | `Analysis[]`, newest first |
 | `analysis_delete` | `{ "analysisId" }` | `null` |
+| `model_train` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "name", "spec": ModelSpec }` | `Job` with the operation `model.train`. On success, `result_ref` is the id of the saved model. |
+| `model_list` | `{ "projectId" }` | `Model[]`, newest first |
+| `model_delete` | `{ "modelId" }` | `null`. Also deletes the model file. |
+| `model_predict` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[] }` | `Job` with the operation `model.predict`. The job adds the column `prediction` and saves the result as the new current version. On success, `result_ref` is the id of the new version. A dataset without the model features fails the job with `VALIDATION_FAILED`. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
@@ -126,9 +130,13 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 | `chi_square` | `left`, `right` | Chi-square test of independence of 2 columns with 2 to 50 categories each. |
 | `normality` | `column` | Shapiro-Wilk test (5 000 values or fewer) or D'Agostino K² test. 8 or more values. |
 | `regression` | `target`, `features` | Linear regression with an intercept, 1 to 10 number features. Rows with a null are not used. |
+| `forecast` | `date`, `value`, `horizon` | Holt-Winters forecast of the sum of `value` by period of `date`, 1 to 365 periods. The table has the history and the forecast with a 95% interval. |
 
 `Analysis` is `{ "id", "dataset_id", "version_id", "title", "test", "steps", "result", "created_at" }`.
 `result` is `{ "metrics": [{ "name", "value": number | null }], "table": { "columns", "rows": string[][] } | null, "conclusion" }`. The conclusion uses the level 0.05.
+
+`ModelSpec` is `{ "task": "regression" | "classification", "algorithm": "linear" | "random_forest" | "gradient_boosting", "target", "features": string[] }`, with 1 to 50 features (spec 11.15).
+`Model` is `{ "id", "project_id", "dataset_id", "version_id", "name", "spec", "steps", "result", "created_at" }`. `result` has the scores on 20% of the rows and the permutation importance of each feature.
 
 ## Events
 

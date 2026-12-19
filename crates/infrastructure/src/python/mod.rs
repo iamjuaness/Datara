@@ -8,6 +8,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::model::ModelSpec;
 use datara_domain::statistics::{EngineStatus, StatResult, StatTest, StatisticsEngine};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,8 +20,8 @@ pub const PROTOCOL_VERSION: &str = "1.0";
 /// The time limit of `uv sync`. The first sync downloads Python and the packages.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// The time limit of one test.
-const RUN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// The time limit of one request. A model training can take some minutes.
+const RUN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// The maximum size of a response. A larger response is an error.
 const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -101,14 +102,24 @@ impl PythonWorker {
         Ok(())
     }
 
-    /// Sends one request to a new worker process and reads its response.
-    async fn request(&self, data: &Path, test: &StatTest) -> Result<StatResult, DomainError> {
+    /// Prepares the environment, then sends one request to a new worker process and reads its response.
+    async fn call(
+        &self,
+        operation: &str,
+        data: &Path,
+        parameters: serde_json::Value,
+    ) -> Result<StatResult, DomainError> {
+        let (uv, _) = self
+            .uv()
+            .await
+            .ok_or_else(|| unavailable(INSTALL_MESSAGE))?;
+        self.sync(&uv).await?;
         let request = serde_json::json!({
             "protocol_version": PROTOCOL_VERSION,
             "request_id": uuid_like(),
-            "operation": "statistics.test",
+            "operation": operation,
             "input": { "dataset_path": data },
-            "parameters": test,
+            "parameters": parameters,
         });
         let mut command = Command::new(self.python());
         quiet(&mut command)
@@ -155,7 +166,7 @@ impl PythonWorker {
                 .map_err(|_| {
                     DomainError::new(
                         ErrorCode::ValidationFailed,
-                        "The test took more than 5 minutes. Use fewer rows.",
+                        "The work took more than 10 minutes. Use fewer rows.",
                     )
                 })??;
         if !log.trim().is_empty() {
@@ -188,12 +199,28 @@ impl StatisticsEngine for PythonWorker {
     }
 
     async fn run(&self, data: &Path, test: &StatTest) -> Result<StatResult, DomainError> {
-        let (uv, _) = self
-            .uv()
+        let parameters =
+            serde_json::to_value(test).map_err(|e| internal().with_detail(e.to_string()))?;
+        self.call("statistics.test", data, parameters).await
+    }
+
+    async fn train(
+        &self,
+        data: &Path,
+        spec: &ModelSpec,
+        model: &Path,
+    ) -> Result<StatResult, DomainError> {
+        let mut parameters =
+            serde_json::to_value(spec).map_err(|e| internal().with_detail(e.to_string()))?;
+        parameters["model_path"] = serde_json::json!(model);
+        self.call("models.train", data, parameters).await
+    }
+
+    async fn predict(&self, data: &Path, model: &Path, output: &Path) -> Result<(), DomainError> {
+        let parameters = serde_json::json!({ "model_path": model, "output_path": output });
+        self.call("models.predict", data, parameters)
             .await
-            .ok_or_else(|| unavailable(INSTALL_MESSAGE))?;
-        self.sync(&uv).await?;
-        self.request(data, test).await
+            .map(|_| ())
     }
 }
 

@@ -142,7 +142,7 @@ where
             Ok(analysis)
         }
         .await;
-        self.datasets.remove_extract(&path);
+        self.datasets.remove_file(&path);
         result
     }
 

@@ -1,15 +1,6 @@
 import { useDatasetPage, type Step } from "../datasets/api";
-import { CHART_KINDS, chartOption, chartRequest, type ChartSpec } from "./chart";
+import { CHART_KINDS, chartOption, chartRequest, themeColors, type ChartSpec } from "./chart";
 import { EChart } from "./EChart";
-
-/** The theme colors that a canvas needs as values. */
-function themeColors() {
-  const style = getComputedStyle(document.documentElement);
-  return {
-    text: style.getPropertyValue("--color-text-muted").trim() || "#9aa3b2",
-    accent: style.getPropertyValue("--color-accent").trim() || "#2f6fd0",
-  };
-}
 
 /** Reads the data of a chart and draws it. A `null` version is the current version. */
 export function ChartView({

@@ -72,3 +72,12 @@ export function chartOption(spec: ChartSpec, rows: (string | null)[][], colors: 
     series: [{ type: spec.kind, data: rows.map(([, y]) => number(y)) }],
   };
 }
+
+/** The theme colors that a canvas needs as values. */
+export function themeColors() {
+  const style = getComputedStyle(document.documentElement);
+  return {
+    text: style.getPropertyValue("--color-text-muted").trim() || "#9aa3b2",
+    accent: style.getPropertyValue("--color-accent").trim() || "#2f6fd0",
+  };
+}

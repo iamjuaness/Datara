@@ -142,6 +142,7 @@ mod tests {
     use super::*;
     use crate::commands::datasets::{self, Datasets};
     use crate::commands::jobs::{self, EventNotifier};
+    use crate::commands::models::{self, Models};
     use crate::commands::projects::{self, Projects};
     use crate::commands::statistics::{self, Statistics};
 
@@ -154,6 +155,27 @@ mod tests {
     fn app() -> TestApp {
         let pool = tauri::async_runtime::block_on(open_in_memory()).unwrap();
         app_in(tempfile::tempdir().unwrap(), pool)
+    }
+
+    fn datasets_service(
+        pool: &datara_storage::sqlite::SqlitePool,
+        storage: &LocalStorageProvider,
+    ) -> Datasets {
+        Datasets::new(
+            SqliteDatasetRepository::new(pool.clone()),
+            storage.clone(),
+            datara_infrastructure::polars::PolarsDatasetReader,
+        )
+    }
+
+    /// The real worker of the repository. The tests share one environment folder in
+    /// `target`, so only the first test downloads the packages.
+    fn worker() -> datara_infrastructure::python::PythonWorker {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        datara_infrastructure::python::PythonWorker::new(
+            root.join("runtimes/python/worker"),
+            root.join("target/python-env"),
+        )
     }
 
     /// Builds the app on a data folder and a database, like the setup of the real app.
@@ -173,17 +195,14 @@ mod tests {
                 datara_infrastructure::polars::PolarsDatasetReader,
             ))
             .manage(Statistics::new(
-                Datasets::new(
-                    SqliteDatasetRepository::new(pool.clone()),
-                    storage.clone(),
-                    datara_infrastructure::polars::PolarsDatasetReader,
-                ),
-                datara_infrastructure::python::PythonWorker::new(
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../../runtimes/python/worker"),
-                    data.path().join("python-env"),
-                ),
+                datasets_service(&pool, &storage),
+                worker(),
                 datara_storage::sqlite::SqliteAnalysisRepository::new(pool.clone()),
+            ))
+            .manage(Models::new(
+                datasets_service(&pool, &storage),
+                worker(),
+                datara_storage::sqlite::SqliteModelRepository::new(pool.clone()),
             ))
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
@@ -207,7 +226,11 @@ mod tests {
                 statistics::statistics_status,
                 statistics::statistics_run,
                 statistics::analysis_list,
-                statistics::analysis_delete
+                statistics::analysis_delete,
+                models::model_train,
+                models::model_list,
+                models::model_delete,
+                models::model_predict
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -1016,6 +1039,84 @@ mod tests {
         assert!(list.as_array().unwrap().is_empty());
     }
 
+    /// Waits up to 5 minutes for a job of the Python Worker.
+    fn worker_job(app: &TestApp, job: &Value) -> Value {
+        (0..3000)
+            .find_map(|_| {
+                let job = invoke(app, "job_get", json!({ "jobId": job["id"] })).unwrap();
+                let done = ["completed", "failed"].contains(&job["status"].as_str().unwrap());
+                std::thread::sleep(Duration::from_millis(if done { 0 } else { 100 }));
+                done.then_some(job)
+            })
+            .expect("the worker job did not finish")
+    }
+
+    #[test]
+    fn a_model_is_trained_and_predicts_a_new_version() {
+        use std::fmt::Write as _;
+
+        let app = app();
+        if invoke(&app, "statistics_status", json!({})).unwrap()["available"] != true {
+            eprintln!("skipped: uv is not installed");
+            return;
+        }
+        let project_id = create_project(&app);
+        let path = app.data.path().join("houses.csv");
+        let mut text = String::from("size,region,price\n");
+        for i in 0..60_u32 {
+            let region = if i % 2 == 0 { "north" } else { "south" };
+            let bonus = if i % 2 == 0 { 50 } else { 0 };
+            writeln!(text, "{i},{region},{}", 10 * i + bonus + i % 3).unwrap();
+        }
+        fs::write(&path, text).unwrap();
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &path, csv);
+        let spec = json!({ "task": "regression", "algorithm": "linear", "target": "price", "features": ["size", "region"] });
+        let train = |name: &str, spec: Value| {
+            invoke(
+                &app,
+                "model_train",
+                json!({ "datasetId": dataset["id"], "versionId": null, "steps": [], "name": name, "spec": spec }),
+            )
+        };
+        let err = train(" ", spec.clone()).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+
+        let job = worker_job(&app, &train("Price model", spec).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        let models = invoke(&app, "model_list", json!({ "projectId": project_id })).unwrap();
+        assert_eq!(models[0]["id"], job["result_ref"]);
+        assert!(models[0]["result"]["metrics"][0]["value"].as_f64().unwrap() > 0.9);
+        let file = app
+            .data
+            .path()
+            .join("projects")
+            .join(&*project_id)
+            .join(format!(
+                "models/{}.joblib",
+                models[0]["id"].as_str().unwrap()
+            ));
+        assert!(file.exists());
+
+        let job = invoke(
+            &app,
+            "model_predict",
+            json!({ "modelId": models[0]["id"], "datasetId": dataset["id"], "versionId": null, "steps": [] }),
+        )
+        .unwrap();
+        let job = worker_job(&app, &job);
+        assert_eq!(job["status"], "completed", "{job}");
+        let detail = invoke(&app, "dataset_get", json!({ "datasetId": dataset["id"] })).unwrap();
+        assert_eq!(detail["version_number"], 2);
+        assert_eq!(detail["columns"][3]["name"], "prediction");
+
+        invoke(&app, "model_delete", json!({ "modelId": models[0]["id"] })).unwrap();
+        assert!(!file.exists());
+        let models = invoke(&app, "model_list", json!({ "projectId": project_id })).unwrap();
+        assert!(models.as_array().unwrap().is_empty());
+    }
+
     #[test]
     fn cleaning_steps_make_a_clean_version() {
         let app = app();
@@ -1303,7 +1404,10 @@ mod tests {
                 done.then_some(job)
             });
             assert_eq!(done.unwrap()["status"], "completed");
-            println!("regression of 1 000 000 rows (with uv sync): {:?}", start.elapsed());
+            println!(
+                "regression of 1 000 000 rows (with uv sync): {:?}",
+                start.elapsed()
+            );
         }
 
         let start = Instant::now();

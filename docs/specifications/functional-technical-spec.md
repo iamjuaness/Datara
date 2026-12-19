@@ -1970,6 +1970,42 @@ Objetivo: consultar los datos con SQL y hacer pruebas estadísticas con un Pytho
 6\. Sin \`uv\`, la app muestra un mensaje claro y no falla.\
 7\. Pruebas de integración de cada operación.
 
+\## \*\*11.15. Etapa 6 — Predictive Analytics\*\*
+
+Objetivo: pronosticar series de tiempo y entrenar modelos que predicen una columna.
+
+\*\*Alcance\*\*
+
+\- Forecast de una serie de tiempo con Holt-Winters (statsmodels): tendencia amortiguada y estacionalidad si hay datos suficientes.\
+\- Modelos de scikit-learn: regresión y clasificación. Algoritmos: lineal o logístico, random forest y gradient boosting (\`HistGradientBoosting\`).\
+\- Métricas de un modelo con una partición de prueba del 20 %.\
+\- Importancia de las variables por permutación.\
+\- Modelos guardados por proyecto. Una predicción con un modelo crea una versión nueva del dataset con la columna \`prediction\`.
+
+\*\*Fuera de alcance\*\*
+
+\- XGBoost: \`HistGradientBoosting\` de scikit-learn cubre el caso sin otra dependencia.\
+\- Ajuste automático de hiperparámetros, redes neuronales y modelos en GPU.\
+\- Exportar un modelo para otra aplicación.
+
+\*\*Reglas\*\*
+
+\- El forecast es un análisis más (sección 11.14). Las fechas deben ser días, semanas o meses. El forecast suma los valores de cada periodo.\
+\- El intervalo del 95 % del forecast es una aproximación con la desviación de los residuos.\
+\- Las columnas de texto se codifican con one-hot. Una columna con más de 50 categorías no se acepta como variable.\
+\- El worker guarda el modelo con \`joblib\` en la carpeta \`models\` del proyecto. La app solo carga modelos de esa carpeta, porque un archivo pickle puede ejecutar código.\
+\- La partición de prueba usa una semilla fija (42), así el resultado se repite.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Pronosticar una serie mensual y ver la historia, el forecast y el intervalo en un gráfico.\
+2\. Entrenar un modelo de regresión y uno de clasificación, y ver sus métricas.\
+3\. Ver la importancia de las variables de un modelo.\
+4\. Guardar, listar y borrar los modelos de un proyecto.\
+5\. Predecir con un modelo sobre una versión y guardar el resultado como versión nueva.\
+6\. Rechazar una predicción si faltan columnas del modelo.\
+7\. Pruebas de integración de cada operación.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
@@ -2102,6 +2138,16 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S5.4   \| Categorías y normalidad    \| Chi-cuadrado y prueba de normalidad       \|\
 \| S5.5   \| Regresión                  \| Regresión lineal                          \|\
 \| S5.6   \| Integración completa       \| Flujo end-to-end y v0.5.0-alpha.1         \|
+
+\## \*\*12.8. Etapa 6 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades                \| Entregable                                  \|\
+\| ------ \| -------------------------- \| ------------------------------------------- \|\
+\| S6.1   \| Forecast                   \| Análisis \`forecast\` y gráfico               \|\
+\| S6.2   \| Entrenamiento              \| Tabla \`models\`, entrenamiento y métricas     \|\
+\| S6.3   \| Predicción                 \| Versión nueva con la columna \`prediction\`    \|\
+\| S6.4   \| UI de modelos              \| Tarjeta Models en el dataset                \|\
+\| S6.5   \| Integración completa       \| Flujo end-to-end y v0.6.0-alpha.1           \|
 
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 

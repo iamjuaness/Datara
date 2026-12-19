@@ -54,6 +54,8 @@ export function useJobEvents(projectId: string) {
         void client.invalidateQueries({ queryKey: jobsKey(projectId) });
         if (name === "job:completed") {
           void client.invalidateQueries({ queryKey: ["projects", projectId, "datasets"] });
+          // A training job adds a model.
+          void client.invalidateQueries({ queryKey: ["projects", projectId, "models"] });
           // A recipe job changes the current version of a dataset.
           void client.invalidateQueries({ queryKey: ["datasets"] });
         }

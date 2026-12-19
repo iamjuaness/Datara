@@ -13,6 +13,9 @@ use crate::error::{DomainError, ErrorCode};
 /// The maximum number of features of a regression.
 pub const MAX_FEATURES: usize = 10;
 
+/// The maximum number of periods of a forecast.
+pub const MAX_HORIZON: u32 = 365;
+
 /// A statistics test on the columns of a dataset version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "test", rename_all = "snake_case")]
@@ -30,6 +33,12 @@ pub enum StatTest {
         target: String,
         features: Vec<String>,
     },
+    /// Forecasts `horizon` periods of the sum of `value` by `date` (Holt-Winters, spec 11.15).
+    Forecast {
+        date: String,
+        value: String,
+        horizon: u32,
+    },
 }
 
 impl StatTest {
@@ -41,6 +50,7 @@ impl StatTest {
                 vec![column.clone(), group.clone()]
             }
             Self::ChiSquare { left, right } => vec![left.clone(), right.clone()],
+            Self::Forecast { date, value, .. } => vec![date.clone(), value.clone()],
             Self::Normality { column } => vec![column.clone()],
             Self::Regression { target, features } => {
                 std::iter::once(target).chain(features).cloned().collect()
@@ -59,6 +69,11 @@ impl StatTest {
             Self::Anova { column, group } => format!("ANOVA of {column} by {group}"),
             Self::ChiSquare { left, right } => format!("Chi-square of {left} and {right}"),
             Self::Normality { column } => format!("Normality of {column}"),
+            Self::Forecast {
+                date,
+                value,
+                horizon,
+            } => format!("Forecast of {value} by {date}, {horizon} periods"),
             Self::Regression { target, features } => {
                 format!("Regression of {target} on {}", features.join(", "))
             }
@@ -81,6 +96,12 @@ impl StatTest {
             Self::ChiSquare { left, right } if left == right => {
                 Err(invalid("Select two different columns."))
             }
+            Self::Forecast { date, value, .. } if date == value => Err(invalid(
+                "Select a value column that is not the date column.",
+            )),
+            Self::Forecast { horizon, .. } if !(1..=MAX_HORIZON).contains(horizon) => Err(invalid(
+                &format!("Enter a horizon from 1 to {MAX_HORIZON} periods."),
+            )),
             Self::Regression { features, .. }
                 if features.is_empty() || features.len() > MAX_FEATURES =>
             {
@@ -157,7 +178,7 @@ pub struct EngineStatus {
     pub message: Option<String>,
 }
 
-/// The port of the statistics engine.
+/// The port of the statistics engine. It also trains and applies models (spec 11.15).
 pub trait StatisticsEngine: Send + Sync {
     /// Tells if the engine can run on this computer.
     fn status(&self) -> impl Future<Output = EngineStatus> + Send;
@@ -169,6 +190,22 @@ pub trait StatisticsEngine: Send + Sync {
         data: &Path,
         test: &StatTest,
     ) -> impl Future<Output = Result<StatResult, DomainError>> + Send;
+
+    /// Trains a model on a Parquet file and writes it to `model`. Returns the scores.
+    fn train(
+        &self,
+        data: &Path,
+        spec: &crate::model::ModelSpec,
+        model: &Path,
+    ) -> impl Future<Output = Result<StatResult, DomainError>> + Send;
+
+    /// Writes `data` with a new `prediction` column to `output`.
+    fn predict(
+        &self,
+        data: &Path,
+        model: &Path,
+        output: &Path,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
 }
 
 /// The port that stores the analyses.
@@ -234,6 +271,9 @@ mod tests {
                 target: "y".into(),
                 features: vec!["a".into(), "a".into()],
             },
+            forecast("d", "d", 12),
+            forecast("d", "v", 0),
+            forecast("d", "v", MAX_HORIZON + 1),
         ];
         for test in bad {
             assert_eq!(
@@ -242,10 +282,19 @@ mod tests {
                 "{test:?}"
             );
         }
+        assert!(forecast("d", "v", MAX_HORIZON).validate().is_ok());
         assert!(
             StatTest::Normality { column: "a".into() }
                 .validate()
                 .is_ok()
         );
+    }
+
+    fn forecast(date: &str, value: &str, horizon: u32) -> StatTest {
+        StatTest::Forecast {
+            date: date.into(),
+            value: value.into(),
+            horizon,
+        }
     }
 }

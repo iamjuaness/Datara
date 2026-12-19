@@ -83,3 +83,66 @@ def test_user_errors_and_protocol_errors(dataset):
     assert call(dataset, {}, version="9")["status"] == "failed"
     missing = call(dataset, {"test": "normality", "column": "nope"})
     assert missing["error"]["code"] == "INTERNAL_ERROR"
+
+
+def test_forecast_of_monthly_data(tmp_path):
+    import datetime
+
+    path = tmp_path / "months.parquet"
+    months = [datetime.date(2022 + i // 12, i % 12 + 1, 1) for i in range(36)]
+    values = [100.0 + 2 * i + (10 if i % 12 in (11, 0) else 0) for i in range(36)]
+    pq.write_table(pa.table({"month": months, "sales": values}), path)
+    response = call(str(path), {"test": "forecast", "date": "month", "value": "sales", "horizon": 6})
+    assert response["status"] == "completed", response
+    rows = response["result"]["table"]["rows"]
+    assert [row[1] for row in rows].count("forecast") == 6
+    assert rows[-1][0] == "2025-06-01"
+    assert "season of 12 months" in response["result"]["conclusion"]
+
+    bad = call(str(path), {"test": "forecast", "date": "month", "value": "sales", "horizon": 0})
+    assert bad["error"]["message"] == "The horizon must be from 1 to 365 periods."
+
+
+def model_call(operation, data, parameters):
+    request = {"protocol_version": "1.0", "request_id": "r1", "operation": operation,
+               "input": {"dataset_path": data}, "parameters": parameters}
+    return worker.handle(json.dumps(request))
+
+
+def test_train_and_predict_with_a_saved_model(tmp_path):
+    import random
+
+    random.seed(1)
+    rows = 200
+    size = [random.uniform(1, 10) for _ in range(rows)]
+    region = [random.choice(["north", "south"]) for _ in range(rows)]
+    price = [3 * s + (5 if r == "north" else 0) + random.gauss(0, 0.5) for s, r in zip(size, region)]
+    kind = ["big" if s > 5 else "small" for s in size]
+    data = tmp_path / "data.parquet"
+    pq.write_table(pa.table({"size": size, "region": region, "price": price, "kind": kind}), data)
+    model = str(tmp_path / "models" / "m.joblib")
+
+    for algorithm in ("linear", "random_forest", "gradient_boosting"):
+        fit = model_call("models.train", str(data), {"task": "regression", "target": "price",
+                         "features": ["size", "region"], "algorithm": algorithm, "model_path": model})
+        assert fit["status"] == "completed", fit
+        assert fit["result"]["metrics"][0]["value"] > 0.8, algorithm
+        assert fit["result"]["table"]["rows"][0][0] == "size"
+
+    classes = model_call("models.train", str(data), {"task": "classification", "target": "kind",
+                         "features": ["size"], "algorithm": "random_forest", "model_path": model})
+    assert classes["status"] == "completed", classes
+    assert classes["result"]["metrics"][0]["value"] > 0.9
+
+    out = tmp_path / "out.parquet"
+    done = model_call("models.predict", str(data), {"model_path": model, "output_path": str(out)})
+    assert done["status"] == "completed", done
+    assert pq.read_table(out).column("prediction").to_pylist()[:1][0] in ("big", "small")
+
+    partial = tmp_path / "partial.parquet"
+    pq.write_table(pa.table({"region": region}), partial)
+    missing = model_call("models.predict", str(partial), {"model_path": model, "output_path": str(out)})
+    assert missing["error"]["message"] == "The dataset does not have the columns `size`."
+    bad = model_call("models.train", str(data), {"task": "regression", "target": "kind",
+                     "features": ["size"], "algorithm": "linear", "model_path": model})
+    assert bad["error"]["message"] == "The target `kind` is not a number column. Use classification."
