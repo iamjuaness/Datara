@@ -24,7 +24,11 @@ Results on the development PC, release build:
 
 | Operation | Time |
 | --------- | ---- |
-PERF_ROWS
+| Bar chart data: sum of 1 000 000 rows in 997 groups, 50 largest | 94 ms |
+| Scatter chart data: 5 000 rows of two columns | 13 ms |
+| Import of 1 000 000 rows | 0.58 s |
+| Profile | 1.16 s |
+| Recipe preview | 134 ms |
 
 ECharts draws at most 5 000 points, so the draw time does not depend on the row count.
 
