@@ -1,4 +1,4 @@
-import type { Step } from "./api";
+import type { QualityIssue, Step } from "./api";
 
 // Keep in sync with crates/domain/src/dataset/transform.rs.
 export type Condition = Extract<Step, { op: "filter" }>["condition"];
@@ -109,5 +109,25 @@ export function describe(step: Step, names?: Map<string, string>): string {
       return `Replace "${step.from}" with ${step.to == null ? "null" : `"${step.to}"`} in ${step.column}`;
     case "remove_outliers":
       return `Remove the rows with outliers in ${step.column}`;
+  }
+}
+
+/**
+ * The recipe step that fixes a quality issue (spec 11.12). `columns` are the columns of the version.
+ * A null column is numeric when `numeric` is true. The function returns null when no step fixes the issue.
+ */
+export function suggestStep(issue: QualityIssue, columns: string[], numeric: boolean): Step | null {
+  const column = issue.column;
+  switch (issue.kind) {
+    case "duplicate_rows":
+      return { op: "dedupe", columns: [] };
+    case "nulls":
+      return column === null ? null : { op: "fill_null", column, strategy: numeric ? "median" : "mode" };
+    case "whitespace":
+      return column === null ? null : { op: "trim", column };
+    case "constant":
+      return column === null ? null : { op: "select", columns: columns.filter((name) => name !== column) };
+    case "outliers":
+      return column === null ? null : { op: "remove_outliers", column };
   }
 }

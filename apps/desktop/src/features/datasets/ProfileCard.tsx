@@ -7,13 +7,26 @@ import {
   type DatasetDetail,
   type QualityIssue,
   type Version,
+  type Step,
 } from "./api";
+import { describe, suggestStep } from "./steps";
 
 /** The number of frequent values in a profile. A column with this many values or fewer shows no histogram. */
 const TOP_VALUES = 10;
 
-/** Shows the saved profile of a version and starts the profile job (spec 11.12). */
-export function ProfileCard({ dataset, version }: { dataset: DatasetDetail; version: Version | null }) {
+/**
+ * Shows the saved profile of a version and starts the profile job (spec 11.12).
+ * `onSuggest` adds a step to the recipe. It is absent for an old version, because a recipe applies to the current version.
+ */
+export function ProfileCard({
+  dataset,
+  version,
+  onSuggest,
+}: {
+  dataset: DatasetDetail;
+  version: Version | null;
+  onSuggest?: (step: Step) => void;
+}) {
   const versionId = version?.id ?? null;
   const number = version?.version_number ?? dataset.version_number;
   const profile = useProfile(dataset.id, versionId);
@@ -56,7 +69,12 @@ export function ProfileCard({ dataset, version }: { dataset: DatasetDetail; vers
             {profile.data.row_count.toLocaleString()} {profile.data.row_count === 1 ? "row" : "rows"} ·{" "}
             {profile.data.columns.length} {profile.data.columns.length === 1 ? "column" : "columns"}
           </p>
-          <Issues issues={profile.data.issues} />
+          <Issues
+            issues={profile.data.issues}
+            columns={profile.data.columns}
+            allColumns={dataset.columns.map((c) => c.name)}
+            onSuggest={onSuggest}
+          />
           <h3 className="mt-4 text-sm font-semibold">Columns</h3>
           <ul className="mt-2 flex flex-col">
             {profile.data.columns.map((column) => (
@@ -78,7 +96,17 @@ const SEVERITY_STYLE = {
 } as const;
 
 /** The quality issues of a version, high severity first (spec 11.12). */
-function Issues({ issues }: { issues: QualityIssue[] }) {
+function Issues({
+  issues,
+  columns,
+  allColumns,
+  onSuggest,
+}: {
+  issues: QualityIssue[];
+  columns: ColumnProfile[];
+  allColumns: string[];
+  onSuggest?: (step: Step) => void;
+}) {
   return (
     <section aria-label="Quality issues" className="mt-4">
       <h3 className="text-sm font-semibold">Quality issues</h3>
@@ -86,7 +114,10 @@ function Issues({ issues }: { issues: QualityIssue[] }) {
         <p className="mt-2 text-text-muted">The rules found no issues.</p>
       ) : (
         <ul className="mt-2 flex flex-col gap-1.5">
-          {issues.map((issue) => (
+          {issues.map((issue) => {
+            const numeric = columns.find((c) => c.name === issue.column)?.numeric != null;
+            const step = onSuggest && suggestStep(issue, allColumns, numeric);
+            return (
             <li key={`${issue.kind}-${issue.column ?? ""}`} className="flex items-baseline gap-3">
               <span className={`w-16 shrink-0 rounded px-1.5 py-0.5 text-center text-xs capitalize ${SEVERITY_STYLE[issue.severity]}`}>
                 {issue.severity}
@@ -95,8 +126,21 @@ function Issues({ issues }: { issues: QualityIssue[] }) {
                 <span className="font-medium">{issue.column ?? "All rows"}</span>
                 <span className="text-text-muted">: {issue.message}</span>
               </span>
+              {step && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="ml-auto shrink-0"
+                  title={describe(step)}
+                  aria-label={`Add to recipe: ${describe(step)}`}
+                  onClick={() => onSuggest?.(step)}
+                >
+                  Add to recipe
+                </Button>
+              )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </section>
