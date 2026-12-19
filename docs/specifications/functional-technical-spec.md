@@ -1894,6 +1894,44 @@ Objetivo: entender la calidad de un dataset y limpiarlo con pasos de receta.
 6\. Ver la matriz de correlación y la distribución por categoría.\
 7\. Pruebas de integración de cada operación y medición con 1 000 000 de filas.
 
+\## \*\*11.13. Etapa 4 — BI Studio\*\*
+
+Objetivo: mostrar los datos en gráficos guardados y reunirlos en dashboards.
+
+\*\*Alcance\*\*
+
+\- Gráficos con Apache ECharts: barras, líneas, dispersión y circular.\
+\- Un gráfico usa una versión de un dataset, una receta, una columna X y una medida (conteo, suma, media, mínimo o máximo de una columna Y).\
+\- Gráficos guardados por proyecto en SQLite.\
+\- Dashboards por proyecto: una cuadrícula de gráficos guardados.\
+\- Filtro global de dashboard sobre una columna. Aplica a los gráficos del mismo dataset.\
+\- Exportar un gráfico como imagen PNG.
+
+\*\*Fuera de alcance\*\*
+
+\- Arrastrar y redimensionar gráficos con el ratón.\
+\- Mapas, gráficos 3D y gráficos en tiempo real.\
+\- Exportar un dashboard completo (Etapa 9).
+
+\*\*Reglas\*\*
+
+\- Los datos de un gráfico salen del motor de la Etapa 2: la receta del gráfico más un paso \`aggregate\`. No hay comando nuevo para agregar.\
+\- Un gráfico de dispersión no agrega. Usa una muestra de 5 000 filas como máximo.\
+\- Un gráfico de barras o circular muestra las 50 categorías con la medida mayor. Un gráfico de líneas muestra 1 000 puntos como máximo, en orden de X.\
+\- La cuadrícula del dashboard tiene dos columnas. Cada gráfico ocupa media fila o una fila completa. Unos botones cambian el orden.\
+\- El filtro global es un paso \`filter\` que se añade al final de la receta de cada gráfico del mismo dataset.\
+\- Un gráfico guardado fija la versión del dataset. Si la versión ya no existe, el gráfico muestra un error y no se borra.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Crear un gráfico de cada tipo desde una versión y ver la vista previa.\
+2\. Guardar, abrir, cambiar y borrar gráficos de un proyecto.\
+3\. Crear un dashboard, añadir gráficos, cambiar su ancho y su orden.\
+4\. Aplicar un filtro global a un dashboard.\
+5\. Exportar un gráfico como PNG.\
+6\. Mostrar un gráfico de 1 000 000 de filas en menos de 1 s en una build release.\
+7\. Pruebas de integración de cada operación.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
@@ -2003,6 +2041,18 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S3.5   \| Limpieza asistida          \| Un problema propone un paso         \|\
 \| S3.6   \| EDA                        \| Correlaciones y distribuciones      \|\
 \| S3.7   \| Integración completa       \| Flujo end-to-end y v0.3.0-alpha.1   \|
+
+\## \*\*12.6. Etapa 4 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades                \| Entregable                            \|\
+\| ------ \| -------------------------- \| ------------------------------------- \|\
+\| S4.1   \| ECharts y vista previa     \| Constructor de gráficos en el dataset \|\
+\| S4.2   \| Gráficos guardados         \| Tabla \`charts\` y comandos CRUD        \|\
+\| S4.3   \| UI de gráficos             \| Lista y página de gráficos            \|\
+\| S4.4   \| Dashboards                 \| Cuadrícula con ancho y orden          \|\
+\| S4.5   \| Filtro global              \| Filtro de dashboard por columna       \|\
+\| S4.6   \| Exportar PNG               \| Imagen PNG de un gráfico              \|\
+\| S4.7   \| Integración completa       \| Flujo end-to-end y v0.4.0-alpha.1     \|
 
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 

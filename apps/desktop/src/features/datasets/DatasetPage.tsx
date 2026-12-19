@@ -2,6 +2,7 @@ import { ArrowLeft, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Card, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
+import { ChartBuilder } from "../charts/ChartBuilder";
 import { JobsCard } from "../jobs/JobsCard";
 import { useDataset, useDeleteDataset, type DatasetDetail, type Step, type Version } from "./api";
 import { DataExplorer } from "./DataExplorer";
@@ -91,6 +92,8 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
           onChange={setSteps}
         />
       )}
+
+      <ChartBuilder dataset={dataset} version={shown} steps={shown ? [] : steps} columns={columns} />
 
       <VersionsCard datasetId={dataset.id} projectId={dataset.project_id} shown={shown?.id ?? null} onOpen={setShown} />
 
