@@ -87,6 +87,7 @@ impl PythonWorker {
             .args(["sync", "--frozen", "--no-dev", "--project"])
             .arg(&self.worker_dir)
             .env("UV_PROJECT_ENVIRONMENT", &self.env_dir)
+            .kill_on_drop(true)
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let output = tokio::time::timeout(SYNC_TIMEOUT, command.output())
