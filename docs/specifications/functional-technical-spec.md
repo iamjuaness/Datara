@@ -2230,7 +2230,7 @@ Una vez completada la base, esta sería la siguiente secuencia:
 \| 2     \| Polars + Arrow (ver 11.11)        \| Data Engine                    \|\
 \| 3     \| Profiling + Cleaning + EDA        \| Data Preparation Studio        \|\
 \| 4     \| ECharts + dashboards              \| BI Studio                      \|\
-\| 5     \| Python Worker + SQL (DuckDB) + estadística \| Professional Analytics \|\
+\| 5     \| Python Worker + SQL (Polars SQL) + estadística \| Professional Analytics \|\
 \| 6     \| ML + forecasting                  \| Predictive Analytics           \|\
 \| 7     \| AI Provider Registry              \| AI Data Analyst                \|\
 \| 8     \| Opportunity Discovery             \| Business Intelligence avanzado \|\
