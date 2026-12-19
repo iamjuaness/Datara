@@ -34,6 +34,12 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `job_get` | `{ "jobId" }` | `Job` |
 | `job_list` | `{ "projectId" }` | `Job[]`, the newest 50, newest first |
 | `job_cancel` | `{ "jobId" }` | `null`. A pending job stops at once. A running job stops at its next step and removes its partial results. `VALIDATION_FAILED` for a finished job. |
+| `chart_list` | `{ "projectId" }` | `Chart[]`, the chart changed last first |
+| `chart_save` | `{ "input": ChartInput }` | `Chart`. A `null` `id` makes a new chart. An existing `id` replaces the chart and keeps `created_at`. |
+| `chart_delete` | `{ "chartId" }` | `null`. A chart that does not exist is not an error. A dashboard skips a deleted chart. |
+| `dashboard_list` | `{ "projectId" }` | `Dashboard[]`, the dashboard changed last first |
+| `dashboard_save` | `{ "input": DashboardInput }` | `Dashboard`. A `null` `id` makes a new dashboard. |
+| `dashboard_delete` | `{ "dashboardId" }` | `null`. The charts of the dashboard stay. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
@@ -97,6 +103,13 @@ A recipe has a maximum of 50 steps. A bad step gives `VALIDATION_FAILED` with th
 `DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.
 Argument names are camelCase. Tauri converts them to the snake_case parameters of the command.
+
+`ChartInput` is `{ "id": string | null, "projectId", "datasetId", "versionId", "name", "spec": ChartSpec }`. The name has 1 to 120 characters after the trim.
+`ChartSpec` is `{ "kind": "bar" | "line" | "scatter" | "pie", "x", "y": string | null, "aggregation": AggregateFunction, "steps": Step[] }`. The backend validates the steps like a recipe.
+`Chart` is `{ "id", "project_id", "dataset_id", "version_id", "name", "spec", "created_at", "updated_at" }`. The chart keeps its version. A deleted version does not delete the chart.
+`DashboardInput` is `{ "id": string | null, "projectId", "name", "layout": Layout }`.
+`Layout` is `{ "items": [{ "chart_id", "wide" }], "filter": { "dataset_id", "column", "condition", "value" } | null }`, with a maximum of 24 items. The filter applies to each chart of `dataset_id`.
+`Dashboard` is `{ "id", "project_id", "name", "layout", "created_at", "updated_at" }`.
 
 ## Events
 

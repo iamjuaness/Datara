@@ -967,6 +967,7 @@ dependencies = [
  "datara-domain",
  "datara-shared",
  "jiff",
+ "serde",
  "serde_json",
  "sha2",
  "sqlx",

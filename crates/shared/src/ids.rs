@@ -66,6 +66,10 @@ define_id!(
     DatasetVersionId,
     /// Identifies a background job.
     JobId,
+    /// Identifies a saved chart.
+    ChartId,
+    /// Identifies a dashboard.
+    DashboardId,
     /// Identifies a provider.
     ProviderId,
     /// Identifies a data source.

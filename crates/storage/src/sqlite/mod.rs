@@ -6,6 +6,7 @@
 mod dataset_repository;
 mod job_repository;
 mod project_repository;
+mod visual_repository;
 
 use std::path::Path;
 use std::str::FromStr;
@@ -20,6 +21,7 @@ pub use dataset_repository::SqliteDatasetRepository;
 pub use job_repository::SqliteJobRepository;
 pub use project_repository::SqliteProjectRepository;
 pub use sqlx::SqlitePool;
+pub use visual_repository::SqliteVisualRepository;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
