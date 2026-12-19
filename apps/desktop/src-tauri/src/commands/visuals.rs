@@ -1,9 +1,12 @@
 //! Chart and dashboard commands: `chart_list`, `chart_save`, `chart_delete`,
-//! `dashboard_list`, `dashboard_save`, `dashboard_delete` (spec 11.13).
+//! `dashboard_list`, `dashboard_save`, `dashboard_delete`, `chart_export_png` (spec 11.13).
+
+use std::path::PathBuf;
 
 use datara_application::visuals::{ChartInput, DashboardInput, VisualService};
 use datara_domain::visual::{Chart, ChartSpec, Dashboard, DashboardLayout};
 use datara_shared::ids::{ChartId, DashboardId, DatasetId, DatasetVersionId, ProjectId};
+use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteVisualRepository;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -11,7 +14,7 @@ use tauri::State;
 use crate::error::IpcError;
 
 /// The chart and dashboard service that the app keeps in its state.
-pub type Visuals = VisualService<SqliteVisualRepository>;
+pub type Visuals = VisualService<SqliteVisualRepository, LocalStorageProvider>;
 
 /// A chart as the frontend receives it. Timestamps are RFC 3339 text in UTC.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -117,6 +120,16 @@ pub async fn chart_delete(visuals: State<'_, Visuals>, chart_id: ChartId) -> Res
     Ok(visuals.delete_chart(chart_id).await?)
 }
 
+/// Writes the PNG bytes of a chart to `path`. `path` comes from the save dialog.
+#[tauri::command]
+pub async fn chart_export_png(
+    visuals: State<'_, Visuals>,
+    path: PathBuf,
+    bytes: Vec<u8>,
+) -> Result<(), IpcError> {
+    Ok(visuals.write_png(&path, &bytes)?)
+}
+
 #[tauri::command]
 pub async fn dashboard_list(
     visuals: State<'_, Visuals>,
@@ -184,6 +197,7 @@ mod tests {
     #[test]
     fn charts_and_dashboards_are_saved_listed_and_deleted_through_ipc() {
         let pool = tauri::async_runtime::block_on(open_in_memory()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let project = Project::new(
             ProjectName::parse("Sales").unwrap(),
             None,
@@ -192,14 +206,18 @@ mod tests {
         tauri::async_runtime::block_on(SqliteProjectRepository::new(pool.clone()).create(&project))
             .unwrap();
         let app = mock_builder()
-            .manage(Visuals::new(SqliteVisualRepository::new(pool)))
+            .manage(Visuals::new(
+                SqliteVisualRepository::new(pool),
+                LocalStorageProvider::new(dir.path()),
+            ))
             .invoke_handler(tauri::generate_handler![
                 chart_list,
                 chart_save,
                 chart_delete,
                 dashboard_list,
                 dashboard_save,
-                dashboard_delete
+                dashboard_delete,
+                chart_export_png
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -241,6 +259,23 @@ mod tests {
         let mut bad = input.clone();
         bad["name"] = json!("  ");
         let err = invoke(&webview, "chart_save", json!({ "input": bad })).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+
+        let png = dir.path().join("chart.png");
+        let bytes = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2];
+        invoke(
+            &webview,
+            "chart_export_png",
+            json!({ "path": png, "bytes": bytes }),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&png).unwrap(), bytes);
+        let err = invoke(
+            &webview,
+            "chart_export_png",
+            json!({ "path": dir.path().join("chart.txt"), "bytes": bytes }),
+        )
+        .unwrap_err();
         assert_eq!(err["code"], "VALIDATION_FAILED");
 
         invoke(&webview, "chart_delete", json!({ "chartId": chart["id"] })).unwrap();

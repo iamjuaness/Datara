@@ -138,6 +138,7 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                     versionId={chart.version_id}
                     spec={chart.spec}
                     steps={dashboardSteps(chart, layout.filter)}
+                    name={chart.name}
                   />
                 ) : (
                   charts.isSuccess && <p className="mt-3 text-text-muted">The chart was deleted.</p>

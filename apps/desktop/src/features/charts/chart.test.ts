@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { dataUrlBytes } from "./api";
 import { chartOption, chartRequest } from "./chart";
 
 describe("chartRequest", () => {
@@ -29,5 +30,11 @@ describe("chartOption", () => {
     });
     expect((option as { xAxis: { data: string[] } }).xAxis.data).toEqual(["a", "(null)"]);
     expect(option.series[0]).toEqual({ type: "bar", data: [2, 1] });
+  });
+});
+
+describe("dataUrlBytes", () => {
+  it("decodes the base64 part of a data URL", () => {
+    expect(dataUrlBytes("data:image/png;base64,iVBORw==")).toEqual([0x89, 0x50, 0x4e, 0x47]);
   });
 });

@@ -37,6 +37,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `chart_list` | `{ "projectId" }` | `Chart[]`, the chart changed last first |
 | `chart_save` | `{ "input": ChartInput }` | `Chart`. A `null` `id` makes a new chart. An existing `id` replaces the chart and keeps `created_at`. |
 | `chart_delete` | `{ "chartId" }` | `null`. A chart that does not exist is not an error. A dashboard skips a deleted chart. |
+| `chart_export_png` | `{ "path", "bytes": number[] }` | `null`. Writes the PNG image of a chart. `path` must be a full path that ends with `.png`, and `bytes` must start with the PNG signature, or the command gives `VALIDATION_FAILED`. An existing file is replaced only when the write succeeds. |
 | `dashboard_list` | `{ "projectId" }` | `Dashboard[]`, the dashboard changed last first |
 | `dashboard_save` | `{ "input": DashboardInput }` | `Dashboard`. A `null` `id` makes a new dashboard. |
 | `dashboard_delete` | `{ "dashboardId" }` | `null`. The charts of the dashboard stay. |

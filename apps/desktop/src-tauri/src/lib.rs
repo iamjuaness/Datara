@@ -73,7 +73,10 @@ pub fn run() {
                 storage.clone(),
                 PolarsDatasetReader,
             ));
-            app.manage(Visuals::new(SqliteVisualRepository::new(pool.clone())));
+            app.manage(Visuals::new(
+                SqliteVisualRepository::new(pool.clone()),
+                storage.clone(),
+            ));
             app.manage(Projects::new(SqliteProjectRepository::new(pool), storage));
             Ok(())
         })
@@ -105,6 +108,7 @@ pub fn run() {
             commands::visuals::dashboard_list,
             commands::visuals::dashboard_save,
             commands::visuals::dashboard_delete,
+            commands::visuals::chart_export_png,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");
