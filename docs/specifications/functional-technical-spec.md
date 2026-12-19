@@ -947,7 +947,7 @@ Los siguientes ADR quedan establecidos como baseline.
 \| ADR-004 \| Hexagonal Architecture                          \| Aceptada \|\
 \| ADR-005 \| Rust como núcleo principal                      \| Aceptada \|\
 \| ADR-006 \| Polars como motor DataFrame                     \| Aceptada \|\
-\| ADR-007 \| DuckDB como motor SQL                           \| Aceptada \|\
+\| ADR-007 \| Polars SQL como motor SQL (antes DuckDB)       \| Revisada \|\
 \| ADR-008 \| SQLite como metastore                           \| Aceptada \|\
 \| ADR-009 \| Parquet como almacenamiento analítico           \| Aceptada \|\
 \| ADR-010 \| Arrow como intercambio columnar                 \| Aceptada \|\
@@ -1007,9 +1007,11 @@ Los siguientes ADR quedan establecidos como baseline.
 \*\*Decisión:\*\*
 
 \- Polars para transformaciones.\
-\- DuckDB para SQL analítico.
+\- Polars SQL (\`SQLContext\`) para SQL analítico.
 
-\*\*Justificación:\*\* responsabilidades complementarias.
+\*\*Justificación:\*\* Polars ya es el motor del proyecto. Polars SQL cubre SELECT, JOIN, GROUP BY, CTE y funciones de ventana. El crate de DuckDB compila C++: el build de CI es más lento y el instalador crece entre 20 y 30 MB.
+
+\*\*Revisión (Etapa 5):\*\* la decisión original era DuckDB. El usuario eligió Polars SQL. DuckDB vuelve a evaluarse si una consulta necesaria no funciona en Polars SQL.
 
 \*\*Consecuencia:\*\* los resultados deberán interoperar mediante archivos Parquet y Arrow cuando sea viable. No se crearán conversiones innecesarias entre DataFrames.
 
@@ -1833,7 +1835,7 @@ Objetivo: transformar datasets sin modificar los archivos originales. Cada trans
 \*\*Fuera de alcance\*\*
 
 \- Perfilado, limpieza asistida y EDA (Etapa 3).\
-\- SQL del usuario y DuckDB (Etapa 5). Ver ADR-007.
+\- SQL del usuario (Etapa 5). Ver ADR-007.
 
 \*\*Reglas\*\*
 
@@ -1930,6 +1932,42 @@ Objetivo: mostrar los datos en gráficos guardados y reunirlos en dashboards.
 4\. Aplicar un filtro global a un dashboard.\
 5\. Exportar un gráfico como PNG.\
 6\. Mostrar un gráfico de 1 000 000 de filas en menos de 1 s en una build release.\
+7\. Pruebas de integración de cada operación.
+
+\## \*\*11.14. Etapa 5 — Professional Analytics\*\*
+
+Objetivo: consultar los datos con SQL y hacer pruebas estadísticas con un Python Worker.
+
+\*\*Alcance\*\*
+
+\- Paso \`sql\` de la receta: una consulta SELECT con Polars SQL. La tabla \`data\` tiene las filas de los pasos anteriores.\
+\- Python Worker independiente (sección 7). Usa el Python del usuario y \`uv\`.\
+\- Pruebas estadísticas: prueba t, ANOVA, chi-cuadrado, normalidad y regresión lineal.
+
+\*\*Fuera de alcance\*\*
+
+\- DuckDB (ver ADR-007).\
+\- Un Python incluido en el instalador.\
+\- Machine Learning y forecasting (Etapa 6).\
+\- Código Python del usuario.
+
+\*\*Reglas\*\*
+
+\- La consulta SQL solo lee la tabla \`data\`. El paso rechaza las funciones de tabla (por ejemplo \`read_csv\`), porque leen cualquier archivo.\
+\- El paso SQL acepta una sola sentencia SELECT. Rechaza CREATE, DROP, DELETE y varias sentencias.\
+\- Para leer otro dataset en SQL, añada antes un paso \`join\` o \`union\`.\
+\- La app busca \`uv\` en el PATH. Si no hay \`uv\`, la app muestra cómo instalarlo y deshabilita las pruebas estadísticas. El resto de la app funciona.\
+\- El worker se ejecuta bajo demanda, con un límite de tiempo. El usuario puede cancelar el job y la app termina el proceso.\
+\- El worker solo lee el archivo Parquet que la app le da. Devuelve un resultado JSON por stdout.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Aplicar un paso SQL con GROUP BY y guardar el resultado como una versión nueva.\
+2\. Rechazar una consulta SQL que lee un archivo.\
+3\. Detectar \`uv\` y preparar el entorno del worker.\
+4\. Hacer cada prueba estadística sobre una versión y ver el resultado.\
+5\. Cancelar una prueba en curso. El proceso del worker termina.\
+6\. Sin \`uv\`, la app muestra un mensaje claro y no falla.\
 7\. Pruebas de integración de cada operación.
 
 \# \*\*12. Plan de ejecución detallado\*\*
@@ -2053,6 +2091,17 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S4.5   \| Filtro global              \| Filtro de dashboard por columna       \|\
 \| S4.6   \| Exportar PNG               \| Imagen PNG de un gráfico              \|\
 \| S4.7   \| Integración completa       \| Flujo end-to-end y v0.4.0-alpha.1     \|
+
+\## \*\*12.7. Etapa 5 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades                \| Entregable                                \|\
+\| ------ \| -------------------------- \| ----------------------------------------- \|\
+\| S5.1   \| SQL con Polars             \| Paso \`sql\` de la receta                    \|\
+\| S5.2   \| Python Worker              \| Detección de \`uv\`, entorno y protocolo NDJSON \|\
+\| S5.3   \| Comparar grupos            \| Prueba t y ANOVA                          \|\
+\| S5.4   \| Categorías y normalidad    \| Chi-cuadrado y prueba de normalidad       \|\
+\| S5.5   \| Regresión                  \| Regresión lineal                          \|\
+\| S5.6   \| Integración completa       \| Flujo end-to-end y v0.5.0-alpha.1         \|
 
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 
