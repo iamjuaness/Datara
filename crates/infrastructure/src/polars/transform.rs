@@ -3,7 +3,7 @@
 //! Each step adds to the lazy plan. Polars reads and changes the data only when the caller collects.
 
 use datara_domain::dataset::transform::{
-    AggregateFunction, ColumnType, Condition, JoinKind, Step, StepInputs,
+    AggregateFunction, ColumnType, Condition, FillStrategy, JoinKind, Step, StepInputs, TextCase,
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use polars::prelude::*;
@@ -225,6 +225,120 @@ pub(super) fn apply(
                 )
                 .map_err(|e| invalid(format!("the rows could not be added: {e}")))?
             }
+            Step::FillNull {
+                column,
+                strategy,
+                value,
+            } => {
+                let column_type = dtype(column)?;
+                let cell = col(column.as_str());
+                let numeric = || {
+                    if column_type.is_primitive_numeric() {
+                        Ok(())
+                    } else {
+                        Err(invalid(format!(
+                            "the column `{column}` is not a number column."
+                        )))
+                    }
+                };
+                let fill = match strategy {
+                    FillStrategy::Value => {
+                        let value = value.clone().unwrap_or_default();
+                        literal(&value, &column_type).ok_or_else(|| {
+                            invalid(format!(
+                                "the value `{value}` is not a valid {column_type:?}."
+                            ))
+                        })?
+                    }
+                    FillStrategy::Mean => {
+                        numeric()?;
+                        cell.clone().mean()
+                    }
+                    FillStrategy::Median => {
+                        numeric()?;
+                        cell.clone().median()
+                    }
+                    FillStrategy::Mode => cell.clone().drop_nulls().mode(true).first(),
+                };
+                frame.with_column(cell.fill_null(fill.cast(column_type)))
+            }
+            Step::DropNulls { columns } => {
+                for name in columns {
+                    dtype(name)?;
+                }
+                let names: Vec<&str> = if columns.is_empty() {
+                    schema.iter_names().map(|n| n.as_str()).collect()
+                } else {
+                    columns.iter().map(String::as_str).collect()
+                };
+                match names
+                    .into_iter()
+                    .map(|n| col(n).is_not_null())
+                    .reduce(Expr::and)
+                {
+                    Some(predicate) => frame.filter(predicate),
+                    None => frame,
+                }
+            }
+            Step::Trim { column } | Step::ChangeCase { column, .. } => {
+                if dtype(column)? != DataType::String {
+                    return Err(invalid(format!(
+                        "the column `{column}` is not a text column."
+                    )));
+                }
+                let text = col(column.as_str()).str();
+                let changed = match step {
+                    Step::ChangeCase {
+                        case: TextCase::Lower,
+                        ..
+                    } => text.to_lowercase(),
+                    Step::ChangeCase { .. } => text.to_uppercase(),
+                    _ => text.strip_chars(lit(NULL)),
+                };
+                frame.with_column(changed)
+            }
+            Step::Replace { column, from, to } => {
+                let column_type = dtype(column)?;
+                let typed = |value: &str| {
+                    literal(value, &column_type).ok_or_else(|| {
+                        invalid(format!(
+                            "the value `{value}` is not a valid {column_type:?}."
+                        ))
+                    })
+                };
+                let cell = col(column.as_str());
+                let to = match to {
+                    Some(to) => typed(to)?,
+                    None => lit(NULL).cast(column_type.clone()),
+                };
+                frame.with_column(
+                    when(cell.clone().eq(typed(from)?))
+                        .then(to)
+                        .otherwise(cell)
+                        .alias(column.as_str()),
+                )
+            }
+            Step::RemoveOutliers { column } => {
+                if !dtype(column)?.is_primitive_numeric() {
+                    return Err(invalid(format!(
+                        "the column `{column}` is not a number column."
+                    )));
+                }
+                let x = col(column.as_str()).cast(DataType::Float64);
+                let finite = x.clone().filter(x.clone().is_finite());
+                let quartile = |q: f64| finite.clone().quantile(lit(q), QuantileMethod::Linear);
+                let iqr = quartile(0.75) - quartile(0.25);
+                let low = quartile(0.25) - lit(1.5) * iqr.clone();
+                let high = quartile(0.75) + lit(1.5) * iqr;
+                // Keep the same rule as the outlier count of the profile.
+                let outlier = x
+                    .clone()
+                    .lt(low)
+                    .or(x.clone().gt(high))
+                    .and(x.is_finite())
+                    .fill_null(lit(false));
+                frame.filter(outlier.not())
+            }
         };
     }
     Ok(frame)
@@ -287,6 +401,97 @@ mod tests {
         )
         .unwrap()
         .lazy()
+    }
+
+    #[test]
+    fn cleaning_steps_fill_trim_case_replace_and_drop() {
+        let frame = df!(
+            "name" => [Some(" Ana "), Some("luis"), None, Some("ana"), Some("Eva")],
+            "amount" => [Some(1_i64), None, Some(3), Some(1), Some(100)],
+            "price" => [Some(1.0), Some(2.0), None, Some(3.0), Some(4.0)],
+        )
+        .unwrap()
+        .lazy();
+        let steps = [
+            Step::Trim {
+                column: "name".into(),
+            },
+            Step::ChangeCase {
+                column: "name".into(),
+                case: TextCase::Upper,
+            },
+            Step::Replace {
+                column: "name".into(),
+                from: "EVA".into(),
+                to: None,
+            },
+            Step::FillNull {
+                column: "name".into(),
+                strategy: FillStrategy::Mode,
+                value: None,
+            },
+            Step::FillNull {
+                column: "amount".into(),
+                strategy: FillStrategy::Mean,
+                value: None,
+            },
+            Step::FillNull {
+                column: "price".into(),
+                strategy: FillStrategy::Value,
+                value: Some("9.5".into()),
+            },
+        ];
+        let df = apply(frame.clone(), &steps, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap();
+        let name = texts(&df, "name");
+        // "ANA" is the most frequent value, so it fills the two null cells.
+        let ana = Some("ANA".to_owned());
+        let luis = Some("LUIS".to_owned());
+        assert_eq!(name, [ana.clone(), luis, ana.clone(), ana.clone(), ana]);
+        // The mean of 1, 3, 1 and 100 is 26.25. The integer column keeps 26.
+        assert_eq!(df.column("amount").unwrap().dtype(), &DataType::Int64);
+        assert_eq!(texts(&df, "amount")[1].as_deref(), Some("26"));
+        assert_eq!(df.column("price").unwrap().f64().unwrap().get(2), Some(9.5));
+
+        let drop = [Step::DropNulls { columns: vec![] }];
+        let df = apply(frame.clone(), &drop, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap();
+        assert_eq!(df.height(), 3);
+        // Q1 = 1 and Q3 = 3 for 1, 3, 1, 100, so 100 is above the fence 6. The null row stays.
+        let outliers = [Step::RemoveOutliers {
+            column: "amount".into(),
+        }];
+        let df = apply(frame.clone(), &outliers, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap();
+        assert_eq!(df.height(), 4);
+
+        let errors = [
+            Step::Trim {
+                column: "amount".into(),
+            },
+            Step::FillNull {
+                column: "name".into(),
+                strategy: FillStrategy::Median,
+                value: None,
+            },
+            Step::Replace {
+                column: "amount".into(),
+                from: "x".into(),
+                to: None,
+            },
+        ];
+        for step in errors {
+            let err = apply(frame.clone(), &[step], &StepInputs::new())
+                .err()
+                .unwrap();
+            assert_eq!(err.code(), ErrorCode::ValidationFailed);
+        }
     }
 
     fn run(steps: &[Step]) -> DataFrame {

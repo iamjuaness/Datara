@@ -6,6 +6,22 @@ export type ColumnType = Extract<Step, { op: "cast" }>["to"];
 export type Aggregation = Extract<Step, { op: "aggregate" }>["aggregations"][number];
 export type AggregateFunction = Aggregation["function"];
 export type JoinKind = Extract<Step, { op: "join" }>["how"];
+export type FillStrategy = Extract<Step, { op: "fill_null" }>["strategy"];
+export type TextCase = Extract<Step, { op: "change_case" }>["case"];
+
+/** The text of each fill strategy. */
+export const FILL_STRATEGIES: Record<FillStrategy, string> = {
+  value: "A value",
+  mean: "The mean",
+  median: "The median",
+  mode: "The most frequent value",
+};
+
+/** The text of each text case. */
+export const TEXT_CASES: Record<TextCase, string> = {
+  lower: "lowercase",
+  upper: "UPPERCASE",
+};
 
 /** The text of each join kind. */
 export const JOIN_KINDS: Record<JoinKind, string> = {
@@ -77,5 +93,21 @@ export function describe(step: Step, names?: Map<string, string>): string {
     }
     case "union":
       return `Add the rows of ${other(step.dataset_id)}`;
+    case "fill_null":
+      return step.strategy === "value"
+        ? `Fill the nulls of ${step.column} with "${step.value ?? ""}"`
+        : `Fill the nulls of ${step.column} with ${FILL_STRATEGIES[step.strategy].toLowerCase()}`;
+    case "drop_nulls":
+      return step.columns.length
+        ? `Remove the rows with nulls in ${step.columns.join(", ")}`
+        : "Remove the rows with nulls";
+    case "trim":
+      return `Remove the white space at the start and end of ${step.column}`;
+    case "change_case":
+      return `Change ${step.column} to ${TEXT_CASES[step.case]}`;
+    case "replace":
+      return `Replace "${step.from}" with ${step.to == null ? "null" : `"${step.to}"`} in ${step.column}`;
+    case "remove_outliers":
+      return `Remove the rows with outliers in ${step.column}`;
   }
 }

@@ -419,6 +419,39 @@ describe("datasets", () => {
     expect(screen.queryByRole("list", { name: "Recipe steps" })).not.toBeInTheDocument();
   });
 
+  it("adds cleaning steps to the recipe", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const lastPage = () => calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+    const form = within(await screen.findByRole("form", { name: "Add a step" }));
+    await waitFor(() => expect(form.getByLabelText("Column")).toHaveValue("producto"));
+
+    fireEvent.change(form.getByLabelText("Step"), { target: { value: "fill_null" } });
+    fireEvent.change(form.getByLabelText("Column"), { target: { value: "precio" } });
+    fireEvent.change(form.getByLabelText("Fill with"), { target: { value: "median" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    const fill = { op: "fill_null", column: "precio", strategy: "median", value: null };
+    await waitFor(() => expect(lastPage()?.steps).toEqual([fill]));
+    expect(screen.getByText("Fill the nulls of precio with the median")).toBeInTheDocument();
+
+    fireEvent.change(form.getByLabelText("Step"), { target: { value: "replace" } });
+    fireEvent.change(form.getByLabelText("Column"), { target: { value: "producto" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Enter the value to replace.");
+    fireEvent.change(form.getByLabelText("Value"), { target: { value: "n/a" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    const replace = { op: "replace", column: "producto", from: "n/a", to: null };
+    await waitFor(() => expect(lastPage()?.steps).toEqual([fill, replace]));
+    expect(screen.getByText('Replace "n/a" with null in producto')).toBeInTheDocument();
+
+    fireEvent.change(form.getByLabelText("Step"), { target: { value: "change_case" } });
+    fireEvent.change(form.getByLabelText("Case"), { target: { value: "upper" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    const upper = { op: "change_case", column: "producto", case: "upper" };
+    await waitFor(() => expect(lastPage()?.steps).toEqual([fill, replace, upper]));
+    expect(screen.getByText("Change producto to UPPERCASE")).toBeInTheDocument();
+  });
+
   it("exports the shown version as a job", async () => {
     const calls = mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}/datasets/${dataset.id}`);

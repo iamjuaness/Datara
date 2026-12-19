@@ -85,6 +85,17 @@ const stepSchema = z.discriminatedUnion("op", [
     on: z.array(z.object({ left: z.string(), right: z.string() })),
   }),
   z.object({ op: z.literal("union"), dataset_id: z.string(), version_id: z.string().nullable().optional() }),
+  z.object({
+    op: z.literal("fill_null"),
+    column: z.string(),
+    strategy: z.enum(["value", "mean", "median", "mode"]),
+    value: z.string().nullable().optional(),
+  }),
+  z.object({ op: z.literal("drop_nulls"), columns: z.array(z.string()) }),
+  z.object({ op: z.literal("trim"), column: z.string() }),
+  z.object({ op: z.literal("change_case"), column: z.string(), case: z.enum(["lower", "upper"]) }),
+  z.object({ op: z.literal("replace"), column: z.string(), from: z.string(), to: z.string().nullable().optional() }),
+  z.object({ op: z.literal("remove_outliers"), column: z.string() }),
 ]);
 
 const versionSchema = z.object({
