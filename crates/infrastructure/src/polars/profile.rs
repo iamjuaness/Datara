@@ -4,7 +4,8 @@ use std::path::Path;
 
 use datara_domain::dataset::DatasetProfile;
 use datara_domain::dataset::profile::{
-    ColumnProfile, HISTOGRAM_BINS, HistogramBin, NumericStats, TOP_VALUES, ValueCount,
+    ColumnProfile, Correlation, HISTOGRAM_BINS, HistogramBin, MAX_CORRELATION_COLUMNS,
+    NumericStats, TOP_VALUES, ValueCount,
 };
 use datara_domain::error::DomainError;
 use polars::prelude::*;
@@ -36,11 +37,49 @@ pub(super) fn profile(path: &Path, max_columns: usize) -> Result<DatasetProfile,
         .collect::<PolarsResult<_>>()
         .map_err(error)?;
     let row_count = count(&rows, "rows").map_err(error)?;
+    let numbers: Vec<&PlSmallStr> = schema
+        .iter()
+        .filter(|(_, dtype)| dtype.is_primitive_numeric())
+        .map(|(name, _)| name)
+        .take(MAX_CORRELATION_COLUMNS)
+        .collect();
     Ok(DatasetProfile {
         row_count,
         duplicate_rows: row_count.saturating_sub(count(&unique, "rows").map_err(error)?),
         columns,
+        correlations: correlations(&frame, &numbers).map_err(error)?,
     })
+}
+
+/// The Pearson correlation of each pair of `names`, in one scan.
+fn correlations(frame: &LazyFrame, names: &[&PlSmallStr]) -> PolarsResult<Vec<Correlation>> {
+    let pairs: Vec<(&PlSmallStr, &PlSmallStr)> = names
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &left)| names.iter().skip(i + 1).map(move |&right| (left, right)))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(vec![]);
+    }
+    let exprs = pairs.iter().enumerate().map(|(i, (left, right))| {
+        let x = col((*left).clone()).cast(DataType::Float64);
+        let y = col((*right).clone()).cast(DataType::Float64);
+        // Only the rows where both values are finite count. Null fails the filter.
+        let both = x.clone().is_finite().and(y.clone().is_finite());
+        pearson_corr(x.filter(both.clone()), y.filter(both)).alias(format!("c{i}"))
+    });
+    let df = frame.clone().select(exprs.collect::<Vec<_>>()).collect()?;
+    pairs
+        .iter()
+        .enumerate()
+        .map(|(i, (left, right))| {
+            Ok(Correlation {
+                left: left.to_string(),
+                right: right.to_string(),
+                value: float(&df, &format!("c{i}"))?,
+            })
+        })
+        .collect()
 }
 
 fn column(frame: &LazyFrame, name: &PlSmallStr, dtype: &DataType) -> PolarsResult<ColumnProfile> {
@@ -323,6 +362,39 @@ mod tests {
         assert_eq!((name.whitespace_count, name.outlier_count), (2, 0));
         // Q1 = 1.25 and Q3 = 2.75, so the fences are -1 and 5.
         assert_eq!((amount.whitespace_count, amount.outlier_count), (0, 1));
+    }
+
+    #[test]
+    fn correlations_use_the_rows_where_both_numbers_are_finite() {
+        let dir = tempfile::tempdir().unwrap();
+        let df = df!(
+            "x" => [Some(1.0), Some(2.0), Some(3.0), None],
+            "name" => ["a", "b", "c", "d"],
+            "up" => [Some(2_i64), Some(4), Some(6), Some(100)],
+            "down" => [Some(3.0), Some(2.0), Some(1.0), Some(f64::NAN)],
+        )
+        .unwrap();
+        let profile = profile(&write(&dir, df), 10).unwrap();
+        let pairs: Vec<_> = profile
+            .correlations
+            .iter()
+            .map(|c| {
+                (
+                    c.left.as_str(),
+                    c.right.as_str(),
+                    c.value.map(|v| v.round()),
+                )
+            })
+            .collect();
+        // Row 4 has a null x and a NaN down, so x pairs use rows 1 to 3.
+        assert_eq!(
+            pairs,
+            [
+                ("x", "up", Some(1.0)),
+                ("x", "down", Some(-1.0)),
+                ("up", "down", Some(-1.0)),
+            ]
+        );
     }
 
     #[test]

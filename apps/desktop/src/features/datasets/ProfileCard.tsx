@@ -9,6 +9,7 @@ import {
   type Version,
   type Step,
 } from "./api";
+import { Correlations, Distribution } from "./Eda";
 import { describe, suggestStep } from "./steps";
 
 /** The number of frequent values in a profile. A column with this many values or fewer shows no histogram. */
@@ -75,6 +76,10 @@ export function ProfileCard({
             allColumns={dataset.columns.map((c) => c.name)}
             onSuggest={onSuggest}
           />
+          <h3 className="mt-4 text-sm font-semibold">Correlations</h3>
+          <Correlations correlations={profile.data.correlations} />
+          <h3 className="mt-4 text-sm font-semibold">Distribution by category</h3>
+          <Distribution datasetId={dataset.id} versionId={versionId} columns={profile.data.columns} />
           <h3 className="mt-4 text-sm font-semibold">Columns</h3>
           <ul className="mt-2 flex flex-col">
             {profile.data.columns.map((column) => (

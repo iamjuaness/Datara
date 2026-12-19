@@ -88,6 +88,7 @@ const versions = [
 const savedProfile = {
   row_count: 2,
   duplicate_rows: 0,
+  correlations: [],
   issues: [
     { kind: "nulls", severity: "high", column: "precio", count: 1, message: "1 value is null (50.0%)." },
     { kind: "whitespace", severity: "medium", column: "producto", count: 1, message: "1 text value starts or ends with white space." },
@@ -503,6 +504,17 @@ describe("datasets", () => {
     // Max "9.0" shows as "9", like the end of the histogram.
     expect(screen.getAllByText("9")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Compute again" })).toBeEnabled();
+    // One number column has no correlation. The distribution counts the rows of each category.
+    expect(screen.getByText("A correlation needs two number columns.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.cmd === "dataset_preview" &&
+            JSON.stringify(c.args.page?.steps) === JSON.stringify([{ op: "aggregate", by: ["producto"], aggregations: [{ function: "count" }] }]),
+        ),
+      ).toBe(true),
+    );
   });
 
   it("warns about dependent datasets before a project delete (PR-009)", async () => {

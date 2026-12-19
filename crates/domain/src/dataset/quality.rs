@@ -182,6 +182,7 @@ mod tests {
         DatasetProfile {
             row_count: 100,
             duplicate_rows,
+            correlations: vec![],
             columns,
         }
     }

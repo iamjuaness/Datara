@@ -144,6 +144,7 @@ const profileSchema = z.object({
   row_count: z.number(),
   duplicate_rows: z.number(),
   columns: z.array(columnProfileSchema),
+  correlations: z.array(z.object({ left: z.string(), right: z.string(), value: z.number().nullable() })),
   issues: z.array(issueSchema),
 });
 
