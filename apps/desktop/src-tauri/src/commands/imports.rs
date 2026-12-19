@@ -1303,7 +1303,10 @@ mod tests {
                 done.then_some(job)
             });
             assert_eq!(done.unwrap()["status"], "completed");
-            println!("regression of 1 000 000 rows (with uv sync): {:?}", start.elapsed());
+            println!(
+                "regression of 1 000 000 rows (with uv sync): {:?}",
+                start.elapsed()
+            );
         }
 
         let start = Instant::now();
