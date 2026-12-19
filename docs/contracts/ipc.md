@@ -37,6 +37,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `chart_list` | `{ "projectId" }` | `Chart[]`, the chart changed last first |
 | `chart_save` | `{ "input": ChartInput }` | `Chart`. A `null` `id` makes a new chart. An existing `id` replaces the chart and keeps `created_at`. |
 | `chart_delete` | `{ "chartId" }` | `null`. A chart that does not exist is not an error. A dashboard skips a deleted chart. |
+| `chart_export_png` | `{ "path", "bytes": number[] }` | `null`. Writes the PNG image of a chart. `path` must be a full path that ends with `.png`, and `bytes` must start with the PNG signature, or the command gives `VALIDATION_FAILED`. An existing file is replaced only when the write succeeds. |
 | `dashboard_list` | `{ "projectId" }` | `Dashboard[]`, the dashboard changed last first |
 | `dashboard_save` | `{ "input": DashboardInput }` | `Dashboard`. A `null` `id` makes a new dashboard. |
 | `dashboard_delete` | `{ "dashboardId" }` | `null`. The charts of the dashboard stay. |
@@ -51,7 +52,7 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 `Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.
 `Job` has `id`, `project_id`, `operation` (for example `dataset.import`), `label`, `status` (`pending`, `running`, `completed`, `failed`, `cancelled`), `progress` (0 to 1, or `null` before the start), `message` (the current step, or the error message), `error_code`, `result_ref`, `created_at`, `started_at` and `finished_at`.
 
-`PageRequest` has `offset`, `limit` (1 to 500), `sortColumn` (`null` keeps the file order), `sortDescending` and `search`. The search keeps the rows that contain the text in one or more cells and ignores case. Nulls sort last. A page has at most the first 200 columns. `total_rows` counts the rows that match the search.
+`PageRequest` has `offset`, `limit` (1 to 5 000), `sortColumn` (`null` keeps the file order), `sortDescending` and `search`. The search keeps the rows that contain the text in one or more cells and ignores case. Nulls sort last. A page has at most the first 200 columns. `total_rows` counts the rows that match the search.
 `PageRequest` also has `versionId`. `null` reads the current version. An unknown version gives `DATASET_NOT_FOUND`.
 `PageRequest` also has `steps`, a transformation recipe (spec 11.11). The backend applies the steps in order, before the search and the sort. The stored file does not change. Each step is an object with an `op` field:
 

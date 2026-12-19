@@ -1,6 +1,9 @@
-//! Chart and dashboard use cases: list, save and delete (spec 11.13).
+//! Chart and dashboard use cases: list, save, delete and PNG export (spec 11.13).
+
+use std::path::Path;
 
 use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::storage::StorageProvider;
 use datara_domain::visual::{self, Chart, ChartSpec, Dashboard, DashboardLayout, VisualRepository};
 use datara_shared::ids::{ChartId, DashboardId, DatasetId, DatasetVersionId, ProjectId};
 
@@ -24,16 +27,49 @@ pub struct DashboardInput {
     pub layout: DashboardLayout,
 }
 
-/// Runs the chart and dashboard use cases on a [`VisualRepository`].
+/// The first bytes of each PNG file.
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// Runs the chart and dashboard use cases on a [`VisualRepository`] and a [`StorageProvider`].
 #[derive(Debug, Clone)]
-pub struct VisualService<R> {
+pub struct VisualService<R, S> {
     repository: R,
+    storage: S,
 }
 
-impl<R: VisualRepository> VisualService<R> {
+impl<R: VisualRepository, S: StorageProvider> VisualService<R, S> {
     #[must_use]
-    pub fn new(repository: R) -> Self {
-        Self { repository }
+    pub fn new(repository: R, storage: S) -> Self {
+        Self {
+            repository,
+            storage,
+        }
+    }
+
+    /// Writes the PNG image of a chart to the file that the user selected.
+    /// An existing file is replaced only when the write succeeds.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a path that is not a full `.png` path or bytes that are not a PNG image,
+    /// else a storage error code.
+    pub fn write_png(&self, target: &Path, bytes: &[u8]) -> Result<(), DomainError> {
+        let png = target
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        if !target.is_absolute() || !png {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Select a full file path that ends with .png.",
+            ));
+        }
+        if !bytes.starts_with(&PNG_SIGNATURE) {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "The image is not a PNG image.",
+            ));
+        }
+        self.storage.write_atomic(target, bytes)
     }
 
     /// Returns the charts of a project, the chart changed last first.
