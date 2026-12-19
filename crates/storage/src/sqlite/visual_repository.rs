@@ -121,19 +121,22 @@ impl VisualRepository for SqliteVisualRepository {
     }
 }
 
-fn text(row: &SqliteRow, column: &str) -> Result<String, DomainError> {
+pub(super) fn text(row: &SqliteRow, column: &str) -> Result<String, DomainError> {
     row.try_get::<String, _>(column)
         .map_err(|e| storage_error(&e))
 }
 
-fn parse<T: std::str::FromStr>(row: &SqliteRow, column: &str) -> Result<T, DomainError>
+pub(super) fn parse<T: std::str::FromStr>(row: &SqliteRow, column: &str) -> Result<T, DomainError>
 where
     T::Err: std::fmt::Display,
 {
     text(row, column)?.parse().map_err(|e| storage_error(&e))
 }
 
-fn json<T: serde::de::DeserializeOwned>(row: &SqliteRow, column: &str) -> Result<T, DomainError> {
+pub(super) fn json<T: serde::de::DeserializeOwned>(
+    row: &SqliteRow,
+    column: &str,
+) -> Result<T, DomainError> {
     serde_json::from_str(&text(row, column)?).map_err(|e| storage_error(&e))
 }
 

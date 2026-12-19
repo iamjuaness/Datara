@@ -143,6 +143,7 @@ mod tests {
     use crate::commands::datasets::{self, Datasets};
     use crate::commands::jobs::{self, EventNotifier};
     use crate::commands::projects::{self, Projects};
+    use crate::commands::statistics::{self, Statistics};
 
     struct TestApp {
         app: App<MockRuntime>,
@@ -171,6 +172,19 @@ mod tests {
                 storage.clone(),
                 datara_infrastructure::polars::PolarsDatasetReader,
             ))
+            .manage(Statistics::new(
+                Datasets::new(
+                    SqliteDatasetRepository::new(pool.clone()),
+                    storage.clone(),
+                    datara_infrastructure::polars::PolarsDatasetReader,
+                ),
+                datara_infrastructure::python::PythonWorker::new(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../runtimes/python/worker"),
+                    data.path().join("python-env"),
+                ),
+                datara_storage::sqlite::SqliteAnalysisRepository::new(pool.clone()),
+            ))
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
                 projects::project_create,
@@ -189,7 +203,11 @@ mod tests {
                 datasets::dataset_profile_run,
                 jobs::job_get,
                 jobs::job_list,
-                jobs::job_cancel
+                jobs::job_cancel,
+                statistics::statistics_status,
+                statistics::statistics_run,
+                statistics::analysis_list,
+                statistics::analysis_delete
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -925,6 +943,77 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err["code"], "DATASET_NOT_FOUND");
+    }
+
+    #[test]
+    fn a_statistics_job_saves_an_analysis() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &fixture("sales_small.csv"), csv);
+        let test = json!({ "test": "normality", "column": "quantity" });
+        let run = |test: Value| {
+            invoke(
+                &app,
+                "statistics_run",
+                json!({ "datasetId": dataset["id"], "versionId": null, "steps": [], "test": test }),
+            )
+        };
+        let bad = run(json!({ "test": "chi_square", "left": "a", "right": "a" })).unwrap_err();
+        assert_eq!(bad["code"], "VALIDATION_FAILED");
+
+        let status = invoke(&app, "statistics_status", json!({})).unwrap();
+        if status["available"] != true {
+            assert!(status["message"].as_str().unwrap().contains("uv"));
+            eprintln!("skipped: uv is not installed");
+            return;
+        }
+        let job = run(test.clone()).unwrap();
+        assert_eq!(job["operation"], "statistics.test");
+        assert_eq!(
+            job["label"],
+            "Normality of quantity on sales_small version 1"
+        );
+        // The first run prepares the Python environment.
+        let job = (0..60)
+            .find_map(|_| {
+                let job = invoke(&app, "job_get", json!({ "jobId": job["id"] })).unwrap();
+                let done = ["completed", "failed"].contains(&job["status"].as_str().unwrap());
+                std::thread::sleep(Duration::from_secs(if done { 0 } else { 5 }));
+                done.then_some(job)
+            })
+            .expect("the statistics job did not finish");
+        // 5 rows are fewer than the 8 that the normality test needs.
+        assert_eq!(job["status"], "failed", "{job}");
+        assert_eq!(job["error_code"], "VALIDATION_FAILED", "{job}");
+
+        let job = run(json!({ "test": "regression", "target": "quantity", "features": ["price"] }))
+            .unwrap();
+        let job = finished(&app, &job);
+        assert_eq!(job["status"], "completed", "{job}");
+        let list = invoke(&app, "analysis_list", json!({ "datasetId": dataset["id"] })).unwrap();
+        assert_eq!(list[0]["id"], job["result_ref"]);
+        assert_eq!(list[0]["title"], "Regression of quantity on price");
+        assert_eq!(list[0]["result"]["table"]["rows"][0][0], "Intercept");
+        let tmp = app
+            .data
+            .path()
+            .join("projects")
+            .join(&*project_id)
+            .join("tmp");
+        assert!(
+            std::fs::read_dir(tmp).unwrap().next().is_none(),
+            "the temporary file stays"
+        );
+        invoke(
+            &app,
+            "analysis_delete",
+            json!({ "analysisId": list[0]["id"] }),
+        )
+        .unwrap();
+        let list = invoke(&app, "analysis_list", json!({ "datasetId": dataset["id"] })).unwrap();
+        assert!(list.as_array().unwrap().is_empty());
     }
 
     #[test]

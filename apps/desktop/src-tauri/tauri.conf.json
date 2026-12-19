@@ -27,6 +27,11 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "resources": {
+      "../../../runtimes/python/worker/worker.py": "worker/worker.py",
+      "../../../runtimes/python/worker/pyproject.toml": "worker/pyproject.toml",
+      "../../../runtimes/python/worker/uv.lock": "worker/uv.lock"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

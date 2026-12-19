@@ -20,10 +20,12 @@ pub enum ErrorCode {
     JobCancelled,
     ValidationFailed,
     InternalError,
+    /// The Python Worker cannot run, for example because `uv` is not installed.
+    WorkerUnavailable,
 }
 
 impl ErrorCode {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::ProjectNotFound,
         Self::DatasetNotFound,
         Self::InvalidFileFormat,
@@ -35,6 +37,7 @@ impl ErrorCode {
         Self::JobCancelled,
         Self::ValidationFailed,
         Self::InternalError,
+        Self::WorkerUnavailable,
     ];
 
     /// Returns the text form, the same text as the serialized code.
@@ -52,6 +55,7 @@ impl ErrorCode {
             Self::JobCancelled => "JOB_CANCELLED",
             Self::ValidationFailed => "VALIDATION_FAILED",
             Self::InternalError => "INTERNAL_ERROR",
+            Self::WorkerUnavailable => "WORKER_UNAVAILABLE",
         }
     }
 

@@ -1,0 +1,16 @@
+[project]
+name = "datara-worker"
+version = "0.1.0"
+description = "Datara Python Worker: statistics tests on Parquet files."
+requires-python = ">=3.11"
+dependencies = ["numpy>=2", "pyarrow>=18", "scipy>=1.14"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+# The app runs worker.py as a script. The worker is not an installed package.
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

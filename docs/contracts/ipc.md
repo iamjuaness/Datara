@@ -41,6 +41,10 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `dashboard_list` | `{ "projectId" }` | `Dashboard[]`, the dashboard changed last first |
 | `dashboard_save` | `{ "input": DashboardInput }` | `Dashboard`. A `null` `id` makes a new dashboard. |
 | `dashboard_delete` | `{ "dashboardId" }` | `null`. The charts of the dashboard stay. |
+| `statistics_status` | none | `{ "available", "version", "message" }`. `available` is false when `uv` is not installed. `message` tells the user what to do. |
+| `statistics_run` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "test": StatTest }` | `Job` with the operation `statistics.test`. The job runs the test in the Python Worker. On success, `result_ref` is the id of the saved analysis. Data that do not fit the test fail the job with `VALIDATION_FAILED`. Without `uv`, the job fails with `WORKER_UNAVAILABLE`. |
+| `analysis_list` | `{ "datasetId" }` | `Analysis[]`, newest first |
+| `analysis_delete` | `{ "analysisId" }` | `null` |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
@@ -112,6 +116,19 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 `Layout` is `{ "items": [{ "chart_id", "wide" }], "filter": { "dataset_id", "column", "condition", "value" } | null }`, with a maximum of 24 items. The filter applies to each chart of `dataset_id`.
 `Dashboard` is `{ "id", "project_id", "name", "layout", "created_at", "updated_at" }`.
 
+`StatTest` is an object with a `test` field (spec 11.14):
+
+| `test` | Fields | Test |
+| --- | --- | --- |
+| `t_test` | `column`, `group` | Welch t-test of a number column in the 2 groups of `group`. |
+| `anova` | `column`, `group` | One-way ANOVA of a number column in 2 to 50 groups. |
+| `chi_square` | `left`, `right` | Chi-square test of independence of 2 columns with 2 to 50 categories each. |
+| `normality` | `column` | Shapiro-Wilk test (5 000 values or fewer) or D'Agostino K² test. 8 or more values. |
+| `regression` | `target`, `features` | Linear regression with an intercept, 1 to 10 number features. Rows with a null are not used. |
+
+`Analysis` is `{ "id", "dataset_id", "version_id", "title", "test", "steps", "result", "created_at" }`.
+`result` is `{ "metrics": [{ "name", "value": number | null }], "table": { "columns", "rows": string[][] } | null, "conclusion" }`. The conclusion uses the level 0.05.
+
 ## Events
 
 The backend sends these events to the webview. Events only update the UI. The `jobs` table keeps the job state.
@@ -145,6 +162,6 @@ At start, the app marks the jobs of the previous run that did not finish as `fai
 
 ## Error codes
 
-`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `VALIDATION_FAILED`, `INTERNAL_ERROR`.
+`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `VALIDATION_FAILED`, `INTERNAL_ERROR`, `WORKER_UNAVAILABLE`.
 
 `VALIDATION_FAILED` means that the user input is not valid. The message tells the user what to correct.

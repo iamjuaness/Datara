@@ -13,14 +13,16 @@ use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
 
 use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
+use datara_infrastructure::python::PythonWorker;
 use datara_storage::sqlite::{
-    SqliteDatasetRepository, SqliteJobRepository, SqliteVisualRepository,
+    SqliteAnalysisRepository, SqliteDatasetRepository, SqliteJobRepository, SqliteVisualRepository,
 };
 
 use crate::commands::datasets::Datasets;
 use crate::commands::imports::Imports;
 use crate::commands::jobs::{EventNotifier, Jobs};
 use crate::commands::projects::Projects;
+use crate::commands::statistics::Statistics;
 use crate::commands::visuals::Visuals;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -61,18 +63,29 @@ pub fn run() {
                 }
             }
             app.manage(jobs);
-            let storage = LocalStorageProvider::new(data_dir);
+            let storage = LocalStorageProvider::new(data_dir.clone());
             app.manage(Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
                 PolarsTabularReader,
             ));
-            app.manage(Datasets::new(
+            let datasets = Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
                 PolarsDatasetReader,
+            );
+            // The worker files are read-only resources. The environment goes to the data folder.
+            let worker = PythonWorker::new(
+                app.path().resource_dir()?.join("worker"),
+                data_dir.join("python").join("worker-env"),
+            );
+            app.manage(Statistics::new(
+                datasets.clone(),
+                worker,
+                SqliteAnalysisRepository::new(pool.clone()),
             ));
+            app.manage(datasets);
             app.manage(Visuals::new(
                 SqliteVisualRepository::new(pool.clone()),
                 storage.clone(),
@@ -109,6 +122,10 @@ pub fn run() {
             commands::visuals::dashboard_save,
             commands::visuals::dashboard_delete,
             commands::visuals::chart_export_png,
+            commands::statistics::statistics_status,
+            commands::statistics::statistics_run,
+            commands::statistics::analysis_list,
+            commands::statistics::analysis_delete,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");

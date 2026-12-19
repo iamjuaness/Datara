@@ -70,6 +70,8 @@ define_id!(
     ChartId,
     /// Identifies a dashboard.
     DashboardId,
+    /// Identifies a saved statistics analysis.
+    AnalysisId,
     /// Identifies a provider.
     ProviderId,
     /// Identifies a data source.

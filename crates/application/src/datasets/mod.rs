@@ -386,6 +386,69 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         result
     }
 
+    /// Checks a recipe on a version before another engine reads the result.
+    /// `None` uses the current version.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a bad recipe, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
+    pub async fn prepare_extract(
+        &self,
+        id: DatasetId,
+        version: Option<DatasetVersionId>,
+        steps: &[Step],
+    ) -> Result<PreparedExtract, DomainError> {
+        transform::validate(steps)?;
+        let (detail, version) = self.version(id, version).await?;
+        let project_id = detail.dataset.project_id;
+        let (steps, inputs) = self.resolve(project_id, steps).await?;
+        Ok(PreparedExtract {
+            project_id,
+            dataset_id: id,
+            dataset_name: detail.dataset.name,
+            version_id: version.id,
+            version_number: version.version_number,
+            source: self
+                .storage
+                .project_root(project_id)
+                .join(version.storage_uri),
+            steps,
+            inputs,
+        })
+    }
+
+    /// Writes the result of the extract and the `extra` steps to `tmp/<name>.parquet` in the
+    /// project folder and returns the path. Remove the file with [`Self::remove_extract`].
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` if a step does not match the schema, or `STORAGE_ERROR`.
+    pub async fn write_extract(
+        &self,
+        extract: &PreparedExtract,
+        extra: &[Step],
+        name: &str,
+    ) -> Result<PathBuf, DomainError> {
+        let target = self
+            .storage
+            .project_root(extract.project_id)
+            .join("tmp")
+            .join(format!("{name}.parquet"));
+        let steps: Vec<Step> = extract.steps.iter().chain(extra).cloned().collect();
+        self.reader
+            .write_version(&extract.source, &steps, &extract.inputs, &target)
+            .await?;
+        Ok(target)
+    }
+
+    /// Removes a file of [`Self::write_extract`]. A failure goes to the log only.
+    pub fn remove_extract(&self, path: &std::path::Path) {
+        if let Err(err) = self.storage.delete_file(path) {
+            let detail = err.detail().unwrap_or_else(|| err.message());
+            tracing::warn!(%detail, "a temporary file could not be removed");
+        }
+    }
+
     /// Returns the datasets of a project, newest first.
     ///
     /// # Errors
@@ -430,6 +493,20 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             .with_detail(detail)
         })
     }
+}
+
+/// The data of a recipe on a version, for another engine. See [`DatasetService::prepare_extract`].
+#[derive(Debug, Clone)]
+pub struct PreparedExtract {
+    pub project_id: ProjectId,
+    pub dataset_id: DatasetId,
+    pub dataset_name: String,
+    pub version_id: DatasetVersionId,
+    pub version_number: u32,
+    source: PathBuf,
+    /// The steps with the version of each other dataset that they read.
+    pub steps: Vec<Step>,
+    inputs: StepInputs,
 }
 
 /// A recipe that [`DatasetService::prepare_recipe`] checked.

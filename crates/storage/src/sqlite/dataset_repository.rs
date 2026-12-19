@@ -386,7 +386,7 @@ fn parse<T: FromStr<Err: std::fmt::Display>>(value: &str) -> Result<T, DomainErr
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use datara_domain::dataset::transform::Step;
     use datara_domain::project::{Project, ProjectName, ProjectRepository};
     use datara_shared::ids::SourceId;
@@ -413,7 +413,7 @@ mod tests {
         }
     }
 
-    fn records(project_id: ProjectId) -> (DataSource, Dataset, DatasetVersion) {
+    pub(crate) fn records(project_id: ProjectId) -> (DataSource, Dataset, DatasetVersion) {
         let now: Timestamp = "2026-12-18T10:00:00Z".parse().unwrap();
         let source = DataSource {
             id: SourceId::new(),
@@ -477,7 +477,7 @@ mod tests {
         assert!(f.datasets.list(f.project.id).await.unwrap().is_empty());
     }
 
-    fn columns() -> Vec<ColumnInfo> {
+    pub(crate) fn columns() -> Vec<ColumnInfo> {
         ["name", "age"]
             .iter()
             .zip(["String", "Int64"])

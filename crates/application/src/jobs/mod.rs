@@ -88,6 +88,14 @@ impl JobContext {
         }
     }
 
+    /// Waits until the user cancels the job. Use it in a `select!` with long work:
+    /// the drop of the other branch stops the work.
+    pub async fn cancelled(&self) {
+        while !self.cancel.requested.load(Ordering::Acquire) {
+            self.cancel.notify.notified().await;
+        }
+    }
+
     /// Sets the progress, from 0 to 1, and the current step.
     pub fn report(&self, progress: f32, message: impl Into<String>) {
         if let Some(sender) = &self.progress {
@@ -304,7 +312,7 @@ impl<J: JobRepository, N: JobNotifier> Inner<J, N> {
     }
 }
 
-fn cancelled_error() -> DomainError {
+pub(crate) fn cancelled_error() -> DomainError {
     DomainError::new(ErrorCode::JobCancelled, "The job was cancelled.")
 }
 

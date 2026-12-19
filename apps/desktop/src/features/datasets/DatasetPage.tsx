@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Card, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
 import { ChartBuilder } from "../charts/ChartBuilder";
+import { StatisticsCard } from "../statistics/StatisticsCard";
 import { JobsCard } from "../jobs/JobsCard";
 import { useDataset, useDeleteDataset, type DatasetDetail, type Step, type Version } from "./api";
 import { DataExplorer } from "./DataExplorer";
@@ -95,6 +96,15 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
 
       <ChartBuilder
         key={shown?.id ?? "current"}
+        projectId={dataset.project_id}
+        datasetId={dataset.id}
+        versionId={shown?.id ?? null}
+        steps={shown ? [] : steps}
+        columns={columns}
+      />
+
+      <StatisticsCard
+        key={`stats-${shown?.id ?? "current"}`}
         projectId={dataset.project_id}
         datasetId={dataset.id}
         versionId={shown?.id ?? null}
