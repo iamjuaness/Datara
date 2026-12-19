@@ -11,6 +11,9 @@ pub const TOP_VALUES: usize = 10;
 /// The number of bins in the histogram of a numeric column.
 pub const HISTOGRAM_BINS: usize = 20;
 
+/// The maximum number of number columns in the correlation matrix.
+pub const MAX_CORRELATION_COLUMNS: usize = 20;
+
 /// The statistics of one dataset version. A version does not change, so its profile stays valid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DatasetProfile {
@@ -19,6 +22,18 @@ pub struct DatasetProfile {
     pub duplicate_rows: u64,
     /// The profiles of the first [`MAX_PROFILE_COLUMNS`] columns, in schema order.
     pub columns: Vec<ColumnProfile>,
+    /// The Pearson correlation of each pair of the first [`MAX_CORRELATION_COLUMNS`] number columns.
+    /// Each pair occurs one time, in schema order.
+    pub correlations: Vec<Correlation>,
+}
+
+/// The Pearson correlation of two number columns, from the rows where both values are finite.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Correlation {
+    pub left: String,
+    pub right: String,
+    /// `None` if a column has no variance or there are fewer than two rows.
+    pub value: Option<f64>,
 }
 
 /// The statistics of one column. Null values are not in the counts of values.

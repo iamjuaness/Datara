@@ -73,7 +73,7 @@ A recipe has a maximum of 50 steps. A bad step gives `VALIDATION_FAILED` with th
 
 `Version` is `{ "id", "version_number", "row_count", "parent_version_id", "steps", "content_hash", "created_at" }`. An imported version has no parent and no steps. A recipe version keeps the recipe that made it from its parent.
 
-`Profile` is `{ "row_count", "duplicate_rows", "columns": ColumnProfile[], "issues": Issue[] }`. `duplicate_rows` counts the rows that are equal to an earlier row in all columns. `columns` has the first 200 columns in file order. `ColumnProfile` has these fields:
+`Profile` is `{ "row_count", "duplicate_rows", "columns": ColumnProfile[], "correlations": Correlation[], "issues": Issue[] }`. `duplicate_rows` counts the rows that are equal to an earlier row in all columns. `columns` has the first 200 columns in file order. `Correlation` is `{ "left", "right", "value" }`: the Pearson correlation of two of the first 20 number columns. It uses the rows where both values are finite. `value` is `null` for a column with no variance. `ColumnProfile` has these fields:
 
 - `name`, `data_type`.
 - `null_count`, and `distinct_count`: the number of different values that are not null.
