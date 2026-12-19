@@ -16,6 +16,7 @@ serde_json.workspace = true
 polars.workspace = true
 rust_xlsxwriter.workspace = true
 sha2.workspace = true
+sqlparser.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "time"] }
 tracing.workspace = true
 

@@ -576,6 +576,22 @@ describe("datasets", () => {
     expect(screen.getByText("Change producto to UPPERCASE")).toBeInTheDocument();
   });
 
+  it("adds a SQL step to the recipe", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const form = within(await screen.findByRole("form", { name: "Add a step" }));
+    await waitFor(() => expect(form.getByLabelText("Column")).toHaveValue("producto"));
+
+    fireEvent.change(form.getByLabelText("Step"), { target: { value: "sql" } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Enter a SQL query.");
+    fireEvent.change(form.getByLabelText("Query"), { target: { value: "SELECT producto\n  FROM data " } });
+    fireEvent.click(form.getByRole("button", { name: "Add step" }));
+    const sql = { op: "sql", query: "SELECT producto\n  FROM data" };
+    await waitFor(() => expect(explorerPage(calls)?.steps).toEqual([sql]));
+    expect(screen.getByText("SQL: SELECT producto FROM data")).toBeInTheDocument();
+  });
+
   it("exports the shown version as a job", async () => {
     const calls = mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}/datasets/${dataset.id}`);

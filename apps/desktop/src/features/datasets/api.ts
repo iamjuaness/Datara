@@ -96,6 +96,7 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("change_case"), column: z.string(), case: z.enum(["lower", "upper"]) }),
   z.object({ op: z.literal("replace"), column: z.string(), from: z.string(), to: z.string().nullable().optional() }),
   z.object({ op: z.literal("remove_outliers"), column: z.string() }),
+  z.object({ op: z.literal("sql"), query: z.string() }),
 ]);
 
 const versionSchema = z.object({

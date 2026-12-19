@@ -40,6 +40,7 @@ const OPS: Record<Op, string> = {
   change_case: "Change case",
   replace: "Replace a value",
   remove_outliers: "Remove outliers",
+  sql: "SQL query",
 };
 
 /**
@@ -197,6 +198,8 @@ function StepForm({
         if (text === "") return "Enter the value to replace.";
         // An empty new value makes the cells null.
         return { op, column: selected, from: text, to: newText === "" ? null : newText };
+      case "sql":
+        return text.trim() ? { op, query: text.trim() } : "Enter a SQL query.";
     }
   }
 
@@ -382,6 +385,26 @@ function StepForm({
               ))}
             </Select>
           </>
+        )}
+
+        {op === "sql" && (
+          <div className="flex w-full flex-col gap-1.5">
+            <label htmlFor="sql-query" className="font-medium">
+              Query
+            </label>
+            <textarea
+              id="sql-query"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={4}
+              spellCheck={false}
+              placeholder="SELECT * FROM data"
+              className="rounded-md border border-border bg-bg px-3 py-2 font-mono text-text placeholder:text-text-muted"
+            />
+            <span className="text-xs text-text-muted">
+              One SELECT query. The table <code>data</code> has the rows of the previous steps.
+            </span>
+          </div>
         )}
 
         <Button type="submit" variant="secondary" disabled={columns.length === 0}>
