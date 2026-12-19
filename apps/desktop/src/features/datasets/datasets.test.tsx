@@ -487,9 +487,14 @@ describe("datasets", () => {
     expect(screen.getByText("2 rows · 2 columns")).toBeInTheDocument();
     const issues = within(screen.getByRole("region", { name: "Quality issues" }));
     expect(issues.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "highprecio: 1 value is null (50.0%).",
-      "mediumproducto: 1 text value starts or ends with white space.",
+      "highprecio: 1 value is null (50.0%).Add to recipe",
+      "mediumproducto: 1 text value starts or ends with white space.Add to recipe",
     ]);
+    // A suggestion adds a step to the recipe. It does not change the data (spec 11.12).
+    fireEvent.click(issues.getByRole("button", { name: "Add to recipe: Fill the nulls of precio with the median" }));
+    fireEvent.click(issues.getByRole("button", { name: "Add to recipe: Remove the white space at the start and end of producto" }));
+    const recipe = within(screen.getByRole("list", { name: "Recipe steps" }));
+    expect(recipe.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByRole("img", { name: "Histogram of precio in 2 bins from 1.5 to 9" })).toBeInTheDocument();
     // A column with few values shows its frequent values and no histogram.
     expect(screen.queryByRole("img", { name: /Histogram of producto/ })).not.toBeInTheDocument();

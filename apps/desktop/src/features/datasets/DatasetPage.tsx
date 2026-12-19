@@ -94,7 +94,12 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
 
       <VersionsCard datasetId={dataset.id} projectId={dataset.project_id} shown={shown?.id ?? null} onOpen={setShown} />
 
-      <ProfileCard key={shown?.id ?? `current-${dataset.version_number}`} dataset={dataset} version={shown} />
+      <ProfileCard
+        key={shown?.id ?? `current-${dataset.version_number}`}
+        dataset={dataset}
+        version={shown}
+        onSuggest={shown ? undefined : (step) => setSteps((current) => [...current, step])}
+      />
 
       <JobsCard projectId={dataset.project_id} />
 
