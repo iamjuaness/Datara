@@ -339,9 +339,52 @@ pub(super) fn apply(
                     .fill_null(lit(false));
                 frame.filter(outlier.not())
             }
+            Step::Sql { query } => sql(frame, query).map_err(invalid)?,
         };
     }
     Ok(frame)
+}
+
+/// Runs the query of a SQL step on the frame, registered as the table `data`.
+fn sql(frame: LazyFrame, query: &str) -> Result<LazyFrame, String> {
+    check_sql(query)?;
+    let mut context = polars::sql::SQLContext::new();
+    context.register("data", frame);
+    context
+        .execute(query)
+        .map_err(|e| format!("the SQL query is not valid: {e}"))
+}
+
+/// Accepts one `SELECT` query that reads only registered tables. Polars SQL has table
+/// functions such as `read_csv('path')` that read any file, so the step refuses them.
+fn check_sql(query: &str) -> Result<(), String> {
+    use sqlparser::ast::{Statement, TableFactor, Visit, Visitor};
+    use std::ops::ControlFlow;
+
+    struct Tables;
+    impl Visitor for Tables {
+        type Break = ();
+        fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> ControlFlow<()> {
+            match factor {
+                TableFactor::Table { args: None, .. }
+                | TableFactor::Derived { .. }
+                | TableFactor::NestedJoin { .. }
+                | TableFactor::UNNEST { .. } => ControlFlow::Continue(()),
+                _ => ControlFlow::Break(()),
+            }
+        }
+    }
+
+    let statements =
+        sqlparser::parser::Parser::parse_sql(&sqlparser::dialect::GenericDialect {}, query)
+            .map_err(|e| format!("the SQL query is not valid: {e}"))?;
+    let [Statement::Query(_)] = statements.as_slice() else {
+        return Err("write one SELECT query.".to_owned());
+    };
+    if statements.visit(&mut Tables).is_break() {
+        return Err("the SQL query can read only the table `data`.".to_owned());
+    }
+    Ok(())
 }
 
 /// Converts the text of a filter value to the type of the column. Returns `None` if it does not
@@ -523,6 +566,30 @@ mod tests {
 
     fn error(steps: &[Step]) -> DomainError {
         apply(sales(), steps, &StepInputs::new()).err().unwrap()
+    }
+
+    #[test]
+    fn sql_reads_the_rows_as_data_and_cannot_read_files() {
+        let sql = |query: &str| Step::Sql {
+            query: query.into(),
+        };
+        let df = run(&[sql(
+            "SELECT product, SUM(quantity) AS total FROM data GROUP BY product ORDER BY total DESC NULLS LAST",
+        )]);
+        assert_eq!(texts(&df, "product")[0].as_deref(), Some("Cocoa"));
+        assert_eq!(df.get_column_names(), ["product", "total"]);
+
+        for query in [
+            "SELECT * FROM read_csv('C:/secret.csv')",
+            "SELECT * FROM data; DROP TABLE data",
+            "CREATE TABLE x AS SELECT * FROM data",
+            "SELECT * FROM missing",
+            "SELEC *",
+        ] {
+            let err = error(&[sql(query)]);
+            assert_eq!(err.code(), ErrorCode::ValidationFailed, "{query}");
+            assert!(err.message().starts_with("Step 1:"), "{query}");
+        }
     }
 
     #[test]

@@ -93,7 +93,13 @@ pub enum Step {
     /// Removes the rows with a finite value outside the IQR fences of a number column:
     /// below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Rows with null, NaN or infinity stay.
     RemoveOutliers { column: String },
+    /// Runs one SQL `SELECT` query on the rows (spec 11.14). The query reads the rows of the
+    /// previous steps as the table `data`. The query cannot read files.
+    Sql { query: String },
 }
+
+/// The maximum number of characters in the query of a SQL step.
+pub const MAX_SQL_CHARS: usize = 20_000;
 
 /// How a fill step finds the new value of the null cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -279,6 +285,14 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
             Step::Join { on, .. } if on.is_empty() => {
                 return Err(invalid(format!(
                     "Step {number}: add one or more key columns."
+                )));
+            }
+            Step::Sql { query } if query.trim().is_empty() => {
+                return Err(invalid(format!("Step {number}: enter a SQL query.")));
+            }
+            Step::Sql { query } if query.chars().count() > MAX_SQL_CHARS => {
+                return Err(invalid(format!(
+                    "Step {number}: the SQL query has more than {MAX_SQL_CHARS} characters."
                 )));
             }
             Step::Aggregate { aggregations, .. } if aggregations.is_empty() => {

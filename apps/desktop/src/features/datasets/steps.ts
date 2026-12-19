@@ -109,6 +109,8 @@ export function describe(step: Step, names?: Map<string, string>): string {
       return `Replace "${step.from}" with ${step.to == null ? "null" : `"${step.to}"`} in ${step.column}`;
     case "remove_outliers":
       return `Remove the rows with outliers in ${step.column}`;
+    case "sql":
+      return `SQL: ${step.query.replace(/\s+/g, " ").trim()}`;
   }
 }
 

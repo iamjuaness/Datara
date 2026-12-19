@@ -22,9 +22,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v7", "serde"] }
 sha2 = "0.11"
+# The same version as polars-sql, so the SQL step parses a query like the engine does.
+sqlparser = { version = "0.62", features = ["visitor"] }
 calamine = "0.40"
 rust_xlsxwriter = "0.106"
-polars = { version = "0.55", default-features = false, features = ["cov", "csv", "dtype-u128", "fmt", "lazy", "mode", "parquet", "regex", "strings", "temporal"] }
+polars = { version = "0.55", default-features = false, features = ["cov", "csv", "dtype-u128", "fmt", "lazy", "mode", "parquet", "regex", "sql", "strings", "temporal"] }
 tempfile = "3"
 thiserror = "2"
 jiff = { version = "1", default-features = false, features = ["std"] }

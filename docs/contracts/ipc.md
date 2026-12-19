@@ -72,6 +72,7 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `change_case` | `column`, `case`: `lower` or `upper` | Changes each text value to lowercase or uppercase. A text column only. |
 | `replace` | `column`, `from`, `to` | Replaces the cells equal to `from` with `to`. A `null` `to` makes the cells null. The values must convert to the column type. |
 | `remove_outliers` | `column` | Removes the rows with a finite value below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Rows with null, NaN or infinity stay. A number column only. |
+| `sql` | `query` | Runs one SELECT query with Polars SQL. The table `data` has the rows of the previous steps. The query cannot use table functions such as `read_csv`. Maximum 20 000 characters. |
 | `union` | `dataset_id`, `version_id` | Adds the rows of another dataset of the same project. The two datasets must have the same column names. The result keeps the column order of this dataset. Different types become a common type. |
 
 `join` and `union` read another dataset. A `null` `version_id` reads its current version. The backend sets the version before it runs, so a saved recipe names the version that it read. An unknown dataset or version gives `DATASET_NOT_FOUND`. A dataset of another project gives `VALIDATION_FAILED`.
