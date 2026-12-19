@@ -24,8 +24,8 @@ pub const EXPORT_OPERATION: &str = "dataset.export";
 /// The job operation of a profile.
 pub const PROFILE_OPERATION: &str = "dataset.profile";
 
-/// The maximum number of rows in one page.
-pub const MAX_PAGE_ROWS: u32 = 500;
+/// The maximum number of rows in one page. A scatter chart reads 5 000 rows (spec 11.13).
+pub const MAX_PAGE_ROWS: u32 = 5_000;
 
 /// The maximum number of columns in one page. Wider datasets show their first columns.
 pub const MAX_PAGE_COLUMNS: usize = 200;
