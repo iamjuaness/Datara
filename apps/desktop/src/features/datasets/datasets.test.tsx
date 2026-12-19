@@ -1,8 +1,17 @@
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderApp } from "../../test/render-app";
+
+// jsdom has no canvas. The fake chart shows its option as text.
+vi.mock("../charts/EChart", () => ({
+  EChart: ({ option, label }: { option: object; label: string }) => (
+    <pre role="img" aria-label={label}>
+      {JSON.stringify(option)}
+    </pre>
+  ),
+}));
 
 const project = {
   id: "019b2c4e-0000-7000-8000-000000000001",
@@ -128,6 +137,11 @@ const savedProfile = {
     },
   ],
 };
+
+/** The last page that the Data card asked for. The Chart card sorts by `count`, so its requests do not count. */
+function explorerPage(calls: { cmd: string; args: Args }[]) {
+  return calls.filter((c) => c.cmd === "dataset_preview" && c.args.page?.sortColumn !== "count").pop()?.args.page;
+}
 
 type Args = {
   jobId?: string;
@@ -293,10 +307,19 @@ describe("datasets", () => {
     expect(window.location.hash).toBe(`#/projects/${project.id}`);
   });
 
+  it("draws a chart of the current version from an aggregate", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const chart = await screen.findByRole("img", { name: "Bar chart of producto" });
+    const request = calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+    expect(request?.steps).toEqual([{ op: "aggregate", by: ["producto"], aggregations: [{ function: "count" }] }]);
+    expect(chart).toHaveTextContent('"data":["Café","Té"]');
+  });
+
   it("explores rows with paging, sort and search", async () => {
     const calls = mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
-    const lastPage = () => calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+    const lastPage = () => explorerPage(calls);
 
     expect(await screen.findByText("Rows 1–50 of 120")).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Rows of ventas" })).toHaveTextContent("null");
@@ -319,7 +342,7 @@ describe("datasets", () => {
   it("lists the versions with their recipe and opens an older version", async () => {
     const calls = mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
-    const lastPage = () => calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+    const lastPage = () => explorerPage(calls);
 
     const card = within((await screen.findByText("Versions")).closest("section") ?? document.body);
     expect(await card.findByText("Version 2")).toBeInTheDocument();
@@ -339,7 +362,7 @@ describe("datasets", () => {
   it("builds a recipe with a live preview and applies it as a job", async () => {
     const calls = mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
-    const lastPage = () => calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+    const lastPage = () => explorerPage(calls);
     const form = within(await screen.findByRole("form", { name: "Add a step" }));
     await waitFor(() => expect(form.getByLabelText("Column")).toHaveValue("producto"));
 
@@ -423,7 +446,7 @@ describe("datasets", () => {
   it("adds cleaning steps to the recipe", async () => {
     const calls = mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
-    const lastPage = () => calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page;
+    const lastPage = () => explorerPage(calls);
     const form = within(await screen.findByRole("form", { name: "Add a step" }));
     await waitFor(() => expect(form.getByLabelText("Column")).toHaveValue("producto"));
 
