@@ -27,7 +27,7 @@ describe("chartOption", () => {
       text: "#fff",
       accent: "#00f",
     });
-    expect("xAxis" in option && option.xAxis.data).toEqual(["a", "(null)"]);
+    expect((option as { xAxis: { data: string[] } }).xAxis.data).toEqual(["a", "(null)"]);
     expect(option.series[0]).toEqual({ type: "bar", data: [2, 1] });
   });
 });
