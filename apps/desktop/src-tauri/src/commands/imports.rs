@@ -1166,6 +1166,34 @@ mod tests {
         assert_eq!(page["total_rows"], 997);
         assert!(time.as_secs_f64() < 1.0, "aggregate preview took {time:?}");
 
+        // Stage 4 (spec 11.13, criterion 6): the data of a chart. A bar chart sorts an aggregate,
+        // and a scatter chart reads 5 000 rows of two columns.
+        let chart = |steps: Value, limit: u64, sort: Value| {
+            let start = Instant::now();
+            invoke(
+                &app,
+                "dataset_preview",
+                json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": limit,
+                    "sortColumn": sort, "sortDescending": true, "steps": steps } }),
+            )
+            .unwrap();
+            start.elapsed()
+        };
+        let time = chart(
+            json!([{ "op": "aggregate", "by": ["product"], "aggregations": [{ "function": "sum", "column": "price" }] }]),
+            50,
+            json!("price_sum"),
+        );
+        println!("bar chart data: {time:?}");
+        assert!(time.as_secs_f64() < 1.0, "bar chart data took {time:?}");
+        let time = chart(
+            json!([{ "op": "select", "columns": ["price", "quantity"] }]),
+            5000,
+            Value::Null,
+        );
+        println!("scatter chart data: {time:?}");
+        assert!(time.as_secs_f64() < 1.0, "scatter chart data took {time:?}");
+
         let start = Instant::now();
         let filter =
             json!([{ "op": "filter", "column": "quantity", "condition": "less", "value": "5" }]);
