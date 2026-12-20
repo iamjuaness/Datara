@@ -46,8 +46,8 @@ impl DatasetRepository for SqliteDatasetRepository {
         let mut tx = self.pool.begin().await.map_err(|e| storage_error(&e))?;
         sqlx::query(
             "INSERT INTO data_sources \
-             (id, project_id, source_type, original_name, original_path, content_hash, imported_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+             (id, project_id, source_type, original_name, original_path, content_hash, imported_at, read_options) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(source.id.to_string())
         .bind(source.project_id.to_string())
@@ -56,6 +56,14 @@ impl DatasetRepository for SqliteDatasetRepository {
         .bind(&source.original_path)
         .bind(&source.content_hash)
         .bind(format_timestamp(source.imported_at))
+        .bind(
+            source
+                .read_options
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|e| storage_error(&e))?,
+        )
         .execute(&mut *tx)
         .await
         .map_err(|e| storage_error(&e))?;
@@ -245,7 +253,7 @@ impl SqliteDatasetRepository {
     async fn source(&self, dataset: &Dataset) -> Result<DataSource, DomainError> {
         let row = sqlx::query(
             "SELECT id, project_id, source_type, original_name, original_path, content_hash, \
-             imported_at FROM data_sources WHERE id = ?",
+             imported_at, read_options FROM data_sources WHERE id = ?",
         )
         .bind(dataset.source_id.to_string())
         .fetch_one(&self.pool)
@@ -269,6 +277,9 @@ impl SqliteDatasetRepository {
             original_path: optional("original_path")?,
             content_hash: optional("content_hash")?,
             imported_at: parse_timestamp(&text("imported_at")?)?,
+            read_options: optional("read_options")?
+                .map(|json| serde_json::from_str(&json).map_err(|e| storage_error(&e)))
+                .transpose()?,
         })
     }
 
@@ -423,6 +434,9 @@ pub(crate) mod tests {
             original_path: Some("C:/data/sales.csv".into()),
             content_hash: Some("sha256:aa".into()),
             imported_at: now,
+            read_options: Some(datara_domain::import::ReadOptions::Csv(
+                datara_domain::import::CsvOptions::default(),
+            )),
         };
         let dataset_id = DatasetId::new();
         let version = DatasetVersion {

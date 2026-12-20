@@ -28,6 +28,9 @@ pub struct DashboardInput {
 }
 
 /// The first bytes of each PNG file.
+/// The largest report. The charts are PNG images in the file.
+const MAX_REPORT_BYTES: usize = 50 * 1024 * 1024;
+
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// Runs the chart and dashboard use cases on a [`VisualRepository`] and a [`StorageProvider`].
@@ -70,6 +73,32 @@ impl<R: VisualRepository, S: StorageProvider> VisualService<R, S> {
             ));
         }
         self.storage.write_atomic(target, bytes)
+    }
+
+    /// Writes an HTML report to a file that the user selected (spec 11.18). An existing file is
+    /// replaced only when the write succeeds.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a path that is not a full `.html` path, or a text that is not an
+    /// HTML document or is too large. A storage error code if the write fails.
+    pub fn write_report(&self, target: &Path, html: &str) -> Result<(), DomainError> {
+        let is_html = target
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("html"));
+        if !target.is_absolute() || !is_html {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Select a full file path that ends with .html.",
+            ));
+        }
+        if !html.starts_with("<!DOCTYPE html>") || html.len() > MAX_REPORT_BYTES {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "The report is not an HTML document of 50 MB or less.",
+            ));
+        }
+        self.storage.write_atomic(target, html.as_bytes())
     }
 
     /// Returns the charts of a project, the chart changed last first.

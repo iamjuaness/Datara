@@ -159,6 +159,7 @@ where
             original_path: Some(request.path.display().to_string()),
             content_hash: None,
             imported_at: crate::now(),
+            read_options: Some(request.options.clone()),
         };
         let dataset_id = DatasetId::new();
         let dataset_dir = self
@@ -231,6 +232,32 @@ where
             .register(&source, &dataset, &version, &summary.columns)
             .await?;
         Ok(dataset)
+    }
+
+    /// Reads the source file of a dataset again, with its import options, into `target`.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` if the source has no file or no options, `IMPORT_FAILED`, or a
+    /// storage error code.
+    pub async fn read_again(&self, source: &DataSource, target: &Path) -> Result<(), DomainError> {
+        let (Some(path), Some(options)) = (&source.original_path, &source.read_options) else {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Datara does not know how to read this source again. Import the file again.",
+            ));
+        };
+        let path = Path::new(path);
+        if !path.is_file() {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                format!("The source file {} is not there.", path.display()),
+            ));
+        }
+        self.reader
+            .to_parquet(path, options, target)
+            .await
+            .map(|_| ())
     }
 
     /// Calculates a file hash on a blocking thread.

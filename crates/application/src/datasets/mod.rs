@@ -339,7 +339,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         } = request;
         let root = self.storage.project_root(detail.dataset.project_id);
         let source = root.join(&detail.version.storage_uri);
-        let parent = detail.version.id;
+        let parent = Some(detail.version.id);
         self.save_version(
             &detail,
             parent,
@@ -361,7 +361,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     async fn save_version(
         &self,
         detail: &DatasetDetail,
-        parent: DatasetVersionId,
+        parent: Option<DatasetVersionId>,
         source: &std::path::Path,
         apply: &[Step],
         inputs: &StepInputs,
@@ -401,7 +401,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
                 content_hash: crate::hash(&self.storage, &target).await?,
                 storage_uri,
                 row_count: Some(summary.row_count),
-                parent_version_id: Some(parent),
+                parent_version_id: parent,
                 steps: recorded,
                 created_at: crate::now(),
             };
@@ -507,7 +507,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         let detail = self.get(extract.dataset_id).await?;
         self.save_version(
             &detail,
-            extract.version_id,
+            Some(extract.version_id),
             file,
             &[],
             &StepInputs::new(),
@@ -515,6 +515,47 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             job,
         )
         .await
+    }
+
+    /// Applies the recipe of the current version to a new read of the source file, and saves the
+    /// result as the new current version (spec 11.18). The new version has no parent: its steps
+    /// apply to the source file.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` if a step does not fit the new data,
+    /// `JOB_CANCELLED`, or a storage error code.
+    pub async fn save_refresh(
+        &self,
+        dataset_id: DatasetId,
+        file: &std::path::Path,
+        job: &JobContext,
+    ) -> Result<DatasetVersion, DomainError>
+    where
+        S: Clone + 'static,
+    {
+        let detail = self.get(dataset_id).await?;
+        let versions = self.datasets.versions(dataset_id).await?;
+        // Walk from the current version to the first version without a parent.
+        let mut chain = Vec::new();
+        let mut next = Some(detail.version.id);
+        while let Some(id) = next {
+            if chain.len() > versions.len() {
+                return Err(DomainError::new(
+                    ErrorCode::StorageError,
+                    "The versions have a loop.",
+                ));
+            }
+            let version = versions.iter().find(|v| v.id == id).ok_or_else(|| {
+                DomainError::new(ErrorCode::StorageError, "A parent version is missing.")
+            })?;
+            chain.push(version.steps.clone());
+            next = version.parent_version_id;
+        }
+        let lineage: Vec<Step> = chain.into_iter().rev().flatten().collect();
+        let (steps, inputs) = self.resolve(detail.dataset.project_id, &lineage).await?;
+        self.save_version(&detail, None, file, &steps, &inputs, steps.clone(), job)
+            .await
     }
 
     /// Returns the datasets of a project, newest first.

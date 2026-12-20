@@ -1,12 +1,24 @@
-import { ArrowDown, ArrowLeft, ArrowUp, Trash2 } from "lucide-react";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import * as echarts from "echarts/core";
+import { ArrowDown, ArrowLeft, ArrowUp, FileDown, Trash2 } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Card, TextField } from "../../components/ui";
 import { useDatasets } from "../datasets/api";
 import { CONDITIONS, needsValue, type Condition } from "../datasets/steps";
-import { useCharts, useDashboards, useDeleteDashboard, useSaveDashboard, type Chart, type Dashboard, type Layout } from "./api";
+import {
+  useCharts,
+  useDashboards,
+  useDeleteDashboard,
+  useSaveDashboard,
+  useSaveReport,
+  type Chart,
+  type Dashboard,
+  type Layout,
+} from "./api";
 import { ChartView } from "./ChartView";
 import { dashboardSteps, moveItem } from "./dashboard";
+import { reportHtml, type ReportChart } from "./report";
 
 const SELECT = "h-9 rounded-md border border-border bg-bg px-2";
 
@@ -48,11 +60,39 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const free = (charts.data ?? []).filter((c) => !layout.items.some((i) => i.chart_id === c.id));
 
   const update = (next: Layout) => save.mutate({ id: dashboard.id, projectId, name: dashboard.name, layout: next });
+  const report = useSaveReport();
+
+  /** Saves the charts as they are on the screen, with the filter, as one HTML file. */
+  async function exportReport() {
+    const background = getComputedStyle(document.documentElement).getPropertyValue("--color-surface").trim();
+    const shown: ReportChart[] = [];
+    document.querySelectorAll<HTMLElement>('[aria-label="Dashboard charts"] > li').forEach((item) => {
+      const element = item.querySelector<HTMLElement>('[role="img"]');
+      const chart = element && echarts.getInstanceByDom(element);
+      if (chart)
+        shown.push({
+          name: item.getAttribute("aria-label") ?? "",
+          image: chart.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: background || "#161a20" }),
+        });
+    });
+    const filter = layout.filter;
+    const notes = filter ? [`Filter: ${filter.column} ${filter.condition} ${filter.value ?? ""}`.trim()] : [];
+    const path = await saveDialog({
+      defaultPath: `${dashboard.name}.html`,
+      filters: [{ name: "HTML report", extensions: ["html"] }],
+    });
+    if (path) report.mutate({ path, html: reportHtml(dashboard.name, notes, shown, new Date()) });
+  }
 
   return (
     <>
       <header className="flex items-start justify-between gap-4">
         <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight">{dashboard.name}</h1>
+        <div className="flex gap-2">
+        <Button variant="secondary" disabled={report.isPending || layout.items.length === 0} onClick={() => void exportReport()}>
+          <FileDown size={14} aria-hidden />
+          Export report
+        </Button>
         <Button
           variant="secondary"
           disabled={remove.isPending}
@@ -61,7 +101,18 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           <Trash2 size={14} aria-hidden />
           Delete
         </Button>
+        </div>
       </header>
+      {report.isSuccess && (
+        <p role="status" className="text-text-muted">
+          Saved the report.
+        </p>
+      )}
+      {report.error && (
+        <p role="alert" className="text-danger-text">
+          {report.error.message}
+        </p>
+      )}
 
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1.5 font-medium">
