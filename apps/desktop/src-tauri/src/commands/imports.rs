@@ -1282,6 +1282,32 @@ mod tests {
         );
         println!("scatter chart data: {time:?}");
         assert!(time.as_secs_f64() < 1.0, "scatter chart data took {time:?}");
+        let sql = "SELECT product, SUM(price) AS total FROM data GROUP BY product";
+        let time = chart(json!([{ "op": "sql", "query": sql }]), 50, Value::Null);
+        println!("SQL step preview: {time:?}");
+        assert!(time.as_secs_f64() < 1.0, "the SQL step took {time:?}");
+
+        if invoke(&app, "statistics_status", json!({})).unwrap()["available"] == true {
+            let start = Instant::now();
+            let test = json!({ "test": "regression", "target": "price", "features": ["quantity"] });
+            let job = invoke(
+                &app,
+                "statistics_run",
+                json!({ "datasetId": dataset["id"], "versionId": null, "steps": [], "test": test }),
+            )
+            .unwrap();
+            let done = (0..600).find_map(|_| {
+                let job = invoke(&app, "job_get", json!({ "jobId": job["id"] })).unwrap();
+                let done = ["completed", "failed"].contains(&job["status"].as_str().unwrap());
+                std::thread::sleep(Duration::from_millis(if done { 0 } else { 100 }));
+                done.then_some(job)
+            });
+            assert_eq!(done.unwrap()["status"], "completed");
+            println!(
+                "regression of 1 000 000 rows (with uv sync): {:?}",
+                start.elapsed()
+            );
+        }
 
         let start = Instant::now();
         let filter =
