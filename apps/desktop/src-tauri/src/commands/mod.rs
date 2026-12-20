@@ -1,5 +1,6 @@
 //! Tauri commands. Each command is a thin adapter over a use case.
 
+pub mod ai;
 pub mod app;
 pub mod datasets;
 pub mod imports;

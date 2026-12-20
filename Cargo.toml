@@ -20,6 +20,10 @@ datara-infrastructure = { path = "crates/infrastructure" }
 # External crates. Add a crate here only when code uses it.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# The official Anthropic SDK, in beta: a minor release can change its interface.
+anthropic = { version = "0.3", features = ["schemars"] }
+schemars = "1"
+keyring = "4"
 uuid = { version = "1", features = ["v7", "serde"] }
 sha2 = "0.11"
 # The same version as polars-sql, so the SQL step parses a query like the engine does.

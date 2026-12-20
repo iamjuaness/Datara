@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Card, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
 import { ChartBuilder } from "../charts/ChartBuilder";
+import { AiAnalystCard } from "../ai/AiAnalystCard";
 import { ModelsCard } from "../models/ModelsCard";
 import { StatisticsCard } from "../statistics/StatisticsCard";
 import { JobsCard } from "../jobs/JobsCard";
@@ -102,6 +103,13 @@ function DatasetView({ dataset }: { dataset: DatasetDetail }) {
         versionId={shown?.id ?? null}
         steps={shown ? [] : steps}
         columns={columns}
+      />
+
+      <AiAnalystCard
+        datasetId={dataset.id}
+        versionId={shown?.id ?? null}
+        steps={shown ? [] : steps}
+        onUseSql={shown ? undefined : (query) => setSteps((current) => [...current, { op: "sql", query }])}
       />
 
       <StatisticsCard

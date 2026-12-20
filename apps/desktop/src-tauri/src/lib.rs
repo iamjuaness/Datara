@@ -87,6 +87,7 @@ pub fn run() {
                 worker.clone(),
                 SqliteAnalysisRepository::new(pool.clone()),
             ));
+            app.manage(commands::ai::service(datasets.clone()));
             app.manage(Models::new(
                 datasets.clone(),
                 worker,
@@ -137,6 +138,10 @@ pub fn run() {
             commands::models::model_list,
             commands::models::model_delete,
             commands::models::model_predict,
+            commands::ai::ai_status,
+            commands::ai::ai_set_key,
+            commands::ai::ai_delete_key,
+            commands::ai::ai_ask,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");

@@ -16,6 +16,7 @@ export const errorCodeSchema = z.enum([
   "VALIDATION_FAILED",
   "INTERNAL_ERROR",
   "WORKER_UNAVAILABLE",
+  "AI_PROVIDER_ERROR",
 ]);
 
 export type ErrorCode = z.infer<typeof errorCodeSchema>;

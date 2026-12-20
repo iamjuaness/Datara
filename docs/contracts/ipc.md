@@ -48,6 +48,10 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `model_train` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "name", "spec": ModelSpec }` | `Job` with the operation `model.train`. On success, `result_ref` is the id of the saved model. |
 | `model_list` | `{ "projectId" }` | `Model[]`, newest first |
 | `model_delete` | `{ "modelId" }` | `null`. Also deletes the model file. |
+| `ai_status` | none | `{ "has_key", "models": string[] }`. It never returns the key. The first model is the default. |
+| `ai_set_key` | `{ "key" }` | `null`. Stores the Anthropic API key in the credential store of the operating system. A key with spaces gives `VALIDATION_FAILED`. |
+| `ai_delete_key` | none | `null` |
+| `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. Without a key, it gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
 | `model_predict` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[] }` | `Job` with the operation `model.predict`. The job adds the column `prediction` and saves the result as the new current version. On success, `result_ref` is the id of the new version. A dataset without the model features fails the job with `VALIDATION_FAILED`. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
@@ -171,6 +175,6 @@ At start, the app marks the jobs of the previous run that did not finish as `fai
 
 ## Error codes
 
-`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `VALIDATION_FAILED`, `INTERNAL_ERROR`, `WORKER_UNAVAILABLE`.
+`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `VALIDATION_FAILED`, `INTERNAL_ERROR`, `WORKER_UNAVAILABLE`, `AI_PROVIDER_ERROR`.
 
 `VALIDATION_FAILED` means that the user input is not valid. The message tells the user what to correct.

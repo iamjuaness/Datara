@@ -2006,6 +2006,39 @@ Objetivo: pronosticar series de tiempo y entrenar modelos que predicen una colum
 6\. Rechazar una predicción si faltan columnas del modelo.\
 7\. Pruebas de integración de cada operación.
 
+\## \*\*11.16. Etapa 7 — AI Data Analyst\*\*
+
+Objetivo: responder preguntas sobre un dataset con un modelo de IA y proponer una consulta SQL que el usuario revisa.
+
+\*\*Alcance\*\*
+
+\- Proveedor: Anthropic, con el SDK oficial de Rust (\`anthropic\`). Modelos: \`claude-opus-5-5\` (por defecto), \`claude-sonnet-5-5\` y \`claude-haiku-5-5\`.\
+\- La clave de API se guarda en el almacén de credenciales del sistema operativo (crate \`keyring\`). La clave nunca va al frontend.\
+\- El analista recibe un resumen: columnas y tipos después de la receta, número de filas y estadísticas del perfil. Nunca recibe las filas.\
+\- La respuesta tiene un texto y una consulta SQL opcional. El usuario agrega la consulta a la receta como un paso SQL (sección 11.14).
+
+\*\*Fuera de alcance\*\*
+
+\- Otros proveedores (OpenAI, modelos locales). El puerto \`AiAnalyst\` permite agregarlos después.\
+\- Conversaciones de varios turnos y agentes que ejecutan consultas solos.\
+\- Enviar filas al proveedor.
+
+\*\*Reglas\*\*
+
+\- La tarjeta dice qué datos salen de la app antes de la primera pregunta.\
+\- Las estadísticas del perfil van solo sin receta, porque describen la versión guardada.\
+\- La salida usa structured outputs. Con Opus y Sonnet, la petición usa \`fallbacks: "default"\` (beta \`server-side-fallback-2026-07-01\`).\
+\- La consulta propuesta pasa por la misma validación que un paso SQL del usuario: no puede leer archivos.\
+\- Los errores del proveedor usan el código \`AI_PROVIDER_ERROR\`. Los registros nunca tienen la clave.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Guardar, usar y borrar una clave de API sin que el frontend la reciba.\
+2\. Preguntar sobre una versión con receta y recibir una respuesta.\
+3\. Agregar la consulta propuesta a la receta y ver su resultado en la vista previa.\
+4\. Comprobar con una prueba que el contexto enviado no tiene filas.\
+5\. Mostrar un mensaje claro para una clave incorrecta o sin conexión.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
@@ -2148,6 +2181,15 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S6.3   \| Predicción                 \| Versión nueva con la columna \`prediction\`    \|\
 \| S6.4   \| UI de modelos              \| Tarjeta Models en el dataset                \|\
 \| S6.5   \| Integración completa       \| Flujo end-to-end y v0.6.0-alpha.1           \|
+
+\## \*\*12.9. Etapa 7 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades                \| Entregable                                  \|\
+\| ------ \| -------------------------- \| ------------------------------------------- \|\
+\| S7.1   \| Clave de API               \| Almacén de credenciales y \`ai_status\`       \|\
+\| S7.2   \| Contexto y proveedor       \| Resumen sin filas y adaptador de Claude     \|\
+\| S7.3   \| UI del analista            \| Tarjeta AI Analyst y paso SQL               \|\
+\| S7.4   \| Integración completa       \| Pruebas y v0.7.0-alpha.1                    \|
 
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 

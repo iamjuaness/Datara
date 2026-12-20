@@ -11,6 +11,7 @@ publish.workspace = true
 datara-domain.workspace = true
 datara-shared.workspace = true
 jiff.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 

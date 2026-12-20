@@ -199,6 +199,9 @@ mod tests {
                 worker(),
                 datara_storage::sqlite::SqliteAnalysisRepository::new(pool.clone()),
             ))
+            .manage(crate::commands::ai::service(datasets_service(
+                &pool, &storage,
+            )))
             .manage(Models::new(
                 datasets_service(&pool, &storage),
                 worker(),
@@ -230,7 +233,11 @@ mod tests {
                 models::model_train,
                 models::model_list,
                 models::model_delete,
-                models::model_predict
+                models::model_predict,
+                crate::commands::ai::ai_status,
+                crate::commands::ai::ai_set_key,
+                crate::commands::ai::ai_delete_key,
+                crate::commands::ai::ai_ask
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -1049,6 +1056,54 @@ mod tests {
                 done.then_some(job)
             })
             .expect("the worker job did not finish")
+    }
+
+    #[test]
+    fn the_ai_analyst_gets_a_summary_without_rows() {
+        let app = app();
+        let project_id = create_project(&app);
+        let path = app.data.path().join("secret.csv");
+        fs::write(&path, "client,amount\nAlice Private,10\nBob Private,20\n").unwrap();
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &path, csv);
+        let ask = |model: &str| {
+            invoke(
+                &app,
+                "ai_ask",
+                json!({ "datasetId": dataset["id"], "versionId": null, "steps": [{ "op": "drop_nulls", "columns": [] }], "model": model, "question": " Total? " }),
+            )
+        };
+        let status = invoke(&app, "ai_status", json!({})).unwrap();
+        assert_eq!(status["has_key"], false);
+        assert_eq!(status["models"][0], "claude-opus-5-5");
+        assert_eq!(
+            ask("claude-opus-5-5").unwrap_err()["code"],
+            "VALIDATION_FAILED"
+        );
+        assert_eq!(
+            invoke(&app, "ai_set_key", json!({ "key": "bad key" })).unwrap_err()["code"],
+            "VALIDATION_FAILED"
+        );
+
+        invoke(&app, "ai_set_key", json!({ "key": " sk-ant-test " })).unwrap();
+        assert_eq!(
+            invoke(&app, "ai_status", json!({})).unwrap()["has_key"],
+            true
+        );
+        assert_eq!(ask("gpt-5").unwrap_err()["code"], "VALIDATION_FAILED");
+        let answer = ask("claude-opus-5-5").unwrap();
+        let context: Value = serde_json::from_str(answer["answer"].as_str().unwrap()).unwrap();
+        assert_eq!(context["rows"], 2);
+        assert_eq!(context["columns"][0]["name"], "client");
+        assert!(!answer["answer"].as_str().unwrap().contains("Private"));
+        assert!(answer["sql"].as_str().unwrap().starts_with("SELECT"));
+
+        invoke(&app, "ai_delete_key", json!({})).unwrap();
+        assert_eq!(
+            invoke(&app, "ai_status", json!({})).unwrap()["has_key"],
+            false
+        );
     }
 
     #[test]
