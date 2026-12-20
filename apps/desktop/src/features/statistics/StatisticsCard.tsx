@@ -16,6 +16,7 @@ const TESTS: Record<Kind, string> = {
   normality: "Normality of a column",
   regression: "Linear regression",
   forecast: "Forecast of a time series",
+  discover: "Opportunities: find patterns in a measure",
 };
 
 const MAX_FEATURES = 10;
@@ -48,6 +49,7 @@ export function StatisticsCard({
   const [second, setSecond] = useState("");
   const [features, setFeatures] = useState<string[]>([]);
   const [horizon, setHorizon] = useState("12");
+  const [date, setDate] = useState("");
   const [error, setError] = useState<string | null>(null);
   // A column that the recipe removed falls back to the first or the second column.
   const a = columns.includes(first) ? first : (columns[0] ?? "");
@@ -73,6 +75,12 @@ export function StatisticsCard({
         if (!Number.isInteger(periods) || periods < 1 || periods > MAX_HORIZON)
           return `Enter a horizon from 1 to ${MAX_HORIZON} periods.`;
         return { test: kind, date: a, value: b, horizon: periods };
+      }
+      case "discover": {
+        const chosenDate = columns.includes(date) && date !== a ? date : null;
+        const chosen = columns.filter((c) => features.includes(c) && c !== a && c !== chosenDate);
+        if (chosen.length === 0 || chosen.length > MAX_FEATURES) return `Select from 1 to ${MAX_FEATURES} dimensions.`;
+        return { test: kind, measure: a, dimensions: chosen, date: chosenDate };
       }
     }
   }
@@ -139,6 +147,21 @@ export function StatisticsCard({
               )}
               {kind === "normality" && columnSelect("Column", a, setFirst)}
               {kind === "regression" && columnSelect("Target", a, setFirst)}
+              {kind === "discover" && (
+                <>
+                  {columnSelect("Measure", a, setFirst)}
+                  <Select label="Date column" value={date} onChange={setDate}>
+                    <option value="">None</option>
+                    {columns
+                      .filter((c) => c !== a)
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                  </Select>
+                </>
+              )}
               {kind === "forecast" && (
                 <>
                   {columnSelect("Date column", a, setFirst)}
@@ -159,11 +182,11 @@ export function StatisticsCard({
                 Run test
               </Button>
             </div>
-            {kind === "regression" && (
+            {(kind === "regression" || kind === "discover") && (
               <fieldset className="flex flex-wrap gap-3">
-                <legend className="mb-1 font-medium">Features</legend>
+                <legend className="mb-1 font-medium">{kind === "regression" ? "Features" : "Dimensions"}</legend>
                 {columns
-                  .filter((c) => c !== a)
+                  .filter((c) => c !== a && (kind !== "discover" || c !== date))
                   .map((c) => (
                     <label key={c} className="flex items-center gap-1.5">
                       <input

@@ -585,6 +585,28 @@ describe("datasets", () => {
     await waitFor(() => expect(screen.queryByRole("list", { name: "Analyses" })).not.toBeInTheDocument());
   });
 
+  it("runs an opportunity discovery with dimensions", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const form = within(await screen.findByRole("form", { name: "Run a test" }));
+    await waitFor(() => expect(form.getByLabelText("Test")).toBeInTheDocument());
+    fireEvent.change(form.getByLabelText("Test"), { target: { value: "discover" } });
+    fireEvent.change(form.getByLabelText("Measure"), { target: { value: "precio" } });
+    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Select from 1 to 10 dimensions.");
+
+    fireEvent.click(form.getByLabelText("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "statistics_run")?.args).toEqual({
+        datasetId: dataset.id,
+        versionId: null,
+        steps: [],
+        test: { test: "discover", measure: "precio", dimensions: ["producto"], date: null },
+      }),
+    );
+  });
+
   it("asks the AI Analyst and adds its SQL to the recipe", async () => {
     const calls = mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}/datasets/${dataset.id}`);

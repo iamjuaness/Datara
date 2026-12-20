@@ -13,6 +13,9 @@ use crate::error::{DomainError, ErrorCode};
 /// The maximum number of features of a regression.
 pub const MAX_FEATURES: usize = 10;
 
+/// The maximum number of dimensions of a discovery.
+pub const MAX_DIMENSIONS: usize = 10;
+
 /// The maximum number of periods of a forecast.
 pub const MAX_HORIZON: u32 = 365;
 
@@ -39,6 +42,13 @@ pub enum StatTest {
         value: String,
         horizon: u32,
     },
+    /// Ranks the patterns of `measure` by its dimensions and, with a date column, by month (spec 11.17).
+    Discover {
+        measure: String,
+        dimensions: Vec<String>,
+        #[serde(default)]
+        date: Option<String>,
+    },
 }
 
 impl StatTest {
@@ -51,6 +61,15 @@ impl StatTest {
             }
             Self::ChiSquare { left, right } => vec![left.clone(), right.clone()],
             Self::Forecast { date, value, .. } => vec![date.clone(), value.clone()],
+            Self::Discover {
+                measure,
+                dimensions,
+                date,
+            } => std::iter::once(measure)
+                .chain(dimensions)
+                .chain(date)
+                .cloned()
+                .collect(),
             Self::Normality { column } => vec![column.clone()],
             Self::Regression { target, features } => {
                 std::iter::once(target).chain(features).cloned().collect()
@@ -74,6 +93,7 @@ impl StatTest {
                 value,
                 horizon,
             } => format!("Forecast of {value} by {date}, {horizon} periods"),
+            Self::Discover { measure, .. } => format!("Opportunities in {measure}"),
             Self::Regression { target, features } => {
                 format!("Regression of {target} on {}", features.join(", "))
             }
@@ -99,6 +119,18 @@ impl StatTest {
             Self::Forecast { date, value, .. } if date == value => Err(invalid(
                 "Select a value column that is not the date column.",
             )),
+            Self::Discover { dimensions, .. }
+                if dimensions.is_empty() || dimensions.len() > MAX_DIMENSIONS =>
+            {
+                Err(invalid(&format!(
+                    "Select from 1 to {MAX_DIMENSIONS} dimensions."
+                )))
+            }
+            Self::Discover {
+                dimensions, date, ..
+            } if self.columns().len() != 1 + dimensions.len() + usize::from(date.is_some()) => Err(
+                invalid("Select different columns for the measure, the dimensions and the date."),
+            ),
             Self::Forecast { horizon, .. } if !(1..=MAX_HORIZON).contains(horizon) => Err(invalid(
                 &format!("Enter a horizon from 1 to {MAX_HORIZON} periods."),
             )),
@@ -274,6 +306,9 @@ mod tests {
             forecast("d", "d", 12),
             forecast("d", "v", 0),
             forecast("d", "v", MAX_HORIZON + 1),
+            discover("m", &[], None),
+            discover("m", &["m"], None),
+            discover("m", &["r"], Some("r")),
         ];
         for test in bad {
             assert_eq!(
@@ -283,6 +318,13 @@ mod tests {
             );
         }
         assert!(forecast("d", "v", MAX_HORIZON).validate().is_ok());
+        let ok = discover("m", &["r", "c"], Some("d"));
+        assert!(ok.validate().is_ok());
+        assert_eq!(ok.columns(), ["m", "r", "c", "d"]);
+        assert_eq!(
+            serde_json::to_value(&ok).unwrap()["test"],
+            serde_json::json!("discover")
+        );
         assert!(
             StatTest::Normality { column: "a".into() }
                 .validate()
@@ -295,6 +337,14 @@ mod tests {
             date: date.into(),
             value: value.into(),
             horizon,
+        }
+    }
+
+    fn discover(measure: &str, dimensions: &[&str], date: Option<&str>) -> StatTest {
+        StatTest::Discover {
+            measure: measure.into(),
+            dimensions: dimensions.iter().map(|d| (*d).to_owned()).collect(),
+            date: date.map(str::to_owned),
         }
     }
 }
