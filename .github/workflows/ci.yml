@@ -21,6 +21,10 @@ jobs:
       - name: Install the pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+      # rust-cache saves this folder without its files. uv refuses a folder that is not a valid environment.
+      - name: Remove the incomplete Python environment of the cache
+        shell: bash
+        run: rm -rf target/python-env
       # The worker tests of the Rust crates start the real Python Worker.
       - uses: astral-sh/setup-uv@v10.4.2
       - run: cargo fmt --all --check
