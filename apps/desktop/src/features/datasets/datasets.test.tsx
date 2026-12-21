@@ -180,6 +180,22 @@ const analysis = {
   created_at: "2026-12-19T10:00:00Z",
 };
 
+const model = {
+  id: "019b2c4e-0000-7000-8000-0000000000b1",
+  project_id: project.id,
+  dataset_id: dataset.id,
+  version_id: versions[0].id,
+  name: "Price model",
+  spec: { task: "regression", algorithm: "random_forest", target: "precio", features: ["producto"] },
+  steps: [],
+  result: {
+    metrics: [{ name: "R² on the test rows", value: 0.91234 }],
+    table: { columns: ["Feature", "Importance", "Standard deviation"], rows: [["producto", "0.5", "0.01"]] },
+    conclusion: "The importance is the loss of the score.",
+  },
+  created_at: "2026-12-20T10:00:00Z",
+};
+
 function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = [], initialJobs: Job[] = []) {
   const calls: { cmd: string; args: Args }[] = [];
   let datasets = [...initial];
@@ -187,6 +203,7 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
   let profile: typeof savedProfile | null = null;
   let charts: Record<string, unknown>[] = [];
   let analyses: Record<string, unknown>[] = [];
+  let models: Record<string, unknown>[] = [];
   // The import job completes after the command returns, like the real backend.
   async function completeImport() {
     datasets = [dataset];
@@ -273,6 +290,23 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
         setTimeout(() => {
           profile = savedProfile;
           const done = { ...jobs[0], status: "completed", progress: 1, result_ref: versions[1].id };
+          jobs = [done];
+          void emit("job:completed", done);
+        }, 0);
+        return jobs[0];
+      case "model_list":
+        return models;
+      case "model_delete":
+        models = [];
+        return null;
+      case "model_predict":
+        jobs = [{ ...job, operation: "model.predict", label: "Predict", status: "running", progress: 0.2, message: "Predicting" }];
+        return jobs[0];
+      case "model_train":
+        jobs = [{ ...job, operation: "model.train", label: "Train", status: "running", progress: 0.2, message: "Training the model" }];
+        setTimeout(() => {
+          models = [model];
+          const done = { ...jobs[0], status: "completed", progress: 1, result_ref: model.id };
           jobs = [done];
           void emit("job:completed", done);
         }, 0);
@@ -541,6 +575,43 @@ describe("datasets", () => {
     expect(list.getByText(/the means of Café and Té are different/)).toBeInTheDocument();
     fireEvent.click(list.getByRole("button", { name: "Delete t-test of precio by producto" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Analyses" })).not.toBeInTheDocument());
+  });
+
+  it("trains a model, predicts with it and deletes it", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    const form = within(await screen.findByRole("form", { name: "Train a model" }));
+    await waitFor(() => expect(form.getByLabelText("Target")).toHaveValue("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Train model" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Enter a name.");
+
+    fireEvent.change(form.getByLabelText("Name"), { target: { value: " Price model " } });
+    fireEvent.change(form.getByLabelText("Target"), { target: { value: "precio" } });
+    fireEvent.click(form.getByLabelText("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Train model" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "model_train")).toBe(true));
+    expect(calls.find((c) => c.cmd === "model_train")?.args).toEqual({
+      datasetId: dataset.id,
+      versionId: null,
+      steps: [],
+      name: "Price model",
+      spec: { task: "regression", algorithm: "random_forest", target: "precio", features: ["producto"] },
+    });
+    const list = within(await screen.findByRole("list", { name: "Models" }));
+    expect(list.getByText("0.9123")).toBeInTheDocument();
+    expect(list.getByRole("table", { name: "Feature importance of Price model" })).toBeInTheDocument();
+
+    fireEvent.click(list.getByRole("button", { name: "Predict here" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "model_predict")?.args).toEqual({
+        modelId: model.id,
+        datasetId: dataset.id,
+        versionId: null,
+        steps: [],
+      }),
+    );
+    fireEvent.click(list.getByRole("button", { name: "Delete Price model" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Models" })).not.toBeInTheDocument());
   });
 
   it("adds cleaning steps to the recipe", async () => {

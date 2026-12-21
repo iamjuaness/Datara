@@ -337,6 +337,40 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             steps,
             inputs,
         } = request;
+        let root = self.storage.project_root(detail.dataset.project_id);
+        let source = root.join(&detail.version.storage_uri);
+        let parent = detail.version.id;
+        self.save_version(
+            &detail,
+            parent,
+            &source,
+            &steps,
+            &inputs,
+            steps.clone(),
+            job,
+        )
+        .await
+    }
+
+    /// Applies `apply` to `source` and saves the result as the new current version of the
+    /// dataset, with `recorded` as its recipe and `parent` as its parent version. A failure leaves no new file and no new record.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a private helper with two callers"
+    )]
+    async fn save_version(
+        &self,
+        detail: &DatasetDetail,
+        parent: DatasetVersionId,
+        source: &std::path::Path,
+        apply: &[Step],
+        inputs: &StepInputs,
+        recorded: Vec<Step>,
+        job: &JobContext,
+    ) -> Result<DatasetVersion, DomainError>
+    where
+        S: Clone + 'static,
+    {
         let dataset_id = detail.dataset.id;
         let root = self.storage.project_root(detail.dataset.project_id);
         job.report(0.0, "Reading the dataset versions");
@@ -353,10 +387,9 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         // The file name uses the version ID: two jobs on one dataset never write the same file.
         let storage_uri = format!("datasets/{dataset_id}/{id}.parquet");
         let target = root.join(&storage_uri);
-        let source = root.join(&detail.version.storage_uri);
         let summary = self
             .reader
-            .write_version(&source, &steps, &inputs, &target)
+            .write_version(source, apply, inputs, &target)
             .await?;
         let result = async {
             job.check_cancelled()?;
@@ -368,8 +401,8 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
                 content_hash: crate::hash(&self.storage, &target).await?,
                 storage_uri,
                 row_count: Some(summary.row_count),
-                parent_version_id: Some(detail.version.id),
-                steps,
+                parent_version_id: Some(parent),
+                steps: recorded,
                 created_at: crate::now(),
             };
             job.check_cancelled()?;
@@ -418,7 +451,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     }
 
     /// Writes the result of the extract and the `extra` steps to `tmp/<name>.parquet` in the
-    /// project folder and returns the path. Remove the file with [`Self::remove_extract`].
+    /// project folder and returns the path. Remove the file with [`Self::remove_file`].
     ///
     /// # Errors
     ///
@@ -441,12 +474,47 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         Ok(target)
     }
 
-    /// Removes a file of [`Self::write_extract`]. A failure goes to the log only.
-    pub fn remove_extract(&self, path: &std::path::Path) {
+    /// The folder of a project.
+    #[must_use]
+    pub fn project_root(&self, project_id: ProjectId) -> PathBuf {
+        self.storage.project_root(project_id)
+    }
+
+    /// Removes a temporary or derived file, for example a file of [`Self::write_extract`].
+    /// A failure goes to the log only.
+    pub fn remove_file(&self, path: &std::path::Path) {
         if let Err(err) = self.storage.delete_file(path) {
             let detail = err.detail().unwrap_or_else(|| err.message());
             tracing::warn!(%detail, "a temporary file could not be removed");
         }
+    }
+
+    /// Saves a Parquet file that another engine made from an extract as the new current
+    /// version of the extract dataset. The version records the recipe of the extract.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND`, `JOB_CANCELLED`, or a storage error code.
+    pub async fn save_extract_result(
+        &self,
+        extract: &PreparedExtract,
+        file: &std::path::Path,
+        job: &JobContext,
+    ) -> Result<DatasetVersion, DomainError>
+    where
+        S: Clone + 'static,
+    {
+        let detail = self.get(extract.dataset_id).await?;
+        self.save_version(
+            &detail,
+            extract.version_id,
+            file,
+            &[],
+            &StepInputs::new(),
+            extract.steps.clone(),
+            job,
+        )
+        .await
     }
 
     /// Returns the datasets of a project, newest first.

@@ -1,6 +1,9 @@
 import { X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Button, Card } from "../../components/ui";
+import { Button, Card, TextField } from "../../components/ui";
+import { themeColors } from "../charts/chart";
+import { EChart } from "../charts/EChart";
+import { forecastOption } from "./forecast";
 import type { Step } from "../datasets/api";
 import { useAnalyses, useDeleteAnalysis, useRunTest, useStatisticsStatus, type Analysis, type StatTest } from "./api";
 
@@ -12,9 +15,11 @@ const TESTS: Record<Kind, string> = {
   chi_square: "Chi-square: relation of 2 categories",
   normality: "Normality of a column",
   regression: "Linear regression",
+  forecast: "Forecast of a time series",
 };
 
 const MAX_FEATURES = 10;
+const MAX_HORIZON = 365;
 
 /**
  * Runs statistics tests on a version and its recipe in the Python Worker (spec 11.14).
@@ -42,6 +47,7 @@ export function StatisticsCard({
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState("");
   const [features, setFeatures] = useState<string[]>([]);
+  const [horizon, setHorizon] = useState("12");
   const [error, setError] = useState<string | null>(null);
   // A column that the recipe removed falls back to the first or the second column.
   const a = columns.includes(first) ? first : (columns[0] ?? "");
@@ -60,6 +66,13 @@ export function StatisticsCard({
         const chosen = columns.filter((c) => features.includes(c) && c !== a);
         if (chosen.length === 0 || chosen.length > MAX_FEATURES) return `Select from 1 to ${MAX_FEATURES} features.`;
         return { test: kind, target: a, features: chosen };
+      }
+      case "forecast": {
+        const periods = Number(horizon);
+        if (a === b) return "Select a value column that is not the date column.";
+        if (!Number.isInteger(periods) || periods < 1 || periods > MAX_HORIZON)
+          return `Enter a horizon from 1 to ${MAX_HORIZON} periods.`;
+        return { test: kind, date: a, value: b, horizon: periods };
       }
     }
   }
@@ -126,6 +139,22 @@ export function StatisticsCard({
               )}
               {kind === "normality" && columnSelect("Column", a, setFirst)}
               {kind === "regression" && columnSelect("Target", a, setFirst)}
+              {kind === "forecast" && (
+                <>
+                  {columnSelect("Date column", a, setFirst)}
+                  {columnSelect("Value column", b, setSecond)}
+                  <TextField
+                    label="Horizon"
+                    hint="Periods"
+                    type="number"
+                    min={1}
+                    max={MAX_HORIZON}
+                    value={horizon}
+                    onChange={(e) => setHorizon(e.target.value)}
+                    className="w-28"
+                  />
+                </>
+              )}
               <Button type="submit" variant="secondary" disabled={columns.length === 0 || run.isPending}>
                 Run test
               </Button>
@@ -199,7 +228,10 @@ function AnalysisResult({ analysis, onDelete }: { analysis: Analysis; onDelete: 
         ))}
       </dl>
       <p>{result.conclusion}</p>
-      {result.table && (
+      {analysis.test.test === "forecast" && result.table && (
+        <EChart option={forecastOption(result.table, themeColors())} label={analysis.title} fileName={analysis.title} />
+      )}
+      {analysis.test.test !== "forecast" && result.table && (
         <div className="overflow-x-auto">
           <table className="text-sm">
             <thead>

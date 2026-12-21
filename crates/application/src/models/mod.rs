@@ -1,0 +1,264 @@
+//! Model use cases (spec 11.15): train a model in a job, keep it, and predict with it.
+
+use datara_domain::dataset::transform::Step;
+use datara_domain::dataset::{DatasetReader, DatasetRepository, DatasetVersion};
+use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::model::{self, Model, ModelRepository, ModelSpec};
+use datara_domain::statistics::StatisticsEngine;
+use datara_domain::storage::StorageProvider;
+use datara_shared::ids::{DatasetId, DatasetVersionId, ModelId, ProjectId};
+
+use crate::datasets::{DatasetService, PreparedExtract};
+use crate::jobs::{JobContext, cancelled_error};
+
+/// The job operation of a training.
+pub const TRAIN_OPERATION: &str = "model.train";
+
+/// The job operation of a prediction.
+pub const PREDICT_OPERATION: &str = "model.predict";
+
+/// Runs the model use cases.
+#[derive(Debug, Clone)]
+pub struct ModelService<D, S, R, E, M> {
+    datasets: DatasetService<D, S, R>,
+    engine: E,
+    models: M,
+}
+
+/// A training that [`ModelService::prepare_train`] checked.
+#[derive(Debug, Clone)]
+pub struct PreparedTraining {
+    extract: PreparedExtract,
+    name: String,
+    spec: ModelSpec,
+    label: String,
+}
+
+/// A prediction that [`ModelService::prepare_predict`] checked.
+#[derive(Debug, Clone)]
+pub struct PreparedPrediction {
+    extract: PreparedExtract,
+    model: Model,
+    label: String,
+}
+
+impl PreparedTraining {
+    #[must_use]
+    pub fn project_id(&self) -> ProjectId {
+        self.extract.project_id
+    }
+
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+impl PreparedPrediction {
+    #[must_use]
+    pub fn project_id(&self) -> ProjectId {
+        self.extract.project_id
+    }
+
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
+impl<D, S, R, E, M> ModelService<D, S, R, E, M>
+where
+    D: DatasetRepository,
+    S: StorageProvider + Clone + 'static,
+    R: DatasetReader,
+    E: StatisticsEngine,
+    M: ModelRepository,
+{
+    #[must_use]
+    pub fn new(datasets: DatasetService<D, S, R>, engine: E, models: M) -> Self {
+        Self {
+            datasets,
+            engine,
+            models,
+        }
+    }
+
+    /// Checks a training before its job starts. `None` uses the current version.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED`, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
+    pub async fn prepare_train(
+        &self,
+        dataset_id: DatasetId,
+        version: Option<DatasetVersionId>,
+        steps: &[Step],
+        name: &str,
+        spec: ModelSpec,
+    ) -> Result<PreparedTraining, DomainError> {
+        let name = model::parse_name(name)?;
+        model::validate(&spec, steps)?;
+        let extract = self
+            .datasets
+            .prepare_extract(dataset_id, version, steps)
+            .await?;
+        let label = format!(
+            "Train {name} on {} version {}",
+            extract.dataset_name, extract.version_number
+        );
+        Ok(PreparedTraining {
+            extract,
+            name,
+            spec,
+            label,
+        })
+    }
+
+    /// Trains the model and saves it. Runs in a job. A failure leaves no model file.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for data that do not fit, `JOB_CANCELLED`, `WORKER_UNAVAILABLE`,
+    /// or `STORAGE_ERROR`.
+    pub async fn train(
+        &self,
+        request: PreparedTraining,
+        job: &JobContext,
+    ) -> Result<Model, DomainError> {
+        let id = ModelId::new();
+        let root = self.datasets.project_root(request.extract.project_id);
+        let file = root.join(Model::file(id));
+        job.report(0.05, "Preparing the data");
+        let select = Step::Select {
+            columns: request.spec.columns(),
+        };
+        let data = self
+            .datasets
+            .write_extract(&request.extract, &[select], &id.to_string())
+            .await?;
+        let result = async {
+            job.report(0.2, "Training the model");
+            let result = tokio::select! {
+                result = self.engine.train(&data, &request.spec, &file) => result?,
+                () = job.cancelled() => return Err(cancelled_error()),
+            };
+            job.report(0.9, "Saving the model");
+            let model = Model {
+                id,
+                project_id: request.extract.project_id,
+                dataset_id: request.extract.dataset_id,
+                version_id: request.extract.version_id,
+                name: request.name,
+                spec: request.spec,
+                steps: request.extract.steps,
+                result,
+                created_at: crate::now(),
+            };
+            self.models.save(&model).await?;
+            Ok(model)
+        }
+        .await;
+        self.datasets.remove_file(&data);
+        if result.is_err() {
+            self.datasets.remove_file(&file);
+        }
+        result
+    }
+
+    /// Returns the models of a project, newest first.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub async fn list(&self, project_id: ProjectId) -> Result<Vec<Model>, DomainError> {
+        self.models.list(project_id).await
+    }
+
+    /// Deletes the model record, then its file.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub async fn delete(&self, id: ModelId) -> Result<(), DomainError> {
+        if let Some(model) = self.models.get(id).await? {
+            self.models.delete(id).await?;
+            let root = self.datasets.project_root(model.project_id);
+            self.datasets.remove_file(&root.join(Model::file(id)));
+        }
+        Ok(())
+    }
+
+    /// Checks a prediction before its job starts. The model and the dataset must be in the
+    /// same project. `None` uses the current version.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED`, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
+    pub async fn prepare_predict(
+        &self,
+        model_id: ModelId,
+        dataset_id: DatasetId,
+        version: Option<DatasetVersionId>,
+        steps: &[Step],
+    ) -> Result<PreparedPrediction, DomainError> {
+        let model = self.models.get(model_id).await?.ok_or_else(|| {
+            DomainError::new(ErrorCode::ValidationFailed, "The model does not exist.")
+        })?;
+        let extract = self
+            .datasets
+            .prepare_extract(dataset_id, version, steps)
+            .await?;
+        if extract.project_id != model.project_id {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "The model is in another project.",
+            ));
+        }
+        let label = format!(
+            "Predict with {} on {} version {}",
+            model.name, extract.dataset_name, extract.version_number
+        );
+        Ok(PreparedPrediction {
+            extract,
+            model,
+            label,
+        })
+    }
+
+    /// Adds the `prediction` column and saves the result as the new current version.
+    /// Runs in a job. The temporary files are always removed.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` if the dataset does not have the model columns, `JOB_CANCELLED`,
+    /// `WORKER_UNAVAILABLE`, or a storage error code.
+    pub async fn predict(
+        &self,
+        request: PreparedPrediction,
+        job: &JobContext,
+    ) -> Result<DatasetVersion, DomainError> {
+        let name = ModelId::new().to_string();
+        let root = self.datasets.project_root(request.extract.project_id);
+        let model = root.join(Model::file(request.model.id));
+        job.report(0.05, "Preparing the data");
+        let input = self
+            .datasets
+            .write_extract(&request.extract, &[], &format!("{name}-in"))
+            .await?;
+        let output = root.join("tmp").join(format!("{name}-out.parquet"));
+        let result = async {
+            job.report(0.2, "Predicting");
+            tokio::select! {
+                result = self.engine.predict(&input, &model, &output) => result?,
+                () = job.cancelled() => return Err(cancelled_error()),
+            };
+            self.datasets
+                .save_extract_result(&request.extract, &output, job)
+                .await
+        }
+        .await;
+        self.datasets.remove_file(&input);
+        self.datasets.remove_file(&output);
+        result
+    }
+}

@@ -17,6 +17,11 @@ MAX_GROUPS = 50
 MAX_CATEGORIES = 50
 MAX_FEATURES = 10
 SHAPIRO_MAX_ROWS = 5000
+MAX_HORIZON = 365
+MIN_POINTS = 10
+MAX_HISTORY_ROWS = 200
+# The median step between two dates, in days, and the pandas frequency and season of each.
+FREQUENCIES = ((1.5, "D", 7, "day"), (8.0, "W", 52, "week"), (32.0, "MS", 12, "month"))
 
 
 class UserError(Exception):
@@ -52,8 +57,9 @@ def significance(p_value: float | None, yes: str, no: str) -> str:
 def read_table(path: str, columns: list[str]):
     import pyarrow.parquet as pq
 
-    table = pq.read_table(path, columns=columns)
-    return {name: table.column(name).to_pylist() for name in columns}
+    unique = list(dict.fromkeys(columns))
+    table = pq.read_table(path, columns=unique)
+    return {name: table.column(name).to_pylist() for name in unique}
 
 
 def numbers(values: list[Any], column: str) -> list[float]:
@@ -269,6 +275,239 @@ def regression(data, target: str, features: list[str]):
     }
 
 
+def forecast(data, date: str, value: str, horizon: int):
+    import numpy as np
+    import pandas as pd
+    from statsmodels.tsa.holtwinters import ExponentialSmoothing
+
+    if not 1 <= horizon <= MAX_HORIZON:
+        raise UserError(f"The horizon must be from 1 to {MAX_HORIZON} periods.")
+    numbers(data[value], value)
+    frame = pd.DataFrame({"date": data[date], "value": data[value]}).dropna()
+    try:
+        frame["date"] = pd.to_datetime(frame["date"])
+    except (ValueError, TypeError) as error:
+        raise UserError(f"The column `{date}` does not contain dates.") from error
+    series = frame.groupby("date")["value"].sum().sort_index()
+    if len(series) < MIN_POINTS:
+        raise UserError(f"The forecast needs {MIN_POINTS} or more different dates.")
+    step = float(np.median(np.diff(series.index.values).astype("timedelta64[s]").astype(float))) / 86400
+    match = next((f for f in FREQUENCIES if step <= f[0]), None)
+    if match is None or step < 0.5:
+        raise UserError("The dates must be days, weeks or months.")
+    _, freq, period, unit = match
+    # Sum the values of each period, then fill the periods without data with a straight line.
+    series = series.resample(freq).sum(min_count=1).interpolate("linear")
+    seasonal = len(series) >= 2 * period
+
+    def fit(history):
+        model = ExponentialSmoothing(
+            history,
+            trend="add",
+            damped_trend=True,
+            seasonal="add" if len(history) >= 2 * period else None,
+            seasonal_periods=period if len(history) >= 2 * period else None,
+            initialization_method="estimated",
+        )
+        return model.fit()
+
+    # Check the method on the last periods before the forecast of the future.
+    test_size = max(1, min(horizon, len(series) // 5))
+    check = fit(series.iloc[:-test_size]).forecast(test_size)
+    actual = series.iloc[-test_size:].to_numpy()
+    errors = actual - check.to_numpy()
+    mae = float(np.mean(np.abs(errors)))
+    nonzero = actual != 0
+    mape = float(np.mean(np.abs(errors[nonzero] / actual[nonzero])) * 100) if nonzero.any() else None
+
+    model = fit(series)
+    future = model.forecast(horizon)
+    spread = float(np.std(model.resid, ddof=1))
+    rows = [[day.strftime("%Y-%m-%d"), "history", text(v, 6), "", ""] for day, v in series.iloc[-MAX_HISTORY_ROWS:].items()]
+    for h, (day, v) in enumerate(future.items(), start=1):
+        margin = 1.96 * spread * math.sqrt(h)
+        rows.append([day.strftime("%Y-%m-%d"), "forecast", text(v, 6), text(v - margin, 6), text(v + margin, 6)])
+    season = f"a season of {period} {unit}s" if seasonal else "no season"
+    return {
+        "metrics": [
+            metric("Periods of history", len(series)),
+            metric("Mean absolute error on the last periods", mae),
+            metric("Mean absolute percentage error", mape),
+        ],
+        "table": {"columns": ["Date", "Kind", "Value", "Lower 95%", "Upper 95%"], "rows": rows},
+        "conclusion": (
+            f"Holt-Winters forecast of {horizon} {unit}s with a damped trend and {season}. "
+            "The 95% interval is an approximation."
+        ),
+    }
+
+
+MAX_MODEL_CATEGORIES = 50
+MAX_MODEL_FEATURES = 50
+MAX_IMPORTANCE_ROWS = 50_000
+SEED = 42
+ALGORITHMS = ("linear", "random_forest", "gradient_boosting")
+
+
+def model_frame(path: str, columns: list[str]):
+    import pyarrow.parquet as pq
+
+    return pq.read_table(path, columns=list(dict.fromkeys(columns))).to_pandas()
+
+
+def pipeline(frame, features: list[str], task: str, algorithm: str):
+    import pandas as pd
+    from sklearn.compose import ColumnTransformer
+    from sklearn.ensemble import (
+        HistGradientBoostingClassifier,
+        HistGradientBoostingRegressor,
+        RandomForestClassifier,
+        RandomForestRegressor,
+    )
+    from sklearn.impute import SimpleImputer
+    from sklearn.linear_model import LinearRegression, LogisticRegression
+    from sklearn.pipeline import Pipeline, make_pipeline
+    from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+    numeric, text = [], []
+    for name in features:
+        column = frame[name]
+        if pd.api.types.is_bool_dtype(column) or not pd.api.types.is_numeric_dtype(column):
+            if column.nunique(dropna=True) > MAX_MODEL_CATEGORIES:
+                raise UserError(f"The column `{name}` has more than {MAX_MODEL_CATEGORIES} categories.")
+            text.append(name)
+        else:
+            numeric.append(name)
+    number_steps = [SimpleImputer(strategy="median")]
+    if algorithm == "linear":
+        number_steps.append(StandardScaler())
+    prepare = ColumnTransformer(
+        [
+            ("numbers", make_pipeline(*number_steps), numeric),
+            (
+                "categories",
+                make_pipeline(
+                    SimpleImputer(strategy="most_frequent"),
+                    OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+                ),
+                text,
+            ),
+        ]
+    )
+    models = {
+        ("regression", "linear"): lambda: LinearRegression(),
+        ("regression", "random_forest"): lambda: RandomForestRegressor(n_estimators=200, random_state=SEED, n_jobs=-1),
+        ("regression", "gradient_boosting"): lambda: HistGradientBoostingRegressor(random_state=SEED),
+        ("classification", "linear"): lambda: LogisticRegression(max_iter=1000),
+        ("classification", "random_forest"): lambda: RandomForestClassifier(n_estimators=200, random_state=SEED, n_jobs=-1),
+        ("classification", "gradient_boosting"): lambda: HistGradientBoostingClassifier(random_state=SEED),
+    }
+    return Pipeline([("prepare", prepare), ("model", models[(task, algorithm)]())])
+
+
+def train(parameters: dict[str, Any], path: str):
+    import os
+
+    import joblib
+    import numpy as np
+    import pandas as pd
+    import sklearn
+    from sklearn import metrics as m
+    from sklearn.inspection import permutation_importance
+    from sklearn.model_selection import train_test_split
+
+    task, target, algorithm = parameters["task"], parameters["target"], parameters["algorithm"]
+    features = list(dict.fromkeys(parameters["features"]))
+    if task not in ("regression", "classification"):
+        raise UserError(f"The task `{task}` is not known.")
+    if algorithm not in ALGORITHMS:
+        raise UserError(f"The algorithm `{algorithm}` is not known.")
+    if not 1 <= len(features) <= MAX_MODEL_FEATURES or target in features:
+        raise UserError(f"Select from 1 to {MAX_MODEL_FEATURES} features that are not the target.")
+    frame = model_frame(path, [target, *features]).dropna(subset=[target])
+    if task == "regression":
+        if not pd.api.types.is_numeric_dtype(frame[target]) or pd.api.types.is_bool_dtype(frame[target]):
+            raise UserError(f"The target `{target}` is not a number column. Use classification.")
+        frame = frame[np.isfinite(frame[target].astype(float))]
+    else:
+        frame[target] = frame[target].astype(str)
+        classes = frame[target].nunique()
+        if classes < 2 or classes > MAX_MODEL_CATEGORIES:
+            raise UserError(f"The target `{target}` must have from 2 to {MAX_MODEL_CATEGORIES} classes.")
+    if len(frame) < 20:
+        raise UserError("The model needs 20 or more rows with a target value.")
+    x, y = frame[features], frame[target]
+    stratify = y if task == "classification" and y.value_counts().min() >= 2 else None
+    x_train, x_test, y_train, y_test = train_test_split(x, y, test_size=0.2, random_state=SEED, stratify=stratify)
+    model = pipeline(frame, features, task, algorithm).fit(x_train, y_train)
+    predicted = model.predict(x_test)
+    if task == "regression":
+        scores = [
+            metric("R² on the test rows", m.r2_score(y_test, predicted)),
+            metric("Mean absolute error", m.mean_absolute_error(y_test, predicted)),
+            metric("Root mean squared error", math.sqrt(m.mean_squared_error(y_test, predicted))),
+        ]
+        scoring = "r2"
+    else:
+        scores = [
+            metric("Accuracy on the test rows", m.accuracy_score(y_test, predicted)),
+            metric("F1 score (macro)", m.f1_score(y_test, predicted, average="macro")),
+            metric("Classes", y.nunique()),
+        ]
+        scoring = "accuracy"
+    sample = min(len(x_test), MAX_IMPORTANCE_ROWS)
+    importance = permutation_importance(
+        model, x_test.iloc[:sample], y_test.iloc[:sample], scoring=scoring, n_repeats=5, random_state=SEED
+    )
+    order = np.argsort(-importance.importances_mean)
+    model_path = parameters["model_path"]
+    partial = model_path + ".partial"
+    os.makedirs(os.path.dirname(model_path), exist_ok=True)
+    joblib.dump(
+        {"pipeline": model, "features": features, "task": task, "target": target, "sklearn": sklearn.__version__},
+        partial,
+    )
+    os.replace(partial, model_path)
+    return {
+        "metrics": [*scores, metric("Training rows", len(x_train)), metric("Test rows", len(x_test))],
+        "table": {
+            "columns": ["Feature", "Importance", "Standard deviation"],
+            "rows": [
+                [features[i], text(importance.importances_mean[i]), text(importance.importances_std[i])]
+                for i in order
+            ],
+        },
+        "conclusion": (
+            "The importance is the loss of the score when the values of the feature are mixed. "
+            "A feature near 0 does not help the model."
+        ),
+    }
+
+
+def predict(parameters: dict[str, Any], path: str):
+    import os
+
+    import joblib
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    saved = joblib.load(parameters["model_path"])
+    table = pq.read_table(path)
+    missing = [name for name in saved["features"] if name not in table.column_names]
+    if missing:
+        raise UserError("The dataset does not have the columns " + ", ".join(f"`{n}`" for n in missing) + ".")
+    if "prediction" in table.column_names:
+        raise UserError("The dataset already has a column `prediction`. Rename it first.")
+    features = table.select(saved["features"]).to_pandas()
+    predicted = saved["pipeline"].predict(features)
+    values = [str(v) for v in predicted] if saved["task"] == "classification" else [float(v) for v in predicted]
+    table = table.append_column("prediction", pa.array(values))
+    output = parameters["output_path"]
+    pq.write_table(table, output + ".partial")
+    os.replace(output + ".partial", output)
+    return {"metrics": [metric("Rows", table.num_rows)], "table": None, "conclusion": "The prediction column was added."}
+
+
 def run(test: dict[str, Any], path: str) -> dict[str, Any]:
     kind = test.get("test")
     if kind == "t_test":
@@ -284,6 +523,9 @@ def run(test: dict[str, Any], path: str) -> dict[str, Any]:
         if not 1 <= len(features) <= MAX_FEATURES:
             raise UserError(f"Select from 1 to {MAX_FEATURES} features.")
         return regression(read_table(path, [test["target"], *features]), test["target"], features)
+    if kind == "forecast":
+        data = read_table(path, [test["date"], test["value"]])
+        return forecast(data, test["date"], test["value"], int(test["horizon"]))
     raise UserError(f"The operation `{kind}` is not known.")
 
 
@@ -294,9 +536,11 @@ def handle(line: str) -> dict[str, Any]:
         request_id = request.get("request_id")
         if request.get("protocol_version") != PROTOCOL_VERSION:
             raise UserError("The worker does not support this protocol version.")
-        if request.get("operation") != "statistics.test":
+        operations = {"statistics.test": run, "models.train": train, "models.predict": predict}
+        operation = operations.get(request.get("operation"))
+        if operation is None:
             raise UserError(f"The operation `{request.get('operation')}` is not known.")
-        result = run(request["parameters"], request["input"]["dataset_path"])
+        result = operation(request["parameters"], request["input"]["dataset_path"])
         return {"protocol_version": PROTOCOL_VERSION, "request_id": request_id, "status": "completed", "result": result}
     except UserError as error:
         return {

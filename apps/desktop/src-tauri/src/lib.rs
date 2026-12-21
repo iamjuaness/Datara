@@ -15,12 +15,14 @@ use tauri::Manager;
 use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
 use datara_infrastructure::python::PythonWorker;
 use datara_storage::sqlite::{
-    SqliteAnalysisRepository, SqliteDatasetRepository, SqliteJobRepository, SqliteVisualRepository,
+    SqliteAnalysisRepository, SqliteDatasetRepository, SqliteJobRepository, SqliteModelRepository,
+    SqliteVisualRepository,
 };
 
 use crate::commands::datasets::Datasets;
 use crate::commands::imports::Imports;
 use crate::commands::jobs::{EventNotifier, Jobs};
+use crate::commands::models::Models;
 use crate::commands::projects::Projects;
 use crate::commands::statistics::Statistics;
 use crate::commands::visuals::Visuals;
@@ -82,8 +84,13 @@ pub fn run() {
             );
             app.manage(Statistics::new(
                 datasets.clone(),
-                worker,
+                worker.clone(),
                 SqliteAnalysisRepository::new(pool.clone()),
+            ));
+            app.manage(Models::new(
+                datasets.clone(),
+                worker,
+                SqliteModelRepository::new(pool.clone()),
             ));
             app.manage(datasets);
             app.manage(Visuals::new(
@@ -126,6 +133,10 @@ pub fn run() {
             commands::statistics::statistics_run,
             commands::statistics::analysis_list,
             commands::statistics::analysis_delete,
+            commands::models::model_train,
+            commands::models::model_list,
+            commands::models::model_delete,
+            commands::models::model_predict,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");
