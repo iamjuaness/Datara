@@ -19,7 +19,7 @@ The specification (`docs/specifications/functional-technical-spec.md`, section 9
 | [ADR-011](0011-python-worker.md) | Independent Python worker | Accepted |
 | ADR-012 | Jobs for long tasks | Accepted |
 | ADR-013 | Provider registry | Accepted |
-| ADR-014 | Safe and extensible plugins | Accepted |
+| [ADR-014](0014-wasm-plugins.md) | Safe and extensible plugins | Accepted |
 | [ADR-015](0015-typed-ipc-contracts.md) | IPC with typed contracts | Accepted |
 | ADR-016 | Local-first and offline operation | Accepted |
 | ADR-017 | Dataset versions | Accepted |

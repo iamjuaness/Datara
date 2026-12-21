@@ -48,7 +48,50 @@ jobs:
           # Without a tag, the action builds only. With a tag, it also creates the release.
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: Datara ${{ github.ref_name }}
-          releaseBody: See docs/development/stage-1-acceptance.md for the scope and the known limits.
+          releaseBody: Read docs/security/README.md for the known limits and to check the files of this release.
           prerelease: ${{ contains(github.ref_name, '-') }}
           uploadUpdaterJson: false
           uploadWorkflowArtifacts: true
+
+  sbom:
+    name: sbom
+    if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.head_ref, 'release/')
+    runs-on: ubuntu-latest
+    # An action of another organization gets a read-only token and a fixed commit.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: spdx-json
+          artifact-name: sbom.spdx.json
+          upload-release-assets: false
+
+  extras:
+    name: release extras
+    needs: [windows, sbom]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the example plugin
+        working-directory: plugins/connectors/json-lines
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --release --locked --target wasm32-unknown-unknown --target-dir "$RUNNER_TEMP/plugin"
+      - name: Add the plugin, the SBOM and the hashes to the release
+        run: |
+          mkdir "$RUNNER_TEMP/assets" && cd "$RUNNER_TEMP/assets"
+          gh release download "$GITHUB_REF_NAME"
+          cp "$RUNNER_TEMP/plugin/wasm32-unknown-unknown/release/datara_plugin_json_lines.wasm" json-lines.wasm
+          gh run download "$GITHUB_RUN_ID" --name sbom.spdx.json
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt"
+          gh release upload "$GITHUB_REF_NAME" json-lines.wasm sbom.spdx.json "$RUNNER_TEMP/SHA256SUMS.txt" --clobber

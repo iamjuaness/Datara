@@ -1,6 +1,7 @@
 import { FolderOpen } from "lucide-react";
 import { Link } from "react-router";
 import { Card } from "../../components/ui";
+import { PluginsCard } from "../plugins/PluginsCard";
 import { useProjects } from "../projects/api";
 import { NewProjectDialog } from "../projects/NewProjectDialog";
 
@@ -46,6 +47,8 @@ export function HomePage() {
           </ul>
         )}
       </Card>
+
+      <PluginsCard />
     </div>
   );
 }

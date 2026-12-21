@@ -27,6 +27,12 @@ jobs:
       - run: cargo check --workspace --all-targets --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - name: Build the example plugin and run it in the plugin host
+        shell: bash
+        run: |
+          rustup target add wasm32-unknown-unknown
+          (cd plugins/connectors/json-lines && cargo test --locked --target-dir ../../../target/plugin && cargo build --release --locked --target wasm32-unknown-unknown --target-dir ../../../target/plugin)
+          DATARA_PLUGIN="$PWD/target/plugin/wasm32-unknown-unknown/release/datara_plugin_json_lines.wasm" cargo test -p datara-infrastructure --lib --locked -- --ignored the_json_lines_plugin
 
   python:
     name: python

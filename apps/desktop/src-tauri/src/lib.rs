@@ -12,6 +12,7 @@ use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
 
+use datara_infrastructure::plugins::WasmPlugins;
 use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
 use datara_infrastructure::python::PythonWorker;
 use datara_storage::sqlite::{
@@ -66,12 +67,14 @@ pub fn run() {
             }
             app.manage(jobs);
             let storage = LocalStorageProvider::new(data_dir.clone());
+            let plugins = WasmPlugins::new(data_dir.join("plugins"));
             let imports = Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
-                PolarsTabularReader,
+                PolarsTabularReader::new(plugins.clone()),
             );
+            app.manage(plugins);
             app.manage(imports.clone());
             let datasets = Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
@@ -146,6 +149,9 @@ pub fn run() {
             commands::ai::ai_set_key,
             commands::ai::ai_delete_key,
             commands::ai::ai_ask,
+            commands::plugins::plugin_list,
+            commands::plugins::plugin_install,
+            commands::plugins::plugin_remove,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the Tauri application");

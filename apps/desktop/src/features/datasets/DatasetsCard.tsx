@@ -3,18 +3,23 @@ import { Table2, Upload } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Button, Card } from "../../components/ui";
+import { usePlugins } from "../plugins/api";
 import { useDatasets } from "./api";
 import { ImportDialog } from "./ImportDialog";
 
+// Keep in sync with BUILT_IN_EXTENSIONS in crates/domain/src/plugin.rs.
+const FILE_TYPES = ["csv", "tsv", "xlsx", "xls", "parquet", "sqlite", "sqlite3", "db"];
+
 export function DatasetsCard({ projectId }: { projectId: string }) {
   const datasets = useDatasets(projectId);
+  const plugins = usePlugins();
   const [path, setPath] = useState<string | null>(null);
 
   async function selectFile() {
     const selected = await open({
       multiple: false,
       directory: false,
-      filters: [{ name: "Data files", extensions: ["csv", "tsv", "xlsx", "xls"] }],
+      filters: [{ name: "Data files", extensions: [...FILE_TYPES, ...(plugins.data ?? []).flatMap((p) => p.extensions)] }],
     });
     setPath(selected);
   }
@@ -37,7 +42,7 @@ export function DatasetsCard({ projectId }: { projectId: string }) {
           </p>
         )}
         {datasets.isSuccess && datasets.data.length === 0 && (
-          <p className="text-text-muted">No datasets yet. Import a CSV or Excel file to start.</p>
+          <p className="text-text-muted">No datasets yet. Import a file to start, for example CSV, Excel, Parquet or SQLite.</p>
         )}
         {datasets.isSuccess && datasets.data.length > 0 && (
           <ul className="-mx-2 flex flex-col">
