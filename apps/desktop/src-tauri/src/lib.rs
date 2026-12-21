@@ -66,17 +66,19 @@ pub fn run() {
             }
             app.manage(jobs);
             let storage = LocalStorageProvider::new(data_dir.clone());
-            app.manage(Imports::new(
+            let imports = Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
                 PolarsTabularReader,
-            ));
+            );
+            app.manage(imports.clone());
             let datasets = Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
                 PolarsDatasetReader,
             );
+            app.manage(commands::imports::Refresh::new(imports, datasets.clone()));
             // The worker files are read-only resources. The environment goes to the data folder.
             let worker = PythonWorker::new(
                 app.path().resource_dir()?.join("worker"),
@@ -111,6 +113,7 @@ pub fn run() {
             commands::imports::import_list_sheets,
             commands::imports::import_preview,
             commands::imports::import_dataset,
+            commands::imports::dataset_refresh,
             commands::datasets::dataset_list,
             commands::datasets::dataset_get,
             commands::datasets::dataset_preview,
@@ -130,6 +133,7 @@ pub fn run() {
             commands::visuals::dashboard_save,
             commands::visuals::dashboard_delete,
             commands::visuals::chart_export_png,
+            commands::visuals::report_save,
             commands::statistics::statistics_status,
             commands::statistics::statistics_run,
             commands::statistics::analysis_list,

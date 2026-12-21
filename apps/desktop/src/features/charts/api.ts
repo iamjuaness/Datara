@@ -77,6 +77,13 @@ export function dataUrlBytes(url: string): number[] {
   return Array.from(text, (c) => c.charCodeAt(0));
 }
 
+/** Writes an HTML report to a file that the user selected. */
+export function useSaveReport() {
+  return useMutation({
+    mutationFn: (args: { path: string; html: string }) => invokeCommand("report_save", z.null(), args),
+  });
+}
+
 /** Writes a PNG image to a file that the user selected. */
 export function useExportPng() {
   return useMutation({

@@ -8,6 +8,12 @@ vi.mock("./EChart", () => ({
   EChart: ({ label }: { label: string }) => <div role="img" aria-label={label} />,
 }));
 
+// The fake chart has no ECharts instance. This one gives a small image to the report.
+vi.mock("echarts/core", async (original) => ({
+  ...(await original<object>()),
+  getInstanceByDom: () => ({ getDataURL: () => "data:image/png;base64,AAAA" }),
+}));
+
 const projectId = "019b2c4e-0000-7000-8000-000000000001";
 const datasetId = "019b2c4e-0000-7000-8000-0000000000d1";
 const chart = {
@@ -44,6 +50,10 @@ describe("dashboards", () => {
           return { name: "Datara", version: "0.4.0", tauri_version: "2.13.1" };
         case "dashboard_list":
           return [dashboard];
+        case "plugin:dialog|save":
+          return "C:\\data\\overview.html";
+        case "report_save":
+          return null;
         case "dashboard_save":
           return { ...dashboard, layout: (args as { input: { layout: unknown } }).input.layout };
         case "chart_list":
@@ -65,6 +75,13 @@ describe("dashboards", () => {
       { op: "filter", column: "region", condition: "equals", value: "EU" },
       { op: "aggregate", by: ["region"], aggregations: [{ function: "count" }] },
     ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Export report" }));
+    expect(await screen.findByText("Saved the report.")).toBeInTheDocument();
+    const saved = calls.find((c) => c.cmd === "report_save")?.args as { path: string; html: string };
+    expect(saved.path).toBe("C:\\data\\overview.html");
+    expect(saved.html).toContain('<img src="data:image/png;base64,AAAA" alt="Rows by region">');
+    expect(saved.html).toContain("<li>Filter: region equals EU</li>");
 
     fireEvent.click(within(item).getByRole("button", { name: "Full width" }));
     await waitFor(() =>

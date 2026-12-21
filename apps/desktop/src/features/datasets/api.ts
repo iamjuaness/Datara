@@ -224,6 +224,16 @@ export function useVersions(datasetId: string) {
   });
 }
 
+/** Starts a job that reads the source file again and applies the recipe again (spec 11.18). */
+export function useRefreshDataset(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (datasetId: string) => invokeCommand("dataset_refresh", jobSchema, { datasetId }),
+    // The job events refresh the dataset when the job completes.
+    onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
+  });
+}
+
 /** Starts a job that saves the result of a recipe as a new version. */
 export function useApplyRecipe(projectId: string) {
   const client = useQueryClient();

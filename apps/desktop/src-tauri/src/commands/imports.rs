@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use datara_application::imports::{IMPORT_OPERATION, ImportInput, ImportService};
 use datara_domain::import::{ColumnInfo, TablePreview};
 use datara_infrastructure::polars::PolarsTabularReader;
-use datara_shared::ids::ProjectId;
+use datara_shared::ids::{DatasetId, ProjectId};
 use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::{SqliteDatasetRepository, SqliteProjectRepository};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,15 @@ pub type Imports = ImportService<
     SqliteDatasetRepository,
     LocalStorageProvider,
     PolarsTabularReader,
+>;
+
+/// The refresh service that the app keeps in its state.
+pub type Refresh = datara_application::refresh::RefreshService<
+    SqliteProjectRepository,
+    SqliteDatasetRepository,
+    LocalStorageProvider,
+    PolarsTabularReader,
+    datara_infrastructure::polars::PolarsDatasetReader,
 >;
 
 /// The import options from the import dialog. The file extension selects the format.
@@ -123,6 +132,31 @@ pub async fn import_dataset(
     Ok(job.into())
 }
 
+/// Starts a job that reads the source file of a dataset again and applies the recipe of the
+/// current version again (spec 11.18). The job result is the id of the new version.
+#[tauri::command]
+pub async fn dataset_refresh(
+    refresh: State<'_, Refresh>,
+    jobs: State<'_, Jobs>,
+    dataset_id: DatasetId,
+) -> Result<JobDto, IpcError> {
+    let request = refresh.prepare(dataset_id).await?;
+    let label = request.label().to_owned();
+    let service = refresh.inner().clone();
+    let job = jobs
+        .submit(
+            request.project_id(),
+            datara_application::refresh::REFRESH_OPERATION,
+            &label,
+            move |job| async move {
+                let version = service.run(request, &job).await?;
+                Ok(Some(version.id.to_string()))
+            },
+        )
+        .await?;
+    Ok(job.into())
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -189,6 +223,15 @@ mod tests {
                 storage.clone(),
                 PolarsTabularReader,
             ))
+            .manage(Refresh::new(
+                Imports::new(
+                    SqliteProjectRepository::new(pool.clone()),
+                    SqliteDatasetRepository::new(pool.clone()),
+                    storage.clone(),
+                    PolarsTabularReader,
+                ),
+                datasets_service(&pool, &storage),
+            ))
             .manage(Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
@@ -234,6 +277,7 @@ mod tests {
                 models::model_list,
                 models::model_delete,
                 models::model_predict,
+                dataset_refresh,
                 crate::commands::ai::ai_status,
                 crate::commands::ai::ai_set_key,
                 crate::commands::ai::ai_delete_key,
@@ -1056,6 +1100,77 @@ mod tests {
                 done.then_some(job)
             })
             .expect("the worker job did not finish")
+    }
+
+    #[test]
+    fn a_refresh_reads_the_source_again_and_applies_the_recipe() {
+        let app = app();
+        let project_id = create_project(&app);
+        let path = app.data.path().join("sales.csv");
+        fs::write(&path, "region,amount\n north ,10\nsouth,20\n").unwrap();
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &path, csv);
+        let job = invoke(
+            &app,
+            "dataset_apply_recipe",
+            json!({ "datasetId": dataset["id"], "steps": [{ "op": "trim", "column": "region" }] }),
+        )
+        .unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+
+        fs::write(&path, "region,amount\n north ,10\nsouth,20\n east ,30\n").unwrap();
+        let refresh = |app: &TestApp| {
+            let job = invoke(
+                app,
+                "dataset_refresh",
+                json!({ "datasetId": dataset["id"] }),
+            )
+            .unwrap();
+            finished(app, &job)
+        };
+        let job = refresh(&app);
+        assert_eq!(job["status"], "completed", "{job}");
+        let page = invoke(
+            &app,
+            "dataset_preview",
+            json!({ "datasetId": dataset["id"], "page": { "offset": 0, "limit": 10 } }),
+        )
+        .unwrap();
+        assert_eq!(page["total_rows"], 3);
+        assert_eq!(page["rows"][2][0], "east");
+        let versions = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        assert_eq!(versions[0]["version_number"], 3);
+        assert_eq!(versions[0]["parent_version_id"], Value::Null);
+        // A second refresh does not repeat the steps.
+        assert_eq!(refresh(&app)["status"], "completed");
+        let versions = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        assert_eq!(versions[0]["steps"].as_array().unwrap().len(), 1);
+
+        fs::remove_file(&path).unwrap();
+        let job = refresh(&app);
+        assert_eq!(job["status"], "failed");
+        assert_eq!(job["error_code"], "VALIDATION_FAILED");
+        assert!(
+            fs::read_dir(
+                app.data
+                    .path()
+                    .join("projects")
+                    .join(&*project_id)
+                    .join("tmp")
+            )
+            .map_or(true, |mut d| d.next().is_none())
+        );
     }
 
     #[test]

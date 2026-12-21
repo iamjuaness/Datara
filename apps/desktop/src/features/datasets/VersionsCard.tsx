@@ -1,5 +1,5 @@
 import { Button, Card } from "../../components/ui";
-import { useDatasets, useVersions, type Version } from "./api";
+import { useDatasets, useRefreshDataset, useVersions, type Version } from "./api";
 import { describe } from "./steps";
 
 /** Lists the versions of a dataset with their lineage (spec 11.11). The first version is the current version. */
@@ -16,6 +16,7 @@ export function VersionsCard({
   onOpen: (version: Version | null) => void;
 }) {
   const versions = useVersions(datasetId);
+  const refresh = useRefreshDataset(projectId);
   const list = versions.data ?? [];
   const numbers = new Map(list.map((v) => [v.id, v.version_number]));
   const names = new Map((useDatasets(projectId).data ?? []).map((d) => [d.id, d.name]));
@@ -27,6 +28,20 @@ export function VersionsCard({
           {versions.error.message}
         </p>
       )}
+      <div className="flex flex-col items-start gap-1">
+        <Button variant="secondary" size="sm" disabled={refresh.isPending} onClick={() => refresh.mutate(datasetId)}>
+          Refresh from the source file
+        </Button>
+        <p className="text-xs text-text-muted">
+          Reads the file again and applies the recipe of the current version. The result is a new version.
+        </p>
+        {refresh.isSuccess && <p role="status">Refresh started. See the jobs of the project.</p>}
+        {refresh.isError && (
+          <p role="alert" className="text-danger-text">
+            {refresh.error.message}
+          </p>
+        )}
+      </div>
       <ol className="flex flex-col">
         {list.map((version, index) => {
           const current = index === 0;
@@ -47,7 +62,7 @@ export function VersionsCard({
                 ) : (
                   <>
                     <p className="text-xs text-text-muted">
-                      Made from version {parent ?? "?"} with {version.steps.length}{" "}
+                      Made from {parent ? `version ${parent}` : "the source file"} with {version.steps.length}{" "}
                       {version.steps.length === 1 ? "step" : "steps"}:
                     </p>
                     <ol className="list-decimal pl-5 text-xs">

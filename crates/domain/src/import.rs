@@ -2,10 +2,12 @@
 
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::DomainError;
 
 /// The options to read a delimited text file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CsvOptions {
     /// One ASCII byte, for example `b','` or `b'\t'`.
     pub delimiter: u8,
@@ -51,14 +53,16 @@ pub struct ImportSummary {
 }
 
 /// The options to read one sheet of a workbook (XLSX or XLS).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExcelOptions {
     pub sheet: String,
     pub has_header: bool,
 }
 
-/// The options for one file format.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The options for one file format. The source of a dataset keeps them, so a refresh reads the
+/// file in the same way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "format", rename_all = "snake_case")]
 pub enum ReadOptions {
     Csv(CsvOptions),
     Excel(ExcelOptions),

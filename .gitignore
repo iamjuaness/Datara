@@ -16,3 +16,4 @@ apps/desktop/src-tauri/gen/
 .venv/
 __pycache__/
 .pytest_cache/
+*.tsbuildinfo

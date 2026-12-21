@@ -47,6 +47,8 @@ pub struct DataSource {
     pub original_path: Option<String>,
     pub content_hash: Option<String>,
     pub imported_at: Timestamp,
+    /// How the file was read. `None` for a source of an older version of Datara.
+    pub read_options: Option<crate::import::ReadOptions>,
 }
 
 /// The logical identity of a dataset in a project. It refers to its data, it does not hold it.

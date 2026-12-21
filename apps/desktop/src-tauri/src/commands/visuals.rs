@@ -1,5 +1,5 @@
 //! Chart and dashboard commands: `chart_list`, `chart_save`, `chart_delete`,
-//! `dashboard_list`, `dashboard_save`, `dashboard_delete`, `chart_export_png` (spec 11.13).
+//! `dashboard_list`, `dashboard_save`, `dashboard_delete`, `chart_export_png` (spec 11.13), `report_save` (spec 11.18).
 
 use std::path::PathBuf;
 
@@ -130,6 +130,16 @@ pub async fn chart_export_png(
     Ok(visuals.write_png(&path, &bytes)?)
 }
 
+/// Writes an HTML report of a dashboard.
+#[tauri::command]
+pub async fn report_save(
+    visuals: State<'_, Visuals>,
+    path: PathBuf,
+    html: String,
+) -> Result<(), IpcError> {
+    Ok(visuals.write_report(&path, &html)?)
+}
+
 #[tauri::command]
 pub async fn dashboard_list(
     visuals: State<'_, Visuals>,
@@ -217,7 +227,8 @@ mod tests {
                 dashboard_list,
                 dashboard_save,
                 dashboard_delete,
-                chart_export_png
+                chart_export_png,
+                report_save
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -277,6 +288,28 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err["code"], "VALIDATION_FAILED");
+
+        let report = dir.path().join("report.html");
+        let html = "<!DOCTYPE html><title>Overview</title>";
+        invoke(
+            &webview,
+            "report_save",
+            json!({ "path": report, "html": html }),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&report).unwrap(), html);
+        for (path, html) in [
+            (dir.path().join("report.txt"), html),
+            (report.clone(), "<script>alert(1)</script>"),
+        ] {
+            let err = invoke(
+                &webview,
+                "report_save",
+                json!({ "path": path, "html": html }),
+            )
+            .unwrap_err();
+            assert_eq!(err["code"], "VALIDATION_FAILED");
+        }
 
         invoke(&webview, "chart_delete", json!({ "chartId": chart["id"] })).unwrap();
         invoke(
