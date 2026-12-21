@@ -180,13 +180,23 @@ export type ImportOptions = {
   decimalComma: boolean;
   /** CSV only. */
   nullValues: string[];
-  /** Excel only. `null` reads the first sheet. */
+  /** An Excel sheet or a SQLite table. `null` reads the first one. */
   sheetName: string | null;
 };
 
 /** `true` for XLSX and XLS files. */
 export function isWorkbook(path: string): boolean {
   return /\.(xlsx|xls)$/i.test(path);
+}
+
+/** `true` for SQLite databases. The sheets of a database are its tables and views. */
+export function isDatabase(path: string): boolean {
+  return /\.(sqlite|sqlite3|db)$/i.test(path);
+}
+
+/** `true` for CSV and TSV files. */
+export function isText(path: string): boolean {
+  return /\.(csv|tsv)$/i.test(path);
 }
 
 const datasetsKey = (projectId: string) => ["projects", projectId, "datasets"] as const;
@@ -292,7 +302,7 @@ export function useSheets(path: string) {
   return useQuery({
     queryKey: ["import-sheets", path],
     queryFn: () => invokeCommand("import_list_sheets", z.array(z.string()), { path }),
-    enabled: isWorkbook(path),
+    enabled: isWorkbook(path) || isDatabase(path),
     retry: false,
   });
 }

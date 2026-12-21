@@ -66,15 +66,31 @@ pub struct ExcelOptions {
 pub enum ReadOptions {
     Csv(CsvOptions),
     Excel(ExcelOptions),
+    Parquet,
+    /// One table or view of a SQLite database.
+    Sqlite {
+        table: String,
+    },
+    /// The plugin that reads the file (spec 11.19).
+    Plugin {
+        id: String,
+    },
 }
 
 /// Reads tabular files. The implementation runs the file work outside the async runtime.
 pub trait TabularReader: Send + Sync {
-    /// Returns the sheet names of a workbook, in workbook order.
+    /// Returns the sheet names of a workbook in workbook order, or the tables and views of a
+    /// SQLite database in name order.
     fn sheet_names(
         &self,
         path: &Path,
     ) -> impl Future<Output = Result<Vec<String>, DomainError>> + Send;
+
+    /// Returns the id of the installed plugin that reads files with this lowercase extension.
+    fn plugin_for(
+        &self,
+        extension: &str,
+    ) -> impl Future<Output = Result<Option<String>, DomainError>> + Send;
 
     /// Reads the first `max_rows` data rows of a file.
     fn preview(

@@ -2099,6 +2099,39 @@ Objetivo: entregar resultados fuera de la app y repetir un análisis con datos n
 3\. Refrescar un dataset con filas nuevas y ver la receta aplicada una sola vez.\
 4\. Un archivo de origen que no existe falla el job y no deja archivos temporales.
 
+\## \*\*11.19. Etapa 10 — Plugins, conectores y seguridad\*\*
+
+Objetivo: leer más orígenes de datos, permitir formatos de otras personas y preparar la versión 1.0.
+
+\*\*Alcance\*\*
+
+\- Conector Parquet: tablas planas.\
+\- Conector SQLite (\`.sqlite\`, \`.sqlite3\`, \`.db\`): una tabla o una vista, en modo de solo lectura.\
+\- Plugins WebAssembly que agregan un tipo de archivo. Un plugin convierte los bytes de un archivo a CSV (ADR-014 y \`docs/development/plugins.md\`).\
+\- Un plugin de ejemplo para JSON Lines.\
+\- Documento de seguridad, hashes SHA-256 y SBOM en cada release.
+
+\*\*Fuera de alcance\*\*
+
+\- Conectores de red, por ejemplo PostgreSQL. Necesitan credenciales y una interfaz nueva.\
+\- Tienda de plugins, y plugins de gráficos, de IA o de exportación.\
+\- Firma del instalador. Necesita un certificado del propietario del producto.
+
+\*\*Reglas\*\*
+
+\- Un plugin no tiene imports: no puede usar archivos, red ni procesos.\
+\- Un plugin tiene límites de memoria, de instrucciones y de tamaño de archivo.\
+\- Un plugin no puede reemplazar un tipo de archivo que Datara ya lee. Dos plugins no pueden leer el mismo tipo.\
+\- Quitar un plugin no borra datasets. Un refresco de esos datasets necesita el plugin.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Importar un archivo Parquet y una tabla de una base SQLite.\
+2\. Instalar un plugin, importar un archivo con él y quitarlo.\
+3\. Rechazar un plugin con imports, sin fin o con un tipo de archivo de Datara.\
+4\. Compilar el plugin de ejemplo y ejecutarlo en la app.\
+5\. Publicar los hashes y el SBOM con cada release.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
@@ -2266,6 +2299,15 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S9.1   \| Reporte HTML            \| Botón Export report en el dashboard        \|\
 \| S9.2   \| Refresco de datasets    \| Operación \`dataset.refresh\` y su botón     \|\
 \| S9.3   \| Integración completa    \| Pruebas y v0.9.0-alpha.1                   \|
+
+\## \*\*12.12. Etapa 10 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades              \| Entregable                                   \|\
+\| ------ \| ------------------------ \| -------------------------------------------- \|\
+\| S10.1  \| Conectores               \| Importar Parquet y SQLite                    \|\
+\| S10.2  \| Plugins                  \| Host WebAssembly, tarjeta Plugins y ejemplo  \|\
+\| S10.3  \| Seguridad                \| Documento, hashes y SBOM                     \|\
+\| S10.4  \| Integración completa     \| Pruebas y v1.0.0-beta.1                      \|
 
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 

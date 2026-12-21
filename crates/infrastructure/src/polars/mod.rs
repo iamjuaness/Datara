@@ -1,4 +1,6 @@
-//! [`TabularReader`] with Polars. CSV files go through the Polars CSV reader, workbooks through [`crate::excel`].
+//! [`TabularReader`] with Polars. CSV and Parquet files go through the Polars
+//! readers, workbooks through `crate::excel`, databases through `crate::sqlite` and other files
+//! through a plugin of [`crate::plugins`].
 
 mod explorer;
 mod export;
@@ -14,17 +16,65 @@ use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::{
     ColumnInfo, CsvOptions, ImportSummary, ReadOptions, TablePreview, TabularReader,
 };
+use datara_domain::plugin::PluginHost;
 use polars::prelude::*;
 use sha2::{Digest, Sha256};
 
-/// Reads CSV files and workbooks on the blocking thread pool of Tokio.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PolarsTabularReader;
+use crate::plugins::WasmPlugins;
+
+/// Reads files on the blocking thread pool of Tokio. The default reader has no plugins.
+#[derive(Debug, Clone, Default)]
+pub struct PolarsTabularReader {
+    plugins: WasmPlugins,
+}
+
+impl PolarsTabularReader {
+    #[must_use]
+    pub fn new(plugins: WasmPlugins) -> Self {
+        Self { plugins }
+    }
+
+    async fn read(
+        &self,
+        path: &Path,
+        options: &ReadOptions,
+        n_rows: Option<usize>,
+    ) -> Result<DataFrame, DomainError> {
+        let path = path.to_path_buf();
+        match options.clone() {
+            ReadOptions::Csv(csv) => run_blocking(move || read_csv(&path, &csv, n_rows)).await,
+            ReadOptions::Excel(excel) => {
+                run_blocking(move || crate::excel::read_sheet(&path, &excel, n_rows)).await
+            }
+            ReadOptions::Parquet => run_blocking(move || read_parquet(&path, n_rows)).await,
+            ReadOptions::Sqlite { table } => crate::sqlite::read_table(&path, &table, n_rows).await,
+            ReadOptions::Plugin { id } => {
+                let plugins = self.plugins.clone();
+                run_blocking(move || read_csv_bytes(plugins.convert(&id, &path)?, n_rows)).await
+            }
+        }
+    }
+}
 
 impl TabularReader for PolarsTabularReader {
     async fn sheet_names(&self, path: &Path) -> Result<Vec<String>, DomainError> {
+        let workbook = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("xls"));
+        if !workbook {
+            return crate::sqlite::table_names(path).await;
+        }
         let path = path.to_path_buf();
         run_blocking(move || crate::excel::sheet_names(&path)).await
+    }
+
+    async fn plugin_for(&self, extension: &str) -> Result<Option<String>, DomainError> {
+        let plugins = self.plugins.list().await?;
+        Ok(plugins
+            .into_iter()
+            .map(|p| p.manifest)
+            .find(|m| m.extensions.iter().any(|e| e == extension))
+            .map(|m| m.id))
     }
 
     async fn preview(
@@ -33,9 +83,9 @@ impl TabularReader for PolarsTabularReader {
         options: &ReadOptions,
         max_rows: usize,
     ) -> Result<TablePreview, DomainError> {
-        let (path, options) = (path.to_path_buf(), options.clone());
+        let df = self.read(path, options, Some(max_rows)).await?;
+        let path = path.to_path_buf();
         run_blocking(move || {
-            let df = read(&path, &options, Some(max_rows))?;
             Ok(TablePreview {
                 columns: columns(&df),
                 rows: rows(&df).map_err(|e| {
@@ -53,11 +103,10 @@ impl TabularReader for PolarsTabularReader {
         options: &ReadOptions,
         target: &Path,
     ) -> Result<ImportSummary, DomainError> {
-        let (source, options, target) =
-            (source.to_path_buf(), options.clone(), target.to_path_buf());
+        // shortcut: the whole file is in memory. Use a streaming sink for big files with the Job Manager (S1.7).
+        let mut df = self.read(source, options, None).await?;
+        let target = target.to_path_buf();
         run_blocking(move || {
-            // shortcut: the whole file is in memory. Use a streaming sink for big files with the Job Manager (S1.7).
-            let mut df = read(&source, &options, None)?;
             write_parquet(&mut df, &target)?;
             let columns = columns(&df);
             Ok(ImportSummary {
@@ -70,18 +119,46 @@ impl TabularReader for PolarsTabularReader {
     }
 }
 
-fn read(
-    path: &Path,
-    options: &ReadOptions,
-    n_rows: Option<usize>,
-) -> Result<DataFrame, DomainError> {
-    match options {
-        ReadOptions::Csv(csv) => read_csv(path, csv, n_rows),
-        ReadOptions::Excel(excel) => crate::excel::read_sheet(path, excel, n_rows),
-    }
+/// Reads the CSV text of a plugin. The text has a header and uses commas.
+fn read_csv_bytes(csv: Vec<u8>, n_rows: Option<usize>) -> Result<DataFrame, DomainError> {
+    CsvReadOptions::default()
+        .with_n_rows(n_rows)
+        .into_reader_with_file_handle(std::io::Cursor::new(csv))
+        .finish()
+        .map_err(|e| {
+            DomainError::new(
+                ErrorCode::ImportFailed,
+                "The plugin did not return a valid table.",
+            )
+            .with_detail(e.to_string())
+        })
 }
 
-async fn run_blocking<T: Send + 'static>(
+fn read_parquet(path: &Path, n_rows: Option<usize>) -> Result<DataFrame, DomainError> {
+    let file = File::open(path).map_err(|e| open_error(path, &e))?;
+    let df = ParquetReader::new(file)
+        .with_slice(n_rows.map(|n| (0, n)))
+        .finish()
+        .map_err(|e| {
+            DomainError::new(
+                ErrorCode::ImportFailed,
+                "The file could not be read as Parquet.",
+            )
+            .with_detail(format!("{}: {e}", path.display()))
+        })?;
+    if let Some(column) = df.columns().iter().find(|c| c.dtype().is_nested()) {
+        return Err(DomainError::new(
+            ErrorCode::ImportFailed,
+            format!(
+                "The column {} holds lists or records. Datara reads flat tables only.",
+                column.name()
+            ),
+        ));
+    }
+    Ok(df)
+}
+
+pub(crate) async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DomainError> + Send + 'static,
 ) -> Result<T, DomainError> {
     tokio::task::spawn_blocking(work).await.map_err(|e| {
@@ -264,7 +341,7 @@ mod tests {
             "a.csv",
             "name,age,price,active\nAna,30,1.5,true\nLuis,,2.25,false\n",
         );
-        let preview = PolarsTabularReader
+        let preview = PolarsTabularReader::default()
             .preview(&path, &csv(CsvOptions::default()), 10)
             .await
             .unwrap();
@@ -282,7 +359,7 @@ mod tests {
     async fn preview_reads_only_max_rows() {
         let dir = tempfile::tempdir().unwrap();
         let path = write(&dir, "a.csv", "n\n1\n2\n3\n");
-        let preview = PolarsTabularReader
+        let preview = PolarsTabularReader::default()
             .preview(&path, &csv(CsvOptions::default()), 2)
             .await
             .unwrap();
@@ -299,7 +376,7 @@ mod tests {
             null_values: vec!["NA".into()],
             ..CsvOptions::default()
         };
-        let preview = PolarsTabularReader
+        let preview = PolarsTabularReader::default()
             .preview(&path, &csv(options), 10)
             .await
             .unwrap();
@@ -316,7 +393,7 @@ mod tests {
             has_header: false,
             ..CsvOptions::default()
         };
-        let preview = PolarsTabularReader
+        let preview = PolarsTabularReader::default()
             .preview(&path, &csv(options), 10)
             .await
             .unwrap();
@@ -329,7 +406,7 @@ mod tests {
         // Spec 11.5: do not guess the meaning of 01/02/2026.
         let dir = tempfile::tempdir().unwrap();
         let path = write(&dir, "a.csv", "d\n01/02/2026\n");
-        let preview = PolarsTabularReader
+        let preview = PolarsTabularReader::default()
             .preview(&path, &csv(CsvOptions::default()), 10)
             .await
             .unwrap();
@@ -341,7 +418,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = write(&dir, "a.csv", "name,age\nAna,30\nLuis,41\n");
         let target = dir.path().join("out").join("v1.parquet");
-        let summary = PolarsTabularReader
+        let summary = PolarsTabularReader::default()
             .to_parquet(&source, &csv(CsvOptions::default()), &target)
             .await
             .unwrap();
@@ -358,15 +435,37 @@ mod tests {
     async fn invalid_input_is_an_import_error() {
         let dir = tempfile::tempdir().unwrap();
         let bad = write(&dir, "bad.csv", "a,b\n1,2,3,4\n");
-        let err = PolarsTabularReader
+        let err = PolarsTabularReader::default()
             .preview(&bad, &csv(CsvOptions::default()), 10)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::ImportFailed);
 
         let missing = dir.path().join("missing.csv");
-        let err = PolarsTabularReader
+        let err = PolarsTabularReader::default()
             .preview(&missing, &csv(CsvOptions::default()), 10)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ImportFailed);
+    }
+
+    #[tokio::test]
+    async fn parquet_files_are_read_and_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.parquet");
+        let mut df = df!("x" => [1_i64, 2, 3], "t" => ["a", "b", "c"]).unwrap();
+        write_parquet(&mut df, &path).unwrap();
+        let reader = PolarsTabularReader::default();
+        let preview = reader
+            .preview(&path, &ReadOptions::Parquet, 2)
+            .await
+            .unwrap();
+        assert_eq!(preview.rows.len(), 2);
+        assert_eq!(preview.columns[0].data_type, "Int64");
+
+        fs::write(&path, "x").unwrap();
+        let err = reader
+            .preview(&path, &ReadOptions::Parquet, 2)
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::ImportFailed);

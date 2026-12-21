@@ -180,6 +180,8 @@ const analysis = {
   created_at: "2026-12-19T10:00:00Z",
 };
 
+const plugin = { id: "json-lines", name: "JSON Lines", version: "1.0.0", extensions: ["jsonl"], content_hash: "sha256:aa" };
+
 const model = {
   id: "019b2c4e-0000-7000-8000-0000000000b1",
   project_id: project.id,
@@ -224,6 +226,8 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
         return datasets;
       case "plugin:dialog|open":
         return file;
+      case "plugin_list":
+        return [plugin];
       case "import_list_sheets":
         return ["Notes", "Sales"];
       case "import_preview":
@@ -356,7 +360,7 @@ describe("datasets", () => {
   it("selects a file, shows the preview and imports it", async () => {
     const calls = mockBackend();
     renderApp(`/projects/${project.id}`);
-    expect(await screen.findByText("No datasets yet. Import a CSV or Excel file to start.")).toBeInTheDocument();
+    expect(await screen.findByText("No datasets yet. Import a file to start, for example CSV, Excel, Parquet or SQLite.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Import file" }));
     const dialog = await screen.findByRole("dialog", { name: "Import file" });
@@ -392,6 +396,25 @@ describe("datasets", () => {
     expect(imported?.args.options?.sheetName).toBe("Sales");
   });
 
+  it("selects a table of a SQLite database and offers the file types of the plugins", async () => {
+    const calls = mockBackend("C:\\data\\shop.db");
+    renderApp(`/projects/${project.id}`);
+    await waitFor(() => expect(calls.some((c) => c.cmd === "plugin_list")).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Import file" }));
+    const table = await screen.findByLabelText("Table");
+    await waitFor(() => expect(table).toBeEnabled());
+    fireEvent.change(table, { target: { value: "Sales" } });
+    expect(screen.queryByLabelText("Delimiter")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("First row is the header")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(calls.filter((c) => c.cmd === "import_preview").pop()?.args.options?.sheetName).toBe("Sales"),
+    );
+    const dialog = calls.find((c) => c.cmd === "plugin:dialog|open")?.args.options as unknown as {
+      filters: { extensions: string[] }[];
+    };
+    expect(dialog.filters[0].extensions).toEqual(expect.arrayContaining(["parquet", "db", "jsonl"]));
+  });
+
   it("opens a dataset with its schema and deletes it", async () => {
     mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}`);
@@ -403,7 +426,7 @@ describe("datasets", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete dataset" }));
-    expect(await screen.findByText("No datasets yet. Import a CSV or Excel file to start.")).toBeInTheDocument();
+    expect(await screen.findByText("No datasets yet. Import a file to start, for example CSV, Excel, Parquet or SQLite.")).toBeInTheDocument();
     expect(window.location.hash).toBe(`#/projects/${project.id}`);
   });
 

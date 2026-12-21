@@ -6,6 +6,7 @@ pub mod datasets;
 pub mod imports;
 pub mod jobs;
 pub mod models;
+pub mod plugins;
 pub mod projects;
 pub mod statistics;
 pub mod visuals;

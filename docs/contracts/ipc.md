@@ -19,7 +19,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `project_get` | `{ "projectId" }` | `Project` |
 | `project_update` | `{ "projectId", "input": ProjectInput }` | `Project` |
 | `project_delete` | `{ "projectId" }` | `null` |
-| `import_list_sheets` | `{ "path" }` | `string[]`, sheet names of an XLSX or XLS file |
+| `import_list_sheets` | `{ "path" }` | `string[]`, sheet names of an XLSX or XLS file, or tables and views of a SQLite database |
 | `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
 | `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Job`. The command checks the request, then the import runs in the job. The job `result_ref` is the dataset ID. |
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
@@ -54,12 +54,17 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `ai_set_key` | `{ "key" }` | `null`. Stores the Anthropic API key in the credential store of the operating system. A key with spaces gives `VALIDATION_FAILED`. |
 | `ai_delete_key` | none | `null` |
 | `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. Without a key, it gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
+| `plugin_list` | none | `Plugin[]`, in id order |
+| `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
+| `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
 | `model_predict` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[] }` | `Job` with the operation `model.predict`. The job adds the column `prediction` and saves the result as the new current version. On success, `result_ref` is the id of the new version. A dataset without the model features fails the job with `VALIDATION_FAILED`. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
 `ImportOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[], "sheetName": string | null }`.
-The file extension selects the format: `.csv`, `.tsv`, `.xlsx` or `.xls`. The backend ignores the options of the other format.
+The file extension selects the format: `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.sqlite`, `.sqlite3`, `.db` or a type of an installed plugin. The backend ignores the options of the other formats.
+`sheetName` is a sheet of a workbook or a table of a SQLite database. A `null` value reads the first one.
+`Plugin` is `{ "id", "name", "version", "extensions": string[], "content_hash" }`.
 A `null` delimiter uses a comma for `.csv` and a tab for `.tsv`. A `null` sheet name reads the first sheet.
 In a workbook, empty cells and Excel errors are null. Date cells make a `Date` column, or a `Datetime` column if a cell has a time.
 `Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.

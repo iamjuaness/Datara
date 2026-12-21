@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
-import { isWorkbook, useImportDataset, usePreview, useSheets, type ImportOptions, type Preview } from "./api";
+import { isDatabase, isText, isWorkbook, useImportDataset, usePreview, useSheets, type ImportOptions, type Preview } from "./api";
 
 const defaultOptions: ImportOptions = {
   delimiter: "",
@@ -32,6 +32,7 @@ export function ImportDialog({ projectId, path, onClose }: ImportDialogProps) {
 function ImportForm({ projectId, path, onDone }: { projectId: string; path: string; onDone: () => void }) {
   const [options, setOptions] = useState(defaultOptions);
   const workbook = isWorkbook(path);
+  const database = isDatabase(path);
   const sheets = useSheets(path);
   const preview = usePreview(path, options);
   const importDataset = useImportDataset(projectId);
@@ -39,10 +40,10 @@ function ImportForm({ projectId, path, onDone }: { projectId: string; path: stri
 
   return (
     <div className="flex flex-col gap-4">
-      {workbook ? (
+      {(workbook || database) && (
         <div className="flex items-end gap-6">
           <label className="flex flex-col gap-1.5">
-            <span className="font-medium">Sheet</span>
+            <span className="font-medium">{database ? "Table" : "Sheet"}</span>
             <select
               className="h-9 min-w-48 rounded-md border border-border bg-bg px-3 text-text"
               value={options.sheetName ?? sheets.data?.[0] ?? ""}
@@ -56,15 +57,16 @@ function ImportForm({ projectId, path, onDone }: { projectId: string; path: stri
               ))}
             </select>
           </label>
-          <Checkbox
-            label="First row is the header"
-            checked={options.hasHeader}
-            onChange={(hasHeader) => setOptions({ ...options, hasHeader })}
-          />
+          {workbook && (
+            <Checkbox
+              label="First row is the header"
+              checked={options.hasHeader}
+              onChange={(hasHeader) => setOptions({ ...options, hasHeader })}
+            />
+          )}
         </div>
-      ) : (
-        <CsvFields options={options} setOptions={setOptions} />
       )}
+      {isText(path) && <CsvFields options={options} setOptions={setOptions} />}
 
       {preview.isPending && <p className="text-text-muted">Reading the file…</p>}
       {preview.data && <PreviewTable preview={preview.data} />}

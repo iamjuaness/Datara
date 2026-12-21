@@ -1,0 +1,21 @@
+[package]
+name = "datara-plugin-json-lines"
+description = "Example Datara plugin: reads JSON Lines files."
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+# A plugin is not a member of the Datara workspace. It has another target.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"
+strip = true

@@ -216,19 +216,21 @@ mod tests {
     fn app_in(data: tempfile::TempDir, pool: datara_storage::sqlite::SqlitePool) -> TestApp {
         let storage = LocalStorageProvider::new(data.path());
         let jobs_pool = pool.clone();
+        let plugins = datara_infrastructure::plugins::WasmPlugins::new(data.path().join("plugins"));
         let app = mock_builder()
+            .manage(plugins.clone())
             .manage(Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
-                PolarsTabularReader,
+                PolarsTabularReader::new(plugins.clone()),
             ))
             .manage(Refresh::new(
                 Imports::new(
                     SqliteProjectRepository::new(pool.clone()),
                     SqliteDatasetRepository::new(pool.clone()),
                     storage.clone(),
-                    PolarsTabularReader,
+                    PolarsTabularReader::new(plugins),
                 ),
                 datasets_service(&pool, &storage),
             ))
@@ -278,6 +280,9 @@ mod tests {
                 models::model_delete,
                 models::model_predict,
                 dataset_refresh,
+                crate::commands::plugins::plugin_list,
+                crate::commands::plugins::plugin_install,
+                crate::commands::plugins::plugin_remove,
                 crate::commands::ai::ai_status,
                 crate::commands::ai::ai_set_key,
                 crate::commands::ai::ai_delete_key,
@@ -1100,6 +1105,60 @@ mod tests {
                 done.then_some(job)
             })
             .expect("the worker job did not finish")
+    }
+
+    #[test]
+    fn a_plugin_adds_a_file_type() {
+        let app = app();
+        let project_id = create_project(&app);
+        let data = app.data.path().join("notes.txt");
+        fs::write(&data, "word,count\nhello,3\n").unwrap();
+        let preview = |app: &TestApp| {
+            invoke(
+                app,
+                "import_preview",
+                json!({ "path": data, "options": options() }),
+            )
+        };
+        assert_eq!(preview(&app).unwrap_err()["code"], "INVALID_FILE_FORMAT");
+
+        // A plugin in the text format of WebAssembly. It returns the file as it is.
+        let manifest =
+            r#"{"abi":1,"id":"text","name":"Text","version":"1.0.0","extensions":["txt"]}"#;
+        let plugin = app.data.path().join("text.wasm");
+        fs::write(
+            &plugin,
+            format!(
+                r#"(module (memory (export "memory") 1) (data (i32.const 0) "{}")
+                (func (export "describe") (result i64) (i64.const {}))
+                (func (export "alloc") (param i32) (result i32) (i32.const 1024))
+                (func (export "convert") (param i32 i32) (result i64)
+                  (i64.or (i64.const 4398046511104) (i64.extend_i32_u (local.get 1)))))"#,
+                manifest.replace('"', "\\\""),
+                manifest.len()
+            ),
+        )
+        .unwrap();
+        let installed = invoke(&app, "plugin_install", json!({ "path": plugin })).unwrap();
+        assert_eq!(installed["extensions"], json!(["txt"]));
+        let list = invoke(&app, "plugin_list", json!({})).unwrap();
+        assert_eq!(list, json!([installed]));
+
+        assert_eq!(preview(&app).unwrap()["rows"], json!([["hello", "3"]]));
+        let dataset = import(&app, &project_id, &data, options());
+        assert_eq!(dataset["row_count"], 1);
+
+        invoke(&app, "plugin_remove", json!({ "pluginId": "text" })).unwrap();
+        assert_eq!(preview(&app).unwrap_err()["code"], "INVALID_FILE_FORMAT");
+        // The source needs its plugin for a refresh. The dataset stays.
+        let job = invoke(
+            &app,
+            "dataset_refresh",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        assert_eq!(finished(&app, &job)["error_code"], "VALIDATION_FAILED");
+        invoke(&app, "dataset_get", json!({ "datasetId": dataset["id"] })).unwrap();
     }
 
     #[test]

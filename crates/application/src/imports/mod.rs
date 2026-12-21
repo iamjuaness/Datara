@@ -28,7 +28,7 @@ pub struct ImportInput {
     pub decimal_comma: bool,
     /// CSV: text values to read as null.
     pub null_values: Vec<String>,
-    /// Excel: the sheet to read. `None` reads the first sheet.
+    /// Excel: the sheet to read. SQLite: the table to read. `None` reads the first one.
     pub sheet_name: Option<String>,
 }
 
@@ -79,17 +79,19 @@ where
         }
     }
 
-    /// Returns the sheet names of an XLSX or XLS workbook.
+    /// Returns the sheet names of an XLSX or XLS workbook, or the tables of a SQLite database.
     ///
     /// # Errors
     ///
     /// `INVALID_FILE_FORMAT` for other files or a damaged workbook, `IMPORT_FAILED` if the read fails.
     pub async fn list_sheets(&self, path: &Path) -> Result<Vec<String>, DomainError> {
-        match source_type(path)? {
-            SourceType::LocalXlsx | SourceType::LocalXls => self.reader.sheet_names(path).await,
-            SourceType::LocalCsv | SourceType::LocalTsv => Err(DomainError::new(
+        match self.source_type(path).await? {
+            SourceType::LocalXlsx | SourceType::LocalXls | SourceType::LocalSqlite => {
+                self.reader.sheet_names(path).await
+            }
+            _ => Err(DomainError::new(
                 ErrorCode::InvalidFileFormat,
-                "Only Excel workbooks have sheets.",
+                "Only Excel workbooks and SQLite databases have sheets.",
             )),
         }
     }
@@ -104,7 +106,8 @@ where
         path: &Path,
         input: &ImportInput,
     ) -> Result<TablePreview, DomainError> {
-        let options = self.read_options(path, source_type(path)?, input).await?;
+        let source_type = self.source_type(path).await?;
+        let options = self.read_options(path, source_type, input).await?;
         self.reader.preview(path, &options, PREVIEW_ROWS).await
     }
 
@@ -120,7 +123,7 @@ where
         path: &Path,
         input: &ImportInput,
     ) -> Result<PreparedImport, DomainError> {
-        let source_type = source_type(path)?;
+        let source_type = self.source_type(path).await?;
         let options = self.read_options(path, source_type, input).await?;
         if self.projects.get(project_id).await?.is_none() {
             return Err(DomainError::new(
@@ -278,41 +281,74 @@ where
             SourceType::LocalCsv | SourceType::LocalTsv => {
                 Ok(ReadOptions::Csv(csv_options(input, source_type)?))
             }
-            SourceType::LocalXlsx | SourceType::LocalXls => {
-                let sheet = match &input.sheet_name {
-                    Some(sheet) => sheet.clone(),
-                    None => self
-                        .reader
-                        .sheet_names(path)
-                        .await?
-                        .into_iter()
-                        .next()
-                        .ok_or_else(|| {
-                            DomainError::new(ErrorCode::ImportFailed, "The workbook has no sheets.")
-                        })?,
-                };
-                Ok(ReadOptions::Excel(ExcelOptions {
-                    sheet,
-                    has_header: input.has_header,
-                }))
-            }
+            SourceType::LocalXlsx | SourceType::LocalXls => Ok(ReadOptions::Excel(ExcelOptions {
+                sheet: self.sheet(path, input).await?,
+                has_header: input.has_header,
+            })),
+            SourceType::LocalParquet => Ok(ReadOptions::Parquet),
+            SourceType::LocalSqlite => Ok(ReadOptions::Sqlite {
+                table: self.sheet(path, input).await?,
+            }),
+            SourceType::Plugin => Ok(ReadOptions::Plugin {
+                id: self.plugin(path).await?.ok_or_else(unknown_format)?,
+            }),
         }
+    }
+
+    /// The selected sheet or table, or the first one of the file.
+    async fn sheet(&self, path: &Path, input: &ImportInput) -> Result<String, DomainError> {
+        if let Some(sheet) = &input.sheet_name {
+            return Ok(sheet.clone());
+        }
+        let sheets = self.reader.sheet_names(path).await?;
+        sheets.into_iter().next().ok_or_else(|| {
+            DomainError::new(
+                ErrorCode::ImportFailed,
+                "The file has no sheets and no tables.",
+            )
+        })
+    }
+
+    /// The type of a file from its extension. An installed plugin can add an extension.
+    async fn source_type(&self, path: &Path) -> Result<SourceType, DomainError> {
+        if let Some(source_type) = built_in_type(path) {
+            return Ok(source_type);
+        }
+        match self.plugin(path).await? {
+            Some(_) => Ok(SourceType::Plugin),
+            None => Err(unknown_format()),
+        }
+    }
+
+    async fn plugin(&self, path: &Path) -> Result<Option<String>, DomainError> {
+        self.reader.plugin_for(&extension(path)).await
     }
 }
 
-fn source_type(path: &Path) -> Result<SourceType, DomainError> {
-    let extension = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_ascii_lowercase());
-    match extension.as_deref() {
-        Some("csv") => Ok(SourceType::LocalCsv),
-        Some("tsv") => Ok(SourceType::LocalTsv),
-        Some("xlsx") => Ok(SourceType::LocalXlsx),
-        Some("xls") => Ok(SourceType::LocalXls),
-        _ => Err(DomainError::new(
-            ErrorCode::InvalidFileFormat,
-            "Select a CSV, TSV, XLSX or XLS file.",
-        )),
+/// The lowercase extension of a file, without the dot.
+fn extension(path: &Path) -> String {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn unknown_format() -> DomainError {
+    DomainError::new(
+        ErrorCode::InvalidFileFormat,
+        "Select a CSV, TSV, XLSX, XLS, Parquet or SQLite file, or install a plugin for this file type.",
+    )
+}
+
+/// The type of a file that Datara reads without a plugin.
+fn built_in_type(path: &Path) -> Option<SourceType> {
+    match extension(path).as_str() {
+        "csv" => Some(SourceType::LocalCsv),
+        "tsv" => Some(SourceType::LocalTsv),
+        "xlsx" => Some(SourceType::LocalXlsx),
+        "xls" => Some(SourceType::LocalXls),
+        "parquet" => Some(SourceType::LocalParquet),
+        "sqlite" | "sqlite3" | "db" => Some(SourceType::LocalSqlite),
+        _ => None,
     }
 }
 
@@ -372,24 +408,22 @@ mod tests {
 
     #[test]
     fn source_type_comes_from_the_extension() {
-        assert_eq!(
-            source_type(Path::new("a/Sales.CSV")).unwrap(),
-            SourceType::LocalCsv
-        );
-        assert_eq!(
-            source_type(Path::new("a.tsv")).unwrap(),
-            SourceType::LocalTsv
-        );
-        assert_eq!(
-            source_type(Path::new("a.XLSX")).unwrap(),
-            SourceType::LocalXlsx
-        );
-        assert_eq!(
-            source_type(Path::new("a.xls")).unwrap(),
-            SourceType::LocalXls
-        );
-        let err = source_type(Path::new("a.json")).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::InvalidFileFormat);
+        for (name, expected) in [
+            ("a/Sales.CSV", Some(SourceType::LocalCsv)),
+            ("a.tsv", Some(SourceType::LocalTsv)),
+            ("a.XLSX", Some(SourceType::LocalXlsx)),
+            ("a.xls", Some(SourceType::LocalXls)),
+            ("a.parquet", Some(SourceType::LocalParquet)),
+            ("a.db", Some(SourceType::LocalSqlite)),
+            ("a.json", None),
+            ("a", None),
+        ] {
+            assert_eq!(built_in_type(Path::new(name)), expected, "{name}");
+        }
+        // Each built-in extension of the domain has a type, so a plugin cannot take it.
+        for extension in datara_domain::plugin::BUILT_IN_EXTENSIONS {
+            assert!(built_in_type(&Path::new("a").with_extension(extension)).is_some());
+        }
     }
 
     #[test]
