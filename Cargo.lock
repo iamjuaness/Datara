@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "datara-application"
-version = "0.8.0-alpha.1"
+version = "0.9.0-alpha.1"
 dependencies = [
  "datara-domain",
  "datara-shared",
@@ -1188,11 +1188,11 @@ dependencies = [
 
 [[package]]
 name = "datara-core"
-version = "0.8.0-alpha.1"
+version = "0.9.0-alpha.1"
 
 [[package]]
 name = "datara-desktop"
-version = "0.8.0-alpha.1"
+version = "0.9.0-alpha.1"
 dependencies = [
  "datara-application",
  "datara-domain",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "datara-domain"
-version = "0.8.0-alpha.1"
+version = "0.9.0-alpha.1"
 dependencies = [
  "datara-shared",
  "jiff",
@@ -1224,7 +1224,7 @@ dependencies = [
 
 [[package]]
 name = "datara-infrastructure"
-version = "0.8.0-alpha.1"
+version = "0.9.0-alpha.1"
 dependencies = [
  "anthropic",
  "calamine",
@@ -1246,7 +1246,7 @@ dependencies = [
 
 [[package]]
 name = "datara-shared"
-version = "0.8.0-alpha.1"
+version = "0.9.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "datara-storage"
-version = "0.8.0-alpha.1"
+version = "0.9.0-alpha.1"
 dependencies = [
  "datara-domain",
  "datara-shared",

@@ -335,6 +335,9 @@ function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] 
           void emit("job:completed", done);
         }, 0);
         return jobs[0];
+      case "dataset_refresh":
+        jobs = [{ ...job, operation: "dataset.refresh", label: "Refresh ventas from ventas.csv", status: "running", progress: 0.05, message: "Reading the source file" }];
+        return jobs[0];
       case "dataset_apply_recipe":
         jobs = [{ ...job, operation: "dataset.transform", label: "Transform ventas", status: "running", progress: 0.1, message: "Applying the recipe" }];
         return jobs[0];
@@ -472,6 +475,14 @@ describe("datasets", () => {
     await waitFor(() => expect(lastPage()).toMatchObject({ offset: 0, versionId: versions[1].id }));
     expect(card.getByRole("button", { name: "Open version 1" })).toBeDisabled();
     expect(screen.getByText(/^Version 1 · 2 rows/)).toBeInTheDocument();
+  });
+
+  it("refreshes a dataset from its source file as a job", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/datasets/${dataset.id}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh from the source file" }));
+    expect(await screen.findByText(/Refresh started/)).toBeInTheDocument();
+    expect(calls.find((c) => c.cmd === "dataset_refresh")?.args).toEqual({ datasetId: dataset.id });
   });
 
   it("builds a recipe with a live preview and applies it as a job", async () => {

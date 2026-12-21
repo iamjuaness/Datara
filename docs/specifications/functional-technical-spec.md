@@ -2069,6 +2069,36 @@ Objetivo: encontrar patrones de negocio en una medida sin que el usuario elija u
 3\. Guardar el resultado en la lista de análisis.\
 4\. Pruebas del worker con datos que tienen un líder, un segmento distinto y una tendencia.
 
+\## \*\*11.18. Etapa 9 — Reporting + Automation\*\*
+
+Objetivo: entregar resultados fuera de la app y repetir un análisis con datos nuevos.
+
+\*\*Alcance\*\*
+
+\- Exportar un dashboard como un reporte: un solo archivo HTML con los gráficos como imágenes PNG, el filtro y la fecha.\
+\- Refrescar un dataset: leer otra vez el archivo de origen y aplicar otra vez la receta.\
+\- Guardar las opciones de importación con el origen (columna \`read\_options\`, migración 0010).
+
+\*\*Fuera de alcance\*\*
+
+\- Exportar a PDF o PowerPoint. El usuario imprime el HTML a PDF desde el navegador.\
+\- Refrescos programados o al cambiar el archivo.
+
+\*\*Reglas\*\*
+
+\- El reporte no carga recursos externos ni ejecuta scripts. Una política CSP lo impide.\
+\- Un refresco crea una versión nueva sin versión padre: sus pasos aplican al archivo de origen.\
+\- Las versiones anteriores, los gráficos y los análisis no cambian. Cada uno conserva su versión.\
+\- Un origen importado antes de v0.9.0 no tiene opciones guardadas. El usuario debe importar el archivo otra vez.\
+\- Un refresco no reproduce la columna \`prediction\` de un modelo. El usuario debe predecir otra vez.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Exportar un dashboard con su filtro y abrir el archivo sin conexión.\
+2\. Rechazar una ruta que no es \`.html\` y un texto que no es HTML.\
+3\. Refrescar un dataset con filas nuevas y ver la receta aplicada una sola vez.\
+4\. Un archivo de origen que no existe falla el job y no deja archivos temporales.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
@@ -2228,6 +2258,14 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S8.1   \| Detectores                 \| Operación \`discover\` en el worker            \|\
 \| S8.2   \| UI y validación            \| Opción Opportunities en la tarjeta Statistics \|\
 \| S8.3   \| Integración completa       \| Pruebas y v0.8.0-alpha.1                    \|
+
+\## \*\*12.11. Etapa 9 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades             \| Entregable                                 \|\
+\| ------ \| ----------------------- \| ------------------------------------------ \|\
+\| S9.1   \| Reporte HTML            \| Botón Export report en el dashboard        \|\
+\| S9.2   \| Refresco de datasets    \| Operación \`dataset.refresh\` y su botón     \|\
+\| S9.3   \| Integración completa    \| Pruebas y v0.9.0-alpha.1                   \|
 
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 

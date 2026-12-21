@@ -89,18 +89,18 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <header className="flex items-start justify-between gap-4">
         <h1 className="min-w-0 truncate text-2xl font-semibold tracking-tight">{dashboard.name}</h1>
         <div className="flex gap-2">
-        <Button variant="secondary" disabled={report.isPending || layout.items.length === 0} onClick={() => void exportReport()}>
-          <FileDown size={14} aria-hidden />
-          Export report
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={remove.isPending}
-          onClick={() => remove.mutate(dashboard.id, { onSuccess: () => void navigate(`/projects/${projectId}`) })}
-        >
-          <Trash2 size={14} aria-hidden />
-          Delete
-        </Button>
+          <Button variant="secondary" disabled={report.isPending || layout.items.length === 0} onClick={() => void exportReport()}>
+            <FileDown size={14} aria-hidden />
+            Export report
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={remove.isPending}
+            onClick={() => remove.mutate(dashboard.id, { onSuccess: () => void navigate(`/projects/${projectId}`) })}
+          >
+            <Trash2 size={14} aria-hidden />
+            Delete
+          </Button>
         </div>
       </header>
       {report.isSuccess && (
