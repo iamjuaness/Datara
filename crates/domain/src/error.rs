@@ -22,10 +22,12 @@ pub enum ErrorCode {
     InternalError,
     /// The Python Worker cannot run, for example because `uv` is not installed.
     WorkerUnavailable,
+    /// The AI provider refused the request or cannot be reached, for example because of a wrong API key.
+    AiProviderError,
 }
 
 impl ErrorCode {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::ProjectNotFound,
         Self::DatasetNotFound,
         Self::InvalidFileFormat,
@@ -38,6 +40,7 @@ impl ErrorCode {
         Self::ValidationFailed,
         Self::InternalError,
         Self::WorkerUnavailable,
+        Self::AiProviderError,
     ];
 
     /// Returns the text form, the same text as the serialized code.
@@ -56,6 +59,7 @@ impl ErrorCode {
             Self::ValidationFailed => "VALIDATION_FAILED",
             Self::InternalError => "INTERNAL_ERROR",
             Self::WorkerUnavailable => "WORKER_UNAVAILABLE",
+            Self::AiProviderError => "AI_PROVIDER_ERROR",
         }
     }
 

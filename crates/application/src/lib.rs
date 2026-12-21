@@ -1,5 +1,6 @@
 //! Use cases and orchestration of the Datara application.
 
+pub mod ai;
 pub mod datasets;
 pub mod imports;
 pub mod jobs;

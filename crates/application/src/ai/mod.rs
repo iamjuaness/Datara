@@ -1,0 +1,142 @@
+//! AI Data Analyst use cases (spec 11.16). The provider receives a summary of the dataset,
+//! never its rows.
+
+use datara_domain::ai::{self, AiAnalyst, AiAnswer, SecretStore};
+use datara_domain::dataset::PageRequest;
+use datara_domain::dataset::transform::{Step, StepInputs};
+use datara_domain::dataset::{DatasetReader, DatasetRepository};
+use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::storage::StorageProvider;
+use datara_shared::ids::{DatasetId, DatasetVersionId};
+use serde_json::json;
+
+use crate::datasets::DatasetService;
+
+/// Runs the AI use cases.
+#[derive(Debug, Clone)]
+pub struct AiService<D, S, R, A, K> {
+    datasets: DatasetService<D, S, R>,
+    analyst: A,
+    secrets: K,
+}
+
+impl<D, S, R, A, K> AiService<D, S, R, A, K>
+where
+    D: DatasetRepository,
+    S: StorageProvider,
+    R: DatasetReader,
+    A: AiAnalyst,
+    K: SecretStore,
+{
+    #[must_use]
+    pub fn new(datasets: DatasetService<D, S, R>, analyst: A, secrets: K) -> Self {
+        Self {
+            datasets,
+            analyst,
+            secrets,
+        }
+    }
+
+    /// Tells if an API key is in the store. The key itself never leaves the backend.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub fn has_key(&self) -> Result<bool, DomainError> {
+        Ok(self.secrets.get()?.is_some())
+    }
+
+    /// Checks and stores the API key.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` or `STORAGE_ERROR`.
+    pub fn set_key(&self, key: &str) -> Result<(), DomainError> {
+        self.secrets.set(&ai::parse_key(key)?)
+    }
+
+    /// Deletes the API key.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub fn delete_key(&self) -> Result<(), DomainError> {
+        self.secrets.delete()
+    }
+
+    /// Answers a question about the recipe result of a version. `None` uses the current version.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` without a key or for a bad question, `DATASET_NOT_FOUND`,
+    /// `AI_PROVIDER_ERROR`, or a storage error code.
+    pub async fn ask(
+        &self,
+        dataset_id: DatasetId,
+        version: Option<DatasetVersionId>,
+        steps: &[Step],
+        model: &str,
+        question: &str,
+    ) -> Result<AiAnswer, DomainError> {
+        let question = ai::parse_question(model, question)?;
+        let key = self.secrets.get()?.ok_or_else(|| {
+            DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Add an Anthropic API key in the AI Analyst card first.",
+            )
+        })?;
+        let context = self.context(dataset_id, version, steps).await?;
+        self.analyst.ask(&key, model, &context, &question).await
+    }
+
+    /// The summary that goes to the provider: the columns after the recipe and the row count.
+    /// The profile statistics go too, but only without a recipe, because they describe the
+    /// stored version.
+    async fn context(
+        &self,
+        dataset_id: DatasetId,
+        version: Option<DatasetVersionId>,
+        steps: &[Step],
+    ) -> Result<String, DomainError> {
+        let request = PageRequest {
+            offset: 0,
+            limit: 1,
+            sort: None,
+            search: None,
+            steps: steps.to_vec(),
+            inputs: StepInputs::new(),
+        };
+        let page = self.datasets.page(dataset_id, version, &request).await?;
+        let columns: Vec<_> = page
+            .columns
+            .iter()
+            .map(|c| json!({ "name": c.name, "type": c.data_type }))
+            .collect();
+        let profile = if steps.is_empty() {
+            self.datasets.profile(dataset_id, version).await?
+        } else {
+            None
+        };
+        let statistics: Vec<_> = profile
+            .iter()
+            .flat_map(|p| &p.columns)
+            .map(|c| {
+                json!({
+                    "name": c.name,
+                    "nulls": c.null_count,
+                    "distinct": c.distinct_count,
+                    "min": c.min,
+                    "max": c.max,
+                    "numeric": c.numeric,
+                    "top_values": c.top_values,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "rows": page.total_rows,
+            "columns": columns,
+            "statistics": statistics,
+        })
+        .to_string())
+    }
+}

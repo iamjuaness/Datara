@@ -19,6 +19,9 @@ sha2.workspace = true
 sqlparser.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "time"] }
 tracing.workspace = true
+anthropic.workspace = true
+schemars.workspace = true
+keyring.workspace = true
 
 [dev-dependencies]
 datara-shared.workspace = true
