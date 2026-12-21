@@ -342,6 +342,126 @@ def forecast(data, date: str, value: str, horizon: int):
     }
 
 
+MAX_DIMENSIONS = 10
+MAX_DIMENSION_VALUES = 500
+MAX_FINDINGS = 15
+MIN_SEGMENT_ROWS = 5
+
+
+def percent(value: float) -> str:
+    return f"{value * 100:.0f}%"
+
+
+def segment_findings(frame, measure: str, dimension: str) -> list[tuple[float, str, str]]:
+    """Finds a leader, a concentration and a mean gap in the values of one dimension."""
+    from scipy import stats
+
+    found: list[tuple[float, str, str]] = []
+    values = frame[[dimension, measure]].dropna()
+    values[dimension] = values[dimension].astype(str)
+    grouped = values.groupby(dimension)[measure].agg(["sum", "mean", "count"])
+    total = grouped["sum"].sum()
+    if not 2 <= len(grouped) <= MAX_DIMENSION_VALUES or total <= 0 or (grouped["sum"] < 0).any():
+        return found
+    sums = grouped["sum"].sort_values(ascending=False)
+    leader, share = sums.index[0], sums.iloc[0] / total
+    found.append((share, f"`{leader}` leads {dimension}", f"It has {percent(share)} of the total {measure}."))
+    needed = int((sums.cumsum() / total < 0.8).sum()) + 1
+    if len(sums) >= 5 and needed / len(sums) <= 0.3:
+        found.append(
+            (
+                1 - needed / len(sums),
+                f"{measure} is concentrated in {dimension}",
+                f"{needed} of {len(sums)} values of {dimension} make 80% of the total {measure}.",
+            )
+        )
+    large = grouped[grouped["count"] >= MIN_SEGMENT_ROWS]
+    mean = values[measure].mean()
+    if len(large) >= 2 and mean > 0:
+        samples = [values.loc[values[dimension] == name, measure] for name in large.index]
+        p_value = stats.f_oneway(*samples).pvalue
+        if p_value < ALPHA:
+            for name in (large["mean"].idxmax(), large["mean"].idxmin()):
+                gap = large.loc[name, "mean"] / mean - 1
+                side = "above" if gap > 0 else "below"
+                found.append(
+                    (
+                        min(abs(gap), 1.0),
+                        f"`{name}` is {percent(abs(gap))} {side} the average",
+                        f"The mean {measure} of `{name}` in {dimension} is {text(large.loc[name, 'mean'])}. "
+                        f"The average of all rows is {text(mean)}. ANOVA p-value: {text(p_value)}.",
+                    )
+                )
+    return found
+
+
+def trend_findings(frame, measure: str, date: str) -> list[tuple[float, str, str]]:
+    """Finds a monthly trend and the change of the last month."""
+    import pandas as pd
+    from scipy import stats
+
+    values = frame[[date, measure]].dropna()
+    try:
+        values[date] = pd.to_datetime(values[date])
+    except (ValueError, TypeError) as error:
+        raise UserError(f"The column `{date}` does not contain dates.") from error
+    months = values.set_index(date)[measure].resample("MS").sum()
+    if len(months) < 3:
+        return []
+    found: list[tuple[float, str, str]] = []
+    fit = stats.linregress(range(len(months)), months.to_numpy())
+    level = months.mean()
+    if fit.pvalue < ALPHA and level > 0:
+        rate = fit.slope / level
+        side = "grows" if rate > 0 else "falls"
+        found.append(
+            (
+                min(abs(rate) * 5, 1.0),
+                f"{measure} {side} {percent(abs(rate))} a month",
+                f"A linear trend over {len(months)} months. p-value: {text(fit.pvalue)}.",
+            )
+        )
+    last, before = months.iloc[-1], months.iloc[-2]
+    if before > 0:
+        change = last / before - 1
+        if abs(change) >= 0.2:
+            side = "up" if change > 0 else "down"
+            found.append(
+                (
+                    min(abs(change), 1.0),
+                    f"The last month is {percent(abs(change))} {side}",
+                    f"{measure} in {months.index[-1]:%Y-%m}: {text(last)}. The month before: {text(before)}. "
+                    "The last month can be incomplete.",
+                )
+            )
+    return found
+
+
+def discover(data, measure: str, dimensions: list[str], date: str | None):
+    """Ranks the patterns in a measure by its dimensions and its dates (spec 11.17)."""
+    import pandas as pd
+
+    numbers(data[measure], measure)
+    frame = pd.DataFrame(data)
+    found = [f for dimension in dimensions for f in segment_findings(frame, measure, dimension)]
+    if date:
+        found += trend_findings(frame, measure, date)
+    found.sort(key=lambda f: f[0], reverse=True)
+    found = found[:MAX_FINDINGS]
+    return {
+        "metrics": [metric("Findings", len(found)), metric("Rows", len(frame))],
+        "table": {
+            "columns": ["Finding", "Detail", "Strength"],
+            "rows": [[title, detail, text(score, 2)] for score, title, detail in found],
+        },
+        "conclusion": (
+            "The findings are sorted by strength, from 0 to 1. A pattern is not a cause: check each finding before you act."
+            if found
+            else "Datara found no strong pattern. Try other dimensions, or more rows."
+        ),
+    }
+
+
 MAX_MODEL_CATEGORIES = 50
 MAX_MODEL_FEATURES = 50
 MAX_IMPORTANCE_ROWS = 50_000
@@ -526,6 +646,13 @@ def run(test: dict[str, Any], path: str) -> dict[str, Any]:
     if kind == "forecast":
         data = read_table(path, [test["date"], test["value"]])
         return forecast(data, test["date"], test["value"], int(test["horizon"]))
+    if kind == "discover":
+        dimensions = list(test["dimensions"])
+        if not 1 <= len(dimensions) <= MAX_DIMENSIONS:
+            raise UserError(f"Select from 1 to {MAX_DIMENSIONS} dimensions.")
+        date = test.get("date")
+        data = read_table(path, [test["measure"], *dimensions, *([date] if date else [])])
+        return discover(data, test["measure"], dimensions, date)
     raise UserError(f"The operation `{kind}` is not known.")
 
 

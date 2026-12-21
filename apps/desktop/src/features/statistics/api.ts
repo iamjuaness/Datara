@@ -12,6 +12,12 @@ export const testSchema = z.discriminatedUnion("test", [
   z.object({ test: z.literal("normality"), column: z.string() }),
   z.object({ test: z.literal("regression"), target: z.string(), features: z.array(z.string()) }),
   z.object({ test: z.literal("forecast"), date: z.string(), value: z.string(), horizon: z.number().int() }),
+  z.object({
+    test: z.literal("discover"),
+    measure: z.string(),
+    dimensions: z.array(z.string()),
+    date: z.string().nullable(),
+  }),
 ]);
 
 export type StatTest = z.infer<typeof testSchema>;

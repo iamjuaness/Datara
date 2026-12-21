@@ -2039,6 +2039,36 @@ Objetivo: responder preguntas sobre un dataset con un modelo de IA y proponer un
 4\. Comprobar con una prueba que el contexto enviado no tiene filas.\
 5\. Mostrar un mensaje claro para una clave incorrecta o sin conexión.
 
+\## \*\*11.17. Etapa 8 — Opportunity Discovery\*\*
+
+Objetivo: encontrar patrones de negocio en una medida sin que el usuario elija una prueba.
+
+\*\*Alcance\*\*
+
+\- Un análisis \`discover\` (sección 11.14) con una medida, de 1 a 10 dimensiones y una columna de fecha opcional.\
+\- Patrones por dimensión: el valor líder, la concentración (pocos valores hacen el 80 % del total) y los segmentos con una media muy distinta (ANOVA con p < 0,05).\
+\- Patrones por fecha: tendencia mensual (regresión lineal con p < 0,05) y cambio del último mes de 20 % o más.\
+\- Una tabla de hallazgos ordenada por fuerza, de 0 a 1, con un máximo de 15 hallazgos.
+
+\*\*Fuera de alcance\*\*
+
+\- Detección de anomalías en tiempo real y alertas.\
+\- Hallazgos con IA. El usuario puede preguntar al AI Analyst (sección 11.16) sobre un hallazgo.
+
+\*\*Reglas\*\*
+
+\- El cálculo es local, en el Python Worker. No hay datos que salgan de la app.\
+\- Una dimensión con más de 500 valores o con totales negativos no da hallazgos.\
+\- Un segmento necesita 5 filas o más para comparar su media.\
+\- La conclusión dice que un patrón no es una causa.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Ejecutar un discovery con dimensiones y fecha, y ver los hallazgos ordenados.\
+2\. Rechazar columnas repetidas y más de 10 dimensiones.\
+3\. Guardar el resultado en la lista de análisis.\
+4\. Pruebas del worker con datos que tienen un líder, un segmento distinto y una tendencia.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
@@ -2190,6 +2220,14 @@ Este flujo deberá funcionar sin conexión a Internet.
 \| S7.2   \| Contexto y proveedor       \| Resumen sin filas y adaptador de Claude     \|\
 \| S7.3   \| UI del analista            \| Tarjeta AI Analyst y paso SQL               \|\
 \| S7.4   \| Integración completa       \| Pruebas y v0.7.0-alpha.1                    \|
+
+\## \*\*12.10. Etapa 8 — Sprint breakdown\*\*
+
+\| Sprint \| Actividades                \| Entregable                                  \|\
+\| ------ \| -------------------------- \| ------------------------------------------- \|\
+\| S8.1   \| Detectores                 \| Operación \`discover\` en el worker            \|\
+\| S8.2   \| UI y validación            \| Opción Opportunities en la tarjeta Statistics \|\
+\| S8.3   \| Integración completa       \| Pruebas y v0.8.0-alpha.1                    \|
 
 \# \*\*13. Reglas de desarrollo del proyecto\*\*
 

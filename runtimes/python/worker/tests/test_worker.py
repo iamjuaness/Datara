@@ -146,3 +146,24 @@ def test_train_and_predict_with_a_saved_model(tmp_path):
     bad = model_call("models.train", str(data), {"task": "regression", "target": "kind",
                      "features": ["size"], "algorithm": "linear", "model_path": model})
     assert bad["error"]["message"] == "The target `kind` is not a number column. Use classification."
+
+
+def test_discover_ranks_segments_and_trends(tmp_path):
+    path = tmp_path / "sales.parquet"
+    regions = ["north"] * 40 + ["south", "east", "west", "center", "island"] * 5
+    amount = [100.0 + i % 7 for i in range(40)] + [10.0 + i % 3 for i in range(25)]
+    dates = [f"2026-{1 + i % 6:02d}-15" for i in range(65)]
+    amount = [a * (1 + int(d[5:7]) * 0.3) for a, d in zip(amount, dates)]
+    pq.write_table(pa.table({"amount": amount, "region": regions, "date": dates}), path)
+    response = call(str(path), {"test": "discover", "measure": "amount", "dimensions": ["region"], "date": "date"})
+    assert response["status"] == "completed", response
+    rows = response["result"]["table"]["rows"]
+    titles = [row[0] for row in rows]
+    assert "`north` leads region" in titles
+    assert any("above the average" in t for t in titles)
+    assert any("grows" in t for t in titles)
+    strengths = [float(row[2]) for row in rows]
+    assert strengths == sorted(strengths, reverse=True)
+
+    bad = call(str(path), {"test": "discover", "measure": "region", "dimensions": ["amount"], "date": None})
+    assert bad["error"]["code"] == "VALIDATION_FAILED"

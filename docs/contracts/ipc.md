@@ -134,6 +134,7 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 | `chi_square` | `left`, `right` | Chi-square test of independence of 2 columns with 2 to 50 categories each. |
 | `normality` | `column` | Shapiro-Wilk test (5 000 values or fewer) or D'Agostino K² test. 8 or more values. |
 | `regression` | `target`, `features` | Linear regression with an intercept, 1 to 10 number features. Rows with a null are not used. |
+| `discover` | `measure`, `dimensions`, `date` (or `null`) | Ranks up to 15 patterns of `measure`: a leader, a concentration and a mean gap for each of 1 to 10 dimensions, and a monthly trend and the last month change for the date. The table has `Finding`, `Detail` and `Strength` (0 to 1). |
 | `forecast` | `date`, `value`, `horizon` | Holt-Winters forecast of the sum of `value` by period of `date`, 1 to 365 periods. The table has the history and the forecast with a 95% interval. |
 
 `Analysis` is `{ "id", "dataset_id", "version_id", "title", "test", "steps", "result", "created_at" }`.
