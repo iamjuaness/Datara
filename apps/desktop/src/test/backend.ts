@@ -87,7 +87,7 @@ const savedProfile = {
   duplicate_rows: 0,
   correlations: [],
   issues: [
-    { kind: "nulls", severity: "high", column: "precio", count: 1, message: "1 value is null (50.0%)." },
+    { kind: "nulls", severity: "high", column: "precio", count: 1, message: "1 value is blank (50.0%)." },
     { kind: "whitespace", severity: "medium", column: "producto", count: 1, message: "1 text value starts or ends with white space." },
   ],
   columns: [
@@ -295,7 +295,17 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         }, 0);
         return jobs[0];
       case "ai_status":
-        return { has_key: hasKey, models: ["claude-opus-5-5", "claude-sonnet-5-5"] };
+        return [
+          { id: "openrouter", needs_key: true, has_key: hasKey },
+          { id: "ollama", needs_key: false, has_key: false },
+          { id: "anthropic", needs_key: true, has_key: false },
+        ];
+      case "ai_models":
+        if ((args as Record<string, unknown>).provider === "ollama") return [{ id: "qwen3.5:latest", name: "qwen3.5:latest", free: true }];
+        return [
+          { id: "openrouter/free", name: "Free Models Router", free: true },
+          { id: "z/paid", name: "Paid model", free: false },
+        ];
       case "ai_set_key":
         hasKey = true;
         return null;

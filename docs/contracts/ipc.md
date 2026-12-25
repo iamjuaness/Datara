@@ -50,10 +50,11 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `model_train` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "name", "spec": ModelSpec }` | `Job` with the operation `model.train`. On success, `result_ref` is the id of the saved model. |
 | `model_list` | `{ "projectId" }` | `Model[]`, newest first |
 | `model_delete` | `{ "modelId" }` | `null`. Also deletes the model file. |
-| `ai_status` | none | `{ "has_key", "models": string[] }`. It never returns the key. The first model is the default. |
-| `ai_set_key` | `{ "key" }` | `null`. Stores the Anthropic API key in the credential store of the operating system. A key with spaces gives `VALIDATION_FAILED`. |
-| `ai_delete_key` | none | `null` |
-| `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. Without a key, it gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
+| `ai_status` | none | `[{ "id": "openrouter" \| "ollama" \| "anthropic", "needs_key", "has_key" }]`. It never returns a key. |
+| `ai_models` | `{ "provider" }` | `[{ "id", "name", "free" }]`. The first model is the default. OpenRouter and Ollama give their own list. No connection gives `AI_PROVIDER_ERROR`. |
+| `ai_set_key` | `{ "provider", "key" }` | `null`. Stores the API key of the provider in the credential store of the operating system. A key with spaces gives `VALIDATION_FAILED`. |
+| `ai_delete_key` | `{ "provider" }` | `null` |
+| `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "provider", "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. A provider that needs a key and has none gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
 | `plugin_list` | none | `Plugin[]`, in id order |
 | `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
 | `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
@@ -65,7 +66,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 The file extension selects the format: `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.sqlite`, `.sqlite3`, `.db` or a type of an installed plugin. The backend ignores the options of the other formats.
 `sheetName` is a sheet of a workbook or a table of a SQLite database. A `null` value reads the first one.
 `Plugin` is `{ "id", "name", "version", "extensions": string[], "content_hash" }`.
-A `null` delimiter lets the backend find the delimiter in the first lines. If no delimiter fits, it uses a comma for `.csv` and a tab for `.tsv`. The backend reads UTF-8, UTF-16 with a byte order mark, and Windows-1252. It finds the column types from all rows. A text column with dates in one clear format becomes a `Date` or `Datetime` column. A column in which the day and the month can change places stays text, and its profile has a hint. A `null` sheet name reads the first sheet.
+A `null` delimiter lets the backend find the delimiter in the first lines. If no delimiter fits, it uses a comma for `.csv` and a tab for `.tsv`. The backend reads UTF-8, UTF-16 with a byte order mark, and Windows-1252. It finds the column types from all rows. A text column with dates in one clear format becomes a `Date` or `Datetime` column. A text column with numbers becomes a `Float64` column, for example `7.346,07`, `$1,234.50` or `45%`. A column stays text, and its profile has a hint, if the day and the month can change places or if a separator has two readings. For example, all values of `1,234` can be 1234 or 1.234. `decimal_comma` removes that second doubt. Codes such as `00123` stay text. A `null` sheet name reads the first sheet.
 In a workbook, empty cells and Excel errors are null. Date cells make a `Date` column, or a `Datetime` column if a cell has a time.
 `Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.
 `Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
 import { isDatabase, isText, isWorkbook, useImportDataset, usePreview, useSheets, type ImportOptions, type Preview } from "./api";
+import { typeName } from "./steps";
 
 /** The texts that mean "no value" in most public datasets. */
 const NULL_VALUES = ["NA", "N/A", "NaN", "nan", "null", "NULL", "None", "#N/A"];
@@ -107,8 +108,8 @@ function CsvFields({ options, setOptions }: { options: ImportOptions; setOptions
           onChange={(e) => setOptions({ ...options, delimiter: e.target.value })}
         />
         <TextField
-          label="Null values"
-          hint="Comma-separated. Empty fields are always null."
+          label="Blank values"
+          hint="Comma-separated. Empty fields are always blank."
           value={nullText}
           onChange={(e) => setNullText(e.target.value)}
           onBlur={() =>
@@ -151,7 +152,7 @@ function PreviewTable({ preview }: { preview: Preview }) {
             {preview.columns.map((column, index) => (
               <th key={index} scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                 {column.name}{" "}
-                <span className="ml-1.5 font-normal text-text-muted">{column.data_type}</span>
+                <span className="ml-1.5 font-normal text-text-muted">{typeName(column.data_type)}</span>
               </th>
             ))}
           </tr>
@@ -161,7 +162,7 @@ function PreviewTable({ preview }: { preview: Preview }) {
             <tr key={rowIndex} className="border-t border-border">
               {row.map((cell, cellIndex) => (
                 <td key={cellIndex} className="max-w-60 truncate px-3 py-1.5 whitespace-nowrap">
-                  {cell ?? <span className="text-text-muted italic">null</span>}
+                  {cell ?? <span className="text-text-muted italic">blank</span>}
                 </td>
               ))}
             </tr>

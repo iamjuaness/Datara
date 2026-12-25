@@ -26,6 +26,7 @@ tracing.workspace = true
 anthropic.workspace = true
 schemars.workspace = true
 keyring.workspace = true
+reqwest.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

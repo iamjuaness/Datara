@@ -1,49 +1,26 @@
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button, Dialog, DialogContent, Select, TextField } from "../../components/ui";
-import type { ModelDoc, ModelMeasure, Table } from "../model/doc";
+import type { ModelMeasure, Table } from "../model/doc";
 import { useWorkspace } from "../workspace/context";
 import type { Field, Page } from "./doc";
-import { fetchAnswer, fetchRows } from "./engine";
+import { fetchAnswer } from "./engine";
+import { useFacts } from "./facts";
 import { formatNumber } from "./format";
 import { datesOf, groupsOf, periodOf, quickReport, shareMeasure, suggestGoal, valueField, valueName, valuesOf, withMeasures, type TableFacts, type Value } from "./quickReport";
 
 const MAX_GROUPS = 3;
 const SUMMARIES = { sum: "Sum", mean: "Mean" } as const;
 
-/** Asks the engine for the facts of a table and of the tables that its rows point to. */
-async function readFacts(client: QueryClient, table: Table, tables: Table[], model: ModelDoc): Promise<TableFacts> {
-  const near = model.relationships.filter((r) => r.from === table.id).map((r) => r.to);
-  const parts = await Promise.all(
-    tables
-      .filter((t) => t.id === table.id || near.includes(t.id))
-      .map(async (t) => {
-        const aggregations = t.columns.flatMap(({ name }) => (["distinct", "min", "max"] as const).map((fn) => ({ function: fn, column: name })));
-        const { rows } = await fetchRows(client, t.id, [{ op: "aggregate", by: [], aggregations: [{ function: "count", column: null }, ...aggregations] }]);
-        const cells = rows[0] ?? [];
-        const columns = t.columns.map((c, i) => ({ dataset: t.id, name: c.name, type: c.data_type, distinct: Number(cells[1 + i * 3] ?? 0), min: cells[2 + i * 3] ?? null, max: cells[3 + i * 3] ?? null }));
-        return { id: t.id, rows: Number(cells[0] ?? 0), columns };
-      }),
-  );
-  // The columns of the table come before the columns of the other tables.
-  parts.sort((a, b) => Number(b.id === table.id) - Number(a.id === table.id));
-  return { rows: parts[0]?.rows ?? 0, columns: parts.flatMap((p) => p.columns) };
-}
-
 const valueKey = (value: Value) => (value.fn === "share" ? `share:${value.column}` : `value:${value.column ?? ""}`);
 const valueText = (value: Value) => (value.fn === "count" ? "Count of rows" : value.fn === "share" ? `${valueName(value)} (percent of rows)` : value.column);
 
 /** Makes a report with goals from five answers. Datara suggests each answer. */
 export function QuickReportDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (pages: Page[], measures: ModelMeasure[]) => void }) {
-  const { tables, tableId, model } = useWorkspace();
+  const { tables, tableId } = useWorkspace();
   const [chosen, setChosen] = useState(() => (tables.find((t) => t.id === tableId) ?? tables[0]).id);
   const table = tables.find((t) => t.id === chosen) ?? tables[0];
-  const client = useQueryClient();
-  const facts = useQuery({
-    queryKey: ["datasets", table.id, "facts", model.doc.relationships],
-    queryFn: () => readFacts(client, table, tables, model.doc),
-    retry: false,
-  });
+  const facts = useFacts(table);
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>

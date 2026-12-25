@@ -19,10 +19,10 @@ export type DialogContentProps = {
 export function DialogContent({ title, description, size = "md", children }: DialogContentProps) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 bg-black/60" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60" />
       <DialogPrimitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 max-h-[90vh] w-full -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-surface p-6 shadow-xl",
+          "fixed top-1/2 left-1/2 z-40 max-h-[90vh] w-full -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-surface p-6 shadow-xl",
           size === "lg" ? "max-w-4xl" : "max-w-md",
         )}
         {...(description ? {} : { "aria-describedby": undefined })}

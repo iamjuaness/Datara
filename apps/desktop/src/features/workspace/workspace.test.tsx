@@ -15,7 +15,7 @@ describe("the import", () => {
     renderApp(`/projects/${project.id}/data`);
     fireEvent.click(await screen.findByRole("button", { name: "Get data" }));
     const dialog = await screen.findByRole("dialog", { name: "Import file" });
-    expect(await within(dialog).findByRole("columnheader", { name: "precio Float64" })).toBeInTheDocument();
+    expect(await within(dialog).findByRole("columnheader", { name: "precio Decimal number" })).toBeInTheDocument();
     const preview = calls.find((c) => c.cmd === "import_preview");
     expect(preview?.args.options?.delimiter).toBeNull();
 

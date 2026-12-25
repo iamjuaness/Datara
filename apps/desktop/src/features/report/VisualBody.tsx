@@ -278,7 +278,8 @@ function Sparkline({ points, color, label }: { points: number[]; color: string; 
   return (
     <svg role="img" aria-label={label} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="max-h-12 min-h-0 w-full flex-1">
       <polyline points={points.map((v, i) => place(v, i).join(",")).join(" ")} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-      <circle cx={x} cy={y} r={3} fill={color} />
+      {/* The view box stretches, so a circle would become an ellipse. */}
+      <path d={`M ${x} ${y} h 0.01`} stroke={color} strokeWidth={6} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
@@ -354,10 +355,10 @@ function TableVisual({ visual, filters, onPick, selected }: BodyProps) {
           return (
             <div className="min-h-0 flex-1 overflow-auto">
               <table className="w-full border-separate border-spacing-0 text-left" style={{ fontSize: visual.options.fontSize ?? 12 }}>
-                <thead className="sticky top-0 bg-surface">
+                <thead className="sticky top-0 *:*:bg-surface">
                   <tr>
                     {order.map((i, column) => (
-                      <th key={column} scope="col" className={cn("border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap", numeric(i) && "text-right")}>
+                      <th key={column} scope="col" className={cn("border-b-2 border-border px-2 py-1 align-bottom font-semibold", numeric(i) && "text-right")}>
                         {fieldLabel(fields[i])}
                       </th>
                     ))}
@@ -381,7 +382,7 @@ function TableVisual({ visual, filters, onPick, selected }: BodyProps) {
                               className={cn("border-b border-border px-2 py-1", numeric(i) && "text-right tabular-nums")}
                               style={width > 0 ? { background: `linear-gradient(to right, ${COLORS[theme].series[0]}33 ${width}%, transparent ${width}%)` } : undefined}
                             >
-                              {formatCell(cell, format(i), fields[i].part)}
+                              {formatCell(cell, format(i), fields[i].part) || (i < groups.length && "(Blank)")}
                             </td>
                           );
                         })}
@@ -390,7 +391,7 @@ function TableVisual({ visual, filters, onPick, selected }: BodyProps) {
                   })}
                 </tbody>
                 {totals && visual.options.totals !== false && (
-                  <tfoot className="sticky bottom-0 bg-surface">
+                  <tfoot className="sticky -bottom-0.5 *:*:bg-surface">
                     <tr>
                       {order.map((i, column) => (
                         <td key={column} className={cn("border-t-2 border-border px-2 py-1 font-semibold", numeric(i) && "text-right tabular-nums")}>
@@ -456,7 +457,7 @@ function Matrix({ visual, filters, onPick }: BodyProps) {
           return (
             <div className="min-h-0 flex-1 overflow-auto">
               <table className="border-separate border-spacing-0 text-left" style={{ fontSize: visual.options.fontSize ?? 12 }}>
-                <thead className="sticky top-0 bg-surface">
+                <thead className="sticky top-0 *:*:bg-surface">
                   {columnField && (
                     <tr>
                       {rowFields.map((f, i) =>
@@ -512,7 +513,7 @@ function Matrix({ visual, filters, onPick }: BodyProps) {
                   ))}
                 </tbody>
                 {withTotals && size > 0 && (
-                  <tfoot className="sticky bottom-0 bg-surface">
+                  <tfoot className="sticky -bottom-0.5 *:*:bg-surface">
                     <tr>
                       <th scope="row" colSpan={size} className="border-t-2 border-border px-2 py-1 font-semibold">
                         Total

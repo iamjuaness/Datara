@@ -1,7 +1,8 @@
-//! AI Data Analyst commands: `ai_status`, `ai_set_key`, `ai_delete_key` and `ai_ask` (spec 11.16).
+//! AI Data Analyst commands: `ai_status`, `ai_models`, `ai_set_key`, `ai_delete_key` and `ai_ask`
+//! (spec 11.16).
 
 use datara_application::ai::AiService;
-use datara_domain::ai::{AiAnswer, MODELS};
+use datara_domain::ai::{AiAnswer, AiModel, Provider};
 use datara_domain::dataset::transform::Step;
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_shared::ids::{DatasetId, DatasetVersionId};
@@ -13,7 +14,7 @@ use tauri::State;
 use crate::error::IpcError;
 
 #[cfg(not(test))]
-type Analyst = datara_infrastructure::ai::ClaudeAnalyst;
+type Analyst = datara_infrastructure::ai::Analysts;
 #[cfg(not(test))]
 type Store = datara_infrastructure::ai::KeyringStore;
 // The tests never use the network or the credential store of the computer.
@@ -30,18 +31,36 @@ pub type Ai =
 #[must_use]
 pub fn service(datasets: crate::commands::datasets::Datasets) -> Ai {
     #[cfg(not(test))]
-    let (analyst, store) = (Analyst::default(), Store::new("datara.anthropic"));
+    let (analyst, store) = (Analyst::default(), Store::new("datara"));
     #[cfg(test)]
     let (analyst, store) = (Analyst::default(), Store::default());
     AiService::new(datasets, analyst, store)
 }
 
 #[derive(Debug, Serialize)]
-pub struct AiStatusDto {
+pub struct AiProviderDto {
+    pub id: Provider,
+    /// False for a provider on this computer.
+    pub needs_key: bool,
     /// True if an API key is in the credential store.
     pub has_key: bool,
-    /// The models that the user can select. The first one is the default.
-    pub models: Vec<&'static str>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AiModelDto {
+    pub id: String,
+    pub name: String,
+    pub free: bool,
+}
+
+impl From<AiModel> for AiModelDto {
+    fn from(model: AiModel) -> Self {
+        Self {
+            id: model.id,
+            name: model.name,
+            free: model.free,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -59,25 +78,38 @@ impl From<AiAnswer> for AiAnswerDto {
     }
 }
 
-/// Tells if an API key is stored. It never returns the key.
+/// Lists the providers and tells if each one has an API key. It never returns a key.
 #[tauri::command]
-pub fn ai_status(ai: State<'_, Ai>) -> Result<AiStatusDto, IpcError> {
-    Ok(AiStatusDto {
-        has_key: ai.has_key()?,
-        models: MODELS.to_vec(),
-    })
+pub fn ai_status(ai: State<'_, Ai>) -> Result<Vec<AiProviderDto>, IpcError> {
+    Provider::ALL
+        .into_iter()
+        .map(|provider| {
+            Ok(AiProviderDto {
+                id: provider,
+                needs_key: provider.needs_key(),
+                has_key: ai.has_key(provider)?,
+            })
+        })
+        .collect()
 }
 
-/// Stores the Anthropic API key in the credential store of the operating system.
+/// Lists the models of a provider. The first one is the default.
 #[tauri::command]
-pub fn ai_set_key(ai: State<'_, Ai>, key: String) -> Result<(), IpcError> {
-    Ok(ai.set_key(&key)?)
+pub async fn ai_models(ai: State<'_, Ai>, provider: Provider) -> Result<Vec<AiModelDto>, IpcError> {
+    let models = ai.models(provider).await?;
+    Ok(models.into_iter().map(AiModelDto::from).collect())
 }
 
-/// Deletes the API key.
+/// Stores the API key of a provider in the credential store of the operating system.
 #[tauri::command]
-pub fn ai_delete_key(ai: State<'_, Ai>) -> Result<(), IpcError> {
-    Ok(ai.delete_key()?)
+pub fn ai_set_key(ai: State<'_, Ai>, provider: Provider, key: String) -> Result<(), IpcError> {
+    Ok(ai.set_key(provider, &key)?)
+}
+
+/// Deletes the API key of a provider.
+#[tauri::command]
+pub fn ai_delete_key(ai: State<'_, Ai>, provider: Provider) -> Result<(), IpcError> {
+    Ok(ai.delete_key(provider)?)
 }
 
 /// Answers a question about the recipe result of a version. Sends a summary, not the rows.
@@ -87,36 +119,38 @@ pub async fn ai_ask(
     dataset_id: DatasetId,
     version_id: Option<DatasetVersionId>,
     steps: Vec<Step>,
+    provider: Provider,
     model: String,
     question: String,
 ) -> Result<AiAnswerDto, IpcError> {
     let answer = ai
-        .ask(dataset_id, version_id, &steps, &model, &question)
+        .ask(dataset_id, version_id, &steps, provider, &model, &question)
         .await?;
     Ok(answer.into())
 }
 
 #[cfg(test)]
 pub mod fakes {
+    use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use datara_domain::ai::{AiAnalyst, AiAnswer, SecretStore};
+    use datara_domain::ai::{AiAnalyst, AiAnswer, AiModel, Provider, SecretStore};
     use datara_domain::error::DomainError;
 
-    /// Keeps the key in memory.
+    /// Keeps the keys in memory.
     #[derive(Debug, Default)]
-    pub struct MemoryStore(Mutex<Option<String>>);
+    pub struct MemoryStore(Mutex<HashMap<&'static str, String>>);
 
     impl SecretStore for MemoryStore {
-        fn get(&self) -> Result<Option<String>, DomainError> {
-            Ok(self.0.lock().unwrap().clone())
+        fn get(&self, provider: Provider) -> Result<Option<String>, DomainError> {
+            Ok(self.0.lock().unwrap().get(provider.id()).cloned())
         }
-        fn set(&self, key: &str) -> Result<(), DomainError> {
-            *self.0.lock().unwrap() = Some(key.to_owned());
+        fn set(&self, provider: Provider, key: &str) -> Result<(), DomainError> {
+            self.0.lock().unwrap().insert(provider.id(), key.to_owned());
             Ok(())
         }
-        fn delete(&self) -> Result<(), DomainError> {
-            *self.0.lock().unwrap() = None;
+        fn delete(&self, provider: Provider) -> Result<(), DomainError> {
+            self.0.lock().unwrap().remove(provider.id());
             Ok(())
         }
     }
@@ -126,8 +160,17 @@ pub mod fakes {
     pub struct EchoAnalyst;
 
     impl AiAnalyst for EchoAnalyst {
+        async fn models(&self, provider: Provider) -> Result<Vec<AiModel>, DomainError> {
+            Ok(vec![AiModel {
+                id: format!("{}-model", provider.id()),
+                name: "Model".to_owned(),
+                free: true,
+            }])
+        }
+
         async fn ask(
             &self,
+            _provider: Provider,
             _key: &str,
             model: &str,
             context: &str,

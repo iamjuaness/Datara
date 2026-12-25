@@ -1,7 +1,8 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ChartColumn, FlaskConical, Home, Moon, Redo2, Sun, Table2, Undo2, Waypoints } from "lucide-react";
+import { ChartColumn, FlaskConical, Home, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
+import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Button, cn } from "../../components/ui";
 import { useDocument } from "../../lib/document";
 import { setTheme, useTheme } from "../../lib/theme";
@@ -27,17 +28,9 @@ const VIEWS = [
   { id: "report", label: "Report", icon: ChartColumn, Component: ReportView },
   { id: "data", label: "Data", icon: Table2, Component: DataView },
   { id: "model", label: "Model", icon: Waypoints, Component: ModelView },
-  { id: "sql", label: "SQL", icon: SqlIcon, Component: SqlView },
+  { id: "sql", label: "SQL", icon: SquareTerminal, Component: SqlView },
   { id: "analyze", label: "Analyze", icon: FlaskConical, Component: AnalyzeView },
 ] as const;
-
-function SqlIcon({ size = 18 }: { size?: number }) {
-  return (
-    <span aria-hidden className="font-mono font-bold" style={{ fontSize: size * 0.6 }}>
-      SQL
-    </span>
-  );
-}
 
 /** Loads a project, then shows its report, data, model, SQL and analysis views (spec 11.20). */
 export function Workspace() {
@@ -228,7 +221,9 @@ function Loaded({
             ))}
           </nav>
           <main className="flex min-w-0 flex-1 flex-col">
-            <view.Component />
+            <ErrorBoundary key={view.id}>
+              <view.Component />
+            </ErrorBoundary>
           </main>
         </div>
         {notice && (

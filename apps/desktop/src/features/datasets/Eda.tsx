@@ -63,7 +63,7 @@ export function Distribution({
 }) {
   const categories = columns.filter((c) => c.numeric === null);
   const numbers = columns.filter((c) => c.numeric !== null);
-  const [category, setCategory] = useState(categories[0]?.name ?? "");
+  const [category, setCategory] = useState((categories.find((c) => c.distinct_count > 1 && c.distinct_count <= CATEGORIES) ?? categories[0])?.name ?? "");
   // An empty number shows the row count.
   const [number, setNumber] = useState("");
   const measure = number ? `${number}_mean` : "count";
@@ -87,7 +87,7 @@ export function Distribution({
   if (categories.length === 0) {
     return <p className="mt-2 text-text-muted">A distribution needs a column that is not a number column.</p>;
   }
-  const rows = (page.data?.rows ?? []).map(([label, value]) => ({ label: label ?? "(null)", value: Number(value ?? 0) }));
+  const rows = (page.data?.rows ?? []).map(([label, value]) => ({ label: label ?? "(Blank)", value: Number(value ?? 0) }));
   const largest = Math.max(...rows.map((r) => Math.abs(r.value)), 0);
   const select = "h-8 rounded border border-border bg-surface px-2";
 

@@ -33,7 +33,7 @@ import { Button, cn, Dialog, DialogContent, Popover, type MenuItem } from "../..
 import { useApplyRecipe, useDatasetPage, useVersions, type DatasetDetail, type Step, type Version } from "../datasets/api";
 import { lineage, type Lineage } from "../datasets/lineage";
 import { OPS, StepForm, type Op } from "../datasets/StepForm";
-import { COLUMN_TYPES, describe, MAX_STEPS, TEXT_CASES, type TextCase } from "../datasets/steps";
+import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_STEPS, TEXT_CASES, TYPE_NAMES, type TextCase } from "../datasets/steps";
 import { FormulaInput } from "../formulas/FormulaInput";
 import { columnRef } from "../model/doc";
 import { MeasureBar, type MeasureDraft } from "../model/MeasureBar";
@@ -110,6 +110,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
   const chosen = column !== null && names.includes(column) ? column : null;
   const busy = applying.includes(dataset.id);
   const full = steps.length >= MAX_STEPS;
+  const alone = datasets.length < 2;
 
   function change(next: Step[], show: number | null) {
     setDraft(dataset.id, JSON.stringify(next) === JSON.stringify(line.steps) ? null : next);
@@ -134,6 +135,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
     const step: Step = { op: "add_column", name: formula.name.trim(), formula: formula.formula.trim() };
     if (formula.index === undefined) add(step);
     else replaceStep(formula.index, step);
+    setColumn(step.name);
     setFormula(null);
   }
 
@@ -167,7 +169,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       { label: "Rename…", icon: Pencil, onSelect: () => ask("rename", name) },
       { label: "Change type", icon: Hash, items: types },
       { label: "Replace values…", icon: Replace, onSelect: () => ask("replace", name) },
-      { label: "Fill blanks…", icon: PaintBucket, onSelect: () => ask("fill_null", name) },
+      { label: "Fill blanks", icon: PaintBucket, items: fillItems(name, isNumberType(data_type)) },
       ...specific,
       "separator",
       { label: "Group by…", icon: Group, onSelect: () => ask("aggregate", name) },
@@ -188,6 +190,15 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       label: DATE_PARTS[part],
       onSelect: () => add({ op: "add_column", name: `${name} ${DATE_PARTS[part].toLowerCase()}`, formula: DATE_FORMULAS[part](columnRef(name)) }),
     }));
+  }
+  function fillItems(name: string, number: boolean): MenuItem[] {
+    const strategies = Object.entries(FILL_STRATEGIES) as [FillStrategy, string][];
+    return [
+      ...strategies
+        .filter(([s]) => s !== "value" && (number || (s !== "mean" && s !== "median")))
+        .map(([strategy, label]) => ({ label, onSelect: () => add({ op: "fill_null", column: name, strategy, value: null }) })),
+      { label: "A value…", onSelect: () => ask("fill_null", name) },
+    ];
   }
   function caseItems(name: string): MenuItem[] {
     return (Object.keys(TEXT_CASES) as TextCase[]).map((value) => ({
@@ -252,8 +263,8 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
         {
           name: "Combine",
           items: [
-            { label: "Merge tables", icon: Merge, disabled: full, onClick: () => ask("join"), hint: "Join the columns of another table" },
-            { label: "Append tables", icon: ListPlus, disabled: full, onClick: () => ask("union"), hint: "Add the rows of another table" },
+            { label: "Merge tables", icon: Merge, disabled: full || alone, onClick: () => ask("join"), hint: alone ? "Add another table first" : "Join the columns of another table" },
+            { label: "Append tables", icon: ListPlus, disabled: full || alone, onClick: () => ask("union"), hint: alone ? "Add another table first" : "Add the rows of another table" },
           ],
         },
       ],
@@ -517,7 +528,8 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
           <DialogContent title={dialog.index === undefined ? OPS[dialog.op] : `Edit step ${dialog.index + 1}`} size="lg">
             <StepForm
               columns={names}
-              datasets={datasets.map((d) => ({ id: d.id, name: d.name }))}
+              numbers={columns.filter((c) => isNumberType(c.data_type)).map((c) => c.name)}
+              datasets={datasets.filter((d) => d.id !== dataset.id).map((d) => ({ id: d.id, name: d.name }))}
               op={dialog.op}
               column={dialog.column}
               initial={dialog.index === undefined ? undefined : steps[dialog.index]}
@@ -547,15 +559,6 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
     </>
   );
 }
-
-const TYPE_NAMES: Record<(typeof COLUMN_TYPES)[number], string> = {
-  String: "Text",
-  Int64: "Whole number",
-  Float64: "Decimal number",
-  Boolean: "True/False",
-  Date: "Date",
-  Datetime: "Date and time",
-};
 
 function StepRow({
   active,

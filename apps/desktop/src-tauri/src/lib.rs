@@ -146,6 +146,7 @@ pub fn run() {
             commands::models::model_delete,
             commands::models::model_predict,
             commands::ai::ai_status,
+            commands::ai::ai_models,
             commands::ai::ai_set_key,
             commands::ai::ai_delete_key,
             commands::ai::ai_ask,

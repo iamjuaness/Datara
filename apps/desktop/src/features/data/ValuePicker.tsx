@@ -46,7 +46,7 @@ export function ValuePicker({
 }) {
   const [search, setSearch] = useState("");
   const text = search.trim().toLowerCase();
-  const shown = text ? values.filter(({ value, label }) => (label ?? value ?? "null").toLowerCase().includes(text)) : values;
+  const shown = text ? values.filter(({ value, label }) => (label ?? value ?? "(Blank)").toLowerCase().includes(text)) : values;
   const set = new Set(selected);
   const all = shown.length > 0 && shown.every(({ value }) => set.has(value));
 

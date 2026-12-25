@@ -226,7 +226,7 @@ fn read_csv(
         .into_reader_with_file_handle(Cursor::new(bytes))
         .finish()
         .and_then(clean_names)
-        .and_then(detect::convert_dates)
+        .and_then(|df| detect::convert_text(df, options.decimal_comma))
         .map_err(|e| read_error(path, &e))
 }
 

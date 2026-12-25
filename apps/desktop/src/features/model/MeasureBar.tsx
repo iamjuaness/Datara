@@ -7,7 +7,7 @@ import { fetchRows } from "../report/engine";
 import { renameField } from "../report/edit";
 import { compile, QueryError } from "../report/query";
 import { useWorkspace } from "../workspace/context";
-import { columnRef, findMeasure, renameMeasure, tableRef, type Format, type ModelDoc, type ModelMeasure } from "./doc";
+import { columnRef, findMeasure, homeOf, renameMeasure, tableRef, type Format, type ModelDoc, type ModelMeasure } from "./doc";
 
 const STYLES: Record<Format["style"], string> = {
   auto: "Automatic",
@@ -46,7 +46,9 @@ export function MeasureBar({
   const old = draft.name === null ? undefined : findMeasure(model.doc, draft.name);
   const [name, setName] = useState(old?.name ?? freeMeasureName(model.doc));
   const [formula, setFormula] = useState(old?.formula ?? draft.formula ?? "");
-  const [dataset, setDataset] = useState(old?.dataset ?? draft.dataset);
+  // `null` follows the formula.
+  const [table, setTable] = useState(old?.dataset ?? null);
+  const dataset = table ?? homeOf(formula, tables, draft.dataset);
   const [format, setFormat] = useState<Format>(old?.format ?? { style: "auto", decimals: null, symbol: "$", short: false });
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -121,7 +123,7 @@ export function MeasureBar({
         </Button>
       </div>
       <div className="flex items-end gap-2">
-        <Select compact label="Table" value={dataset} onChange={setDataset} className="w-44">
+        <Select compact label="Table" value={dataset} onChange={setTable} className="w-44">
           {tables.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}

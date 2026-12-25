@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "../../../runtimes/python/worker/uv.exe": "worker/uv.exe",
+      "../../../runtimes/python/worker/uv-LICENSE-MIT.txt": "worker/uv-LICENSE-MIT.txt"
+    }
+  }
+}

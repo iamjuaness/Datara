@@ -1,7 +1,11 @@
 import { X } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
-import { Button, Card, TextField } from "../../components/ui";
+import { useState, type FormEvent } from "react";
+import { Button, Card, cn, Select, TextField } from "../../components/ui";
+import { ColumnChecks, ColumnSelect } from "../analyze/columns";
+import { taskOf, type Roles } from "../analyze/roles";
 import type { Step } from "../datasets/api";
+import { StartedJob, useStartedJob } from "../jobs/StartedJob";
+import { formatMetric } from "../report/format";
 import { useStatisticsStatus } from "../statistics/api";
 import { useDeleteModel, useModels, usePredict, useTrainModel, type Model, type ModelSpec } from "./api";
 
@@ -27,47 +31,56 @@ export function ModelsCard({
   datasetId,
   versionId,
   steps,
-  columns,
+  roles,
+  onFinding,
 }: {
   projectId: string;
   datasetId: string;
   versionId: string | null;
   steps: Step[];
-  /** The column names after the recipe. */
-  columns: string[];
+  roles: Roles;
+  /** Adds a result to the report. */
+  onFinding: (title: string, text: string) => void;
 }) {
+  const columns = roles.all;
   const status = useStatisticsStatus();
   const models = useModels(projectId).data ?? [];
   const train = useTrainModel(projectId);
   const predict = usePredict(projectId);
   const remove = useDeleteModel(projectId);
-  const [name, setName] = useState("");
-  const [task, setTask] = useState<ModelSpec["task"]>("regression");
+  const { running, job } = useStartedJob(projectId, predict.data ?? train.data);
+  // `null` is the suggestion of Datara.
+  const [name, setName] = useState<string | null>(null);
+  const [task, setTask] = useState<ModelSpec["task"] | null>(null);
   const [algorithm, setAlgorithm] = useState<ModelSpec["algorithm"]>("random_forest");
-  const [target, setTarget] = useState("");
-  const [features, setFeatures] = useState<string[]>([]);
+  const [target, setTarget] = useState<string | null>(null);
+  const [checked, setChecked] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const chosenTarget = columns.includes(target) ? target : (columns[0] ?? "");
+  const chosenTarget = target ?? roles.target?.column ?? columns[0] ?? "";
+  const chosenTask = task ?? taskOf(roles, chosenTarget);
+  const chosenName = name ?? `Predict ${chosenTarget}`;
+  const features = checked ?? roles.features.filter((c) => c !== chosenTarget).slice(0, MAX_FEATURES);
 
   function submit(event: FormEvent) {
     event.preventDefault();
     const chosen = columns.filter((c) => features.includes(c) && c !== chosenTarget);
-    if (!name.trim()) return setError("Enter a name.");
+    if (!chosenName.trim()) return setError("Enter a name.");
     if (chosen.length === 0 || chosen.length > MAX_FEATURES)
       return setError(`Select from 1 to ${MAX_FEATURES} features.`);
     setError(null);
+    predict.reset();
     train.mutate({
       datasetId,
       versionId,
       steps,
-      name: name.trim(),
-      spec: { task, algorithm, target: chosenTarget, features: chosen },
+      name: chosenName.trim(),
+      spec: { task: chosenTask, algorithm, target: chosenTarget, features: chosen },
     });
   }
 
   if (status.data && !status.data.available) {
     return (
-      <Card title="Models" description="Train models that predict a column.">
+      <Card title="Prediction models" description="Train models that predict a column.">
         <p role="status" className="text-text-muted">
           {status.data.message}
         </p>
@@ -77,63 +90,36 @@ export function ModelsCard({
 
   return (
     <Card
-      title="Models"
-      description="Train a model on this version and its recipe. Python trains it in a job with 80% of the rows and scores it on the other 20%."
+      title="Prediction models"
+      description="Train a model that predicts a column from the other columns. Datara trains it on this computer with 80% of the rows and scores it on the other 20%."
     >
       <div className="flex flex-col gap-4">
         <form onSubmit={submit} aria-label="Train a model" className="flex flex-col gap-3">
           <div className="flex flex-wrap items-end gap-3">
-            <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} className="w-48" />
-            <Select label="Task" value={task} onChange={(v) => setTask(v as ModelSpec["task"])}>
-              {Object.entries(TASKS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
-            <Select label="Algorithm" value={algorithm} onChange={(v) => setAlgorithm(v as ModelSpec["algorithm"])}>
-              {Object.entries(ALGORITHMS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Select>
-            <Select label="Target" value={chosenTarget} onChange={setTarget}>
-              {columns.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </Select>
-            <Button type="submit" variant="secondary" disabled={columns.length === 0 || train.isPending}>
+            <ColumnSelect
+              label="Target"
+              value={chosenTarget}
+              onChange={(value) => {
+                setTarget(value);
+                setTask(null);
+              }}
+              best={[...new Set([...(roles.target ? [roles.target.column] : []), ...roles.numbers, ...roles.groups])]}
+              all={columns}
+            />
+            <Select label="Task" value={chosenTask} onChange={setTask} options={TASKS} />
+            <Select label="Algorithm" value={algorithm} onChange={setAlgorithm} options={ALGORITHMS} />
+            <TextField label="Name" value={chosenName} onChange={(e) => setName(e.target.value)} className="w-52" />
+            <Button type="submit" variant="primary" disabled={columns.length === 0 || train.isPending || running}>
               Train model
             </Button>
           </div>
-          <fieldset className="flex flex-wrap gap-3">
-            <legend className="mb-1 font-medium">Features</legend>
-            {columns
-              .filter((c) => c !== chosenTarget)
-              .map((c) => (
-                <label key={c} className="flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={features.includes(c)}
-                    onChange={(e) => setFeatures(e.target.checked ? [...features, c] : features.filter((f) => f !== c))}
-                  />
-                  {c}
-                </label>
-              ))}
-          </fieldset>
+          <ColumnChecks legend="Features" columns={columns.filter((c) => c !== chosenTarget)} checked={features} onChange={setChecked} />
           {(error ?? train.error ?? predict.error) && (
             <p role="alert" className="text-danger-text">
               {error ?? train.error?.message ?? predict.error?.message}
             </p>
           )}
-          {(train.isSuccess || predict.isSuccess) && (
-            <p role="status" className="text-text-muted">
-              The work runs in a job. The Jobs card shows its progress.
-            </p>
-          )}
+          <StartedJob job={job} />
         </form>
 
         {models.length > 0 && (
@@ -144,6 +130,7 @@ export function ModelsCard({
                 model={model}
                 onPredict={() => predict.mutate({ modelId: model.id, datasetId, versionId, steps })}
                 onDelete={() => remove.mutate(model.id)}
+                onFinding={() => onFinding(model.name, findingText(model))}
               />
             ))}
           </ul>
@@ -153,7 +140,17 @@ export function ModelsCard({
   );
 }
 
-function ModelItem({ model, onPredict, onDelete }: { model: Model; onPredict: () => void; onDelete: () => void }) {
+/** The text of a model in the report: its score and the features that help the most. */
+function findingText({ spec, result }: Model): string {
+  const [score] = result.metrics;
+  const top = (result.table?.rows ?? []).filter((row) => Number(row[1]) > 0).slice(0, 3);
+  return [
+    `• ${ALGORITHMS[spec.algorithm]} model of ${spec.target}. ${score?.name}: ${score?.value == null ? "n/a" : formatMetric(score.value)}.`,
+    ...(top.length > 0 ? [`• The columns that help the most: ${top.map(([name]) => name).join(", ")}.`] : []),
+  ].join("\n");
+}
+
+function ModelItem({ model, onPredict, onDelete, onFinding }: { model: Model; onPredict: () => void; onDelete: () => void; onFinding: () => void }) {
   const { result, spec } = model;
   return (
     <li className="flex flex-col gap-2 rounded-md border border-border p-3">
@@ -164,8 +161,11 @@ function ModelItem({ model, onPredict, onDelete }: { model: Model; onPredict: ()
             ({ALGORITHMS[spec.algorithm]}, {spec.task} of {spec.target})
           </span>
         </h3>
-        <Button variant="secondary" size="sm" onClick={onPredict}>
-          Predict here
+        <Button variant="secondary" size="sm" title="Adds the column prediction to this table" onClick={onPredict}>
+          Add predictions to the table
+        </Button>
+        <Button variant="secondary" size="sm" onClick={onFinding}>
+          Add to report
         </Button>
         <Button variant="ghost" size="sm" aria-label={`Delete ${model.name}`} onClick={onDelete}>
           <X size={14} aria-hidden />
@@ -175,13 +175,7 @@ function ModelItem({ model, onPredict, onDelete }: { model: Model; onPredict: ()
         {result.metrics.map((metric) => (
           <div key={metric.name} className="flex gap-1.5">
             <dt className="text-text-muted">{metric.name}</dt>
-            <dd className="font-mono">
-              {metric.value === null
-                ? "n/a"
-                : Number.isInteger(metric.value)
-                  ? metric.value
-                  : metric.value.toPrecision(4)}
-            </dd>
+            <dd className="font-mono">{metric.value === null ? "n/a" : formatMetric(metric.value)}</dd>
           </div>
         ))}
       </dl>
@@ -200,7 +194,7 @@ function ModelItem({ model, onPredict, onDelete }: { model: Model; onPredict: ()
             {result.table.rows.map((row, i) => (
               <tr key={i} className="border-t border-border">
                 {row.map((cell, j) => (
-                  <td key={j} className="px-2 py-1 font-mono">
+                  <td key={j} className={cn("px-2 py-1", j > 0 && "font-mono")}>
                     {cell}
                   </td>
                 ))}
@@ -211,30 +205,5 @@ function ModelItem({ model, onPredict, onDelete }: { model: Model; onPredict: ()
       )}
       <p className="text-xs text-text-muted">{result.conclusion}</p>
     </li>
-  );
-}
-
-function Select({
-  label,
-  value,
-  onChange,
-  children,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="font-medium">{label}</span>
-      <select
-        className="h-9 rounded-md border border-border bg-bg px-2 text-text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {children}
-      </select>
-    </label>
   );
 }

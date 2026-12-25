@@ -1,7 +1,7 @@
 //! AI Data Analyst use cases (spec 11.16). The provider receives a summary of the dataset,
 //! never its rows.
 
-use datara_domain::ai::{self, AiAnalyst, AiAnswer, SecretStore};
+use datara_domain::ai::{self, AiAnalyst, AiAnswer, AiModel, Provider, SecretStore};
 use datara_domain::dataset::PageRequest;
 use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{DatasetReader, DatasetRepository};
@@ -42,8 +42,17 @@ where
     /// # Errors
     ///
     /// `STORAGE_ERROR`.
-    pub fn has_key(&self) -> Result<bool, DomainError> {
-        Ok(self.secrets.get()?.is_some())
+    pub fn has_key(&self, provider: Provider) -> Result<bool, DomainError> {
+        Ok(self.secrets.get(provider)?.is_some())
+    }
+
+    /// Lists the models of a provider. The first one is the default.
+    ///
+    /// # Errors
+    ///
+    /// `AI_PROVIDER_ERROR` if the provider does not answer.
+    pub async fn models(&self, provider: Provider) -> Result<Vec<AiModel>, DomainError> {
+        self.analyst.models(provider).await
     }
 
     /// Checks and stores the API key.
@@ -51,8 +60,8 @@ where
     /// # Errors
     ///
     /// `VALIDATION_FAILED` or `STORAGE_ERROR`.
-    pub fn set_key(&self, key: &str) -> Result<(), DomainError> {
-        self.secrets.set(&ai::parse_key(key)?)
+    pub fn set_key(&self, provider: Provider, key: &str) -> Result<(), DomainError> {
+        self.secrets.set(provider, &ai::parse_key(key)?)
     }
 
     /// Deletes the API key.
@@ -60,8 +69,8 @@ where
     /// # Errors
     ///
     /// `STORAGE_ERROR`.
-    pub fn delete_key(&self) -> Result<(), DomainError> {
-        self.secrets.delete()
+    pub fn delete_key(&self, provider: Provider) -> Result<(), DomainError> {
+        self.secrets.delete(provider)
     }
 
     /// Answers a question about the recipe result of a version. `None` uses the current version.
@@ -75,18 +84,25 @@ where
         dataset_id: DatasetId,
         version: Option<DatasetVersionId>,
         steps: &[Step],
+        provider: Provider,
         model: &str,
         question: &str,
     ) -> Result<AiAnswer, DomainError> {
         let question = ai::parse_question(model, question)?;
-        let key = self.secrets.get()?.ok_or_else(|| {
-            DomainError::new(
-                ErrorCode::ValidationFailed,
-                "Add an Anthropic API key in the AI Analyst card first.",
-            )
-        })?;
+        let key = if provider.needs_key() {
+            self.secrets.get(provider)?.ok_or_else(|| {
+                DomainError::new(
+                    ErrorCode::ValidationFailed,
+                    "Add an API key for this provider in the AI Analyst card first.",
+                )
+            })?
+        } else {
+            String::new()
+        };
         let context = self.context(dataset_id, version, steps).await?;
-        self.analyst.ask(&key, model, &context, &question).await
+        self.analyst
+            .ask(provider, &key, model, &context, &question)
+            .await
     }
 
     /// The summary that goes to the provider: the columns after the recipe and the row count.

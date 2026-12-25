@@ -17,7 +17,12 @@ describe("the Analyze view", () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Statistics");
     const form = within(await screen.findByRole("form", { name: "Run a test" }));
-    await waitFor(() => expect(form.getByLabelText("Value column")).toHaveValue("producto"));
+    fireEvent.change(form.getByLabelText("Test"), { target: { value: "t_test" } });
+    // Datara suggests a number for the value and another column for the group.
+    expect(form.getByLabelText("Value column")).toHaveValue("precio");
+    expect(form.getByLabelText("Group column")).toHaveValue("producto");
+    fireEvent.change(form.getByLabelText("Value column"), { target: { value: "producto" } });
+    // The suggestion for the group changes, so the user must select the same column.
     fireEvent.change(form.getByLabelText("Group column"), { target: { value: "producto" } });
     fireEvent.click(form.getByRole("button", { name: "Run test" }));
     expect(await form.findByRole("alert")).toHaveTextContent("Select a group column that is not the value column.");
@@ -33,9 +38,11 @@ describe("the Analyze view", () => {
     });
     const list = within(await screen.findByRole("list", { name: "Analyses" }));
     expect(list.getByText("t-test of precio by producto")).toBeInTheDocument();
-    expect(list.getByText("0.01200")).toBeInTheDocument();
+    expect(list.getByText("0.012")).toBeInTheDocument();
     expect(list.getByText("n/a")).toBeInTheDocument();
     expect(list.getByText(/the means of Café and Té are different/)).toBeInTheDocument();
+    fireEvent.click(list.getByRole("button", { name: "Add to report" }));
+    expect(screen.getByText(/added the result to the page Findings/)).toBeInTheDocument();
     fireEvent.click(list.getByRole("button", { name: "Delete t-test of precio by producto" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Analyses" })).not.toBeInTheDocument());
   });
@@ -44,9 +51,8 @@ describe("the Analyze view", () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Statistics");
     const form = within(await screen.findByRole("form", { name: "Run a test" }));
-    await waitFor(() => expect(form.getByLabelText("Test")).toBeInTheDocument());
-    fireEvent.change(form.getByLabelText("Test"), { target: { value: "discover" } });
-    fireEvent.change(form.getByLabelText("Measure"), { target: { value: "precio" } });
+    expect(form.getByLabelText("Test")).toHaveValue("discover");
+    expect(form.getByLabelText("Measure")).toHaveValue("precio");
     fireEvent.click(form.getByRole("button", { name: "Run test" }));
     expect(await form.findByRole("alert")).toHaveTextContent("Select from 1 to 10 dimensions.");
 
@@ -62,15 +68,15 @@ describe("the Analyze view", () => {
     );
   });
 
-  it("asks the AI Analyst and adds its SQL to the recipe", async () => {
+  it("asks the AI Analyst, shows the result of its SQL and opens the query", async () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Ask AI");
     const keyForm = within(await screen.findByRole("form", { name: "Add an API key" }));
-    fireEvent.change(keyForm.getByLabelText("Anthropic API key"), { target: { value: "sk-ant-x" } });
+    fireEvent.change(keyForm.getByLabelText("OpenRouter API key"), { target: { value: "sk-or-x" } });
     fireEvent.click(keyForm.getByRole("button", { name: "Save key" }));
     const form = within(await screen.findByRole("form", { name: "Ask the AI Analyst" }));
-    expect(calls.find((c) => c.cmd === "ai_set_key")?.args).toEqual({ key: "sk-ant-x" });
-    await waitFor(() => expect(form.getByLabelText("Model")).toHaveValue("claude-opus-5-5"));
+    expect(calls.find((c) => c.cmd === "ai_set_key")?.args).toEqual({ provider: "openrouter", key: "sk-or-x" });
+    await waitFor(() => expect(form.getByLabelText("Model")).toHaveValue("openrouter/free"));
 
     fireEvent.change(form.getByLabelText("Question"), { target: { value: "Which product sells most?" } });
     fireEvent.click(form.getByRole("button", { name: "Ask" }));
@@ -80,25 +86,41 @@ describe("the Analyze view", () => {
       datasetId: dataset.id,
       versionId: null,
       steps: [],
-      model: "claude-opus-5-5",
+      provider: "openrouter",
+      model: "openrouter/free",
       question: "Which product sells most?",
     });
-    fireEvent.click(answer.getByRole("button", { name: "Add to recipe" }));
-    fireEvent.click(screen.getByRole("link", { name: "Data" }));
-    expect(await screen.findByRole("button", { name: /^SQL: SELECT "producto"/ })).toBeInTheDocument();
+    expect(await answer.findByRole("table", { name: "Result of the query" })).toBeInTheDocument();
+    fireEvent.click(answer.getByRole("button", { name: "Open in the SQL view" }));
+    expect((await screen.findByLabelText<HTMLTextAreaElement>("SQL query")).value).toMatch(/^SELECT "producto"/);
+  });
+
+  it("asks a model on this computer without a key", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Ask AI");
+    fireEvent.click(await screen.findByRole("radio", { name: "Ollama" }));
+    const form = within(await screen.findByRole("form", { name: "Ask the AI Analyst" }));
+    await waitFor(() => expect(form.getByLabelText("Model")).toHaveValue("qwen3.5:latest"));
+    fireEvent.change(form.getByLabelText("Question"), { target: { value: "How many rows?" } });
+    fireEvent.click(form.getByRole("button", { name: "Ask" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "ai_ask")?.args).toMatchObject({ provider: "ollama", model: "qwen3.5:latest" }),
+    );
   });
 
   it("trains a model, predicts with it and deletes it", async () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Prediction models");
     const form = within(await screen.findByRole("form", { name: "Train a model" }));
-    await waitFor(() => expect(form.getByLabelText("Target")).toHaveValue("producto"));
+    expect(form.getByLabelText("Target")).toHaveValue("precio");
+    expect(form.getByLabelText("Task")).toHaveValue("regression");
+    expect(form.getByLabelText("Name")).toHaveValue("Predict precio");
+    fireEvent.change(form.getByLabelText("Name"), { target: { value: " " } });
     fireEvent.click(form.getByRole("button", { name: "Train model" }));
     expect(await form.findByRole("alert")).toHaveTextContent("Enter a name.");
 
     fireEvent.change(form.getByLabelText("Name"), { target: { value: " Price model " } });
-    fireEvent.change(form.getByLabelText("Target"), { target: { value: "precio" } });
-    fireEvent.click(form.getByLabelText("producto"));
+    expect(form.getByLabelText("producto")).toBeChecked();
     fireEvent.click(form.getByRole("button", { name: "Train model" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "model_train")).toBe(true));
     expect(calls.find((c) => c.cmd === "model_train")?.args).toEqual({
@@ -112,7 +134,7 @@ describe("the Analyze view", () => {
     expect(list.getByText("0.9123")).toBeInTheDocument();
     expect(list.getByRole("table", { name: "Feature importance of Price model" })).toBeInTheDocument();
 
-    fireEvent.click(list.getByRole("button", { name: "Predict here" }));
+    fireEvent.click(list.getByRole("button", { name: "Add predictions to the table" }));
     await waitFor(() =>
       expect(calls.find((c) => c.cmd === "model_predict")?.args).toEqual({
         modelId: model.id,
@@ -125,24 +147,22 @@ describe("the Analyze view", () => {
     await waitFor(() => expect(screen.queryByRole("list", { name: "Models" })).not.toBeInTheDocument());
   });
 
-  it("computes the profile of a version as a job and shows it", async () => {
+  it("computes the profile at the first visit and shows it", async () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Profile and quality");
-    expect(await screen.findByText("This version has no profile yet.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Compute profile" }));
     await waitFor(() =>
       expect(calls.find((c) => c.cmd === "dataset_profile_run")?.args).toEqual({ datasetId: dataset.id, versionId: null }),
     );
-    expect(await screen.findByText("Nulls 1 (50%) · Distinct 12")).toBeInTheDocument();
+    expect(await screen.findByText("Blanks 1 (50%) · Distinct 12")).toBeInTheDocument();
     expect(screen.getByText("2 rows · 2 columns")).toBeInTheDocument();
     const issues = within(screen.getByRole("region", { name: "Quality issues" }));
     expect(issues.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "highprecio: 1 value is null (50.0%).Add to recipe",
-      "mediumproducto: 1 text value starts or ends with white space.Add to recipe",
+      "highprecio: 1 value is blank (50.0%).Add step",
+      "mediumproducto: 1 text value starts or ends with white space.Add step",
     ]);
     // A suggestion adds a step to the recipe. It does not change the data (spec 11.12).
-    fireEvent.click(issues.getByRole("button", { name: "Add to recipe: Fill the nulls of precio with the median" }));
-    fireEvent.click(issues.getByRole("button", { name: "Add to recipe: Remove the white space at the start and end of producto" }));
+    fireEvent.click(issues.getByRole("button", { name: "Add step: Fill the blanks of precio with the median" }));
+    fireEvent.click(issues.getByRole("button", { name: "Add step: Remove the white space at the start and end of producto" }));
     expect(screen.getByText(/Datara added the step/)).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Histogram of precio in 2 bins from 1.5 to 9" })).toBeInTheDocument();
     // A column with few values shows its frequent values and no histogram.

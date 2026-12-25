@@ -1,23 +1,41 @@
 import { X } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Button, Card, TextField } from "../../components/ui";
+import { useMemo, useState, type FormEvent } from "react";
+import { Button, Card, cn, Select, TextField } from "../../components/ui";
 import { useTheme } from "../../lib/theme";
+import { ColumnChecks, ColumnSelect } from "../analyze/columns";
+import type { Roles } from "../analyze/roles";
+import { StartedJob, useStartedJob } from "../jobs/StartedJob";
+import { columnRef } from "../model/doc";
+import { DATE_PARTS } from "../report/doc";
 import { EChart } from "../report/EChart";
+import { AUTO, formatMetric, formatNumber } from "../report/format";
 import { COLORS } from "../report/palette";
+import { DATE_FORMULAS } from "../report/query";
 import { forecastOption } from "./forecast";
 import type { Step } from "../datasets/api";
 import { useAnalyses, useDeleteAnalysis, useRunTest, useStatisticsStatus, type Analysis, type StatTest } from "./api";
 
 type Kind = StatTest["test"];
+type Period = "day" | "week" | "month";
 
 const TESTS: Record<Kind, string> = {
-  t_test: "t-test: compare 2 group means",
-  anova: "ANOVA: compare 2 or more group means",
-  chi_square: "Chi-square: relation of 2 categories",
-  normality: "Normality of a column",
+  discover: "Find patterns in a measure",
+  forecast: "Forecast a measure",
+  t_test: "Compare the means of 2 groups (t-test)",
+  anova: "Compare the means of 2 or more groups (ANOVA)",
+  chi_square: "Relation between 2 categories (chi-square)",
   regression: "Linear regression",
-  forecast: "Forecast of a time series",
-  discover: "Opportunities: find patterns in a measure",
+  normality: "Normality of a column",
+};
+
+const HELP: Record<Kind, string> = {
+  discover: "Datara looks for the groups and the months that explain the measure.",
+  forecast: "Datara extends the past values of the measure.",
+  t_test: "Is the mean of a measure different in the 2 groups?",
+  anova: "Is the mean of a measure different in some of the groups?",
+  chi_square: "Do the values of one category depend on the other category?",
+  regression: "How much does the target change when a feature changes?",
+  normality: "Do the values follow the normal distribution? Some tests need it.",
 };
 
 const MAX_FEATURES = 10;
@@ -32,29 +50,44 @@ export function StatisticsCard({
   datasetId,
   versionId,
   steps,
-  columns,
+  roles,
+  onFinding,
 }: {
   projectId: string;
   datasetId: string;
   versionId: string | null;
   steps: Step[];
-  /** The column names after the recipe. */
-  columns: string[];
+  roles: Roles;
+  /** Adds a result to the report. */
+  onFinding: (title: string, text: string) => void;
 }) {
+  const columns = roles.all;
   const status = useStatisticsStatus();
   const analyses = useAnalyses(datasetId).data ?? [];
   const run = useRunTest(projectId);
+  const { running, job } = useStartedJob(projectId, run.data);
   const remove = useDeleteAnalysis(datasetId);
-  const [kind, setKind] = useState<Kind>("t_test");
-  const [first, setFirst] = useState("");
-  const [second, setSecond] = useState("");
-  const [features, setFeatures] = useState<string[]>([]);
+  const [kind, setKind] = useState<Kind>("discover");
+  // `null` is the suggestion of Datara for the test.
+  const [first, setFirst] = useState<string | null>(null);
+  const [second, setSecond] = useState<string | null>(null);
+  const [checked, setChecked] = useState<string[] | null>(null);
   const [horizon, setHorizon] = useState("12");
-  const [date, setDate] = useState("");
+  const [date, setDate] = useState<string | null>(null);
+  const [period, setPeriod] = useState<Period>(roles.period);
   const [error, setError] = useState<string | null>(null);
-  // A column that the recipe removed falls back to the first or the second column.
-  const a = columns.includes(first) ? first : (columns[0] ?? "");
-  const b = columns.includes(second) ? second : (columns[1] ?? columns[0] ?? "");
+  const { numbers, groups, pairs, dates } = roles;
+  const best: [string[], string[]] =
+    kind === "forecast" ? [dates, numbers] : kind === "chi_square" ? [groups, groups] : [numbers, kind === "t_test" ? [...pairs, ...groups.filter((g) => !pairs.includes(g))] : groups];
+  const pick = (names: string[], not?: string) => [...names, ...columns].find((c) => c !== not) ?? columns[0] ?? "";
+  const a = first ?? pick(best[0]);
+  const b = second ?? pick(best[1], a);
+  const day = date ?? dates[0] ?? "";
+  const features = checked ?? (kind === "regression" ? numbers : groups).filter((c) => c !== a && c !== day).slice(0, MAX_FEATURES);
+
+  // The Python Worker adds the values with the same date, so the start of each period is sufficient.
+  const grouped = kind === "forecast" && period !== "day" && dates.includes(a);
+  const monthName = `${a} (${DATE_PARTS[period]})`;
 
   function build(): StatTest | string {
     switch (kind) {
@@ -74,11 +107,11 @@ export function StatisticsCard({
         const periods = Number(horizon);
         if (a === b) return "Select a value column that is not the date column.";
         if (!Number.isInteger(periods) || periods < 1 || periods > MAX_HORIZON)
-          return `Enter a horizon from 1 to ${MAX_HORIZON} periods.`;
-        return { test: kind, date: a, value: b, horizon: periods };
+          return `Enter from 1 to ${MAX_HORIZON} periods.`;
+        return { test: kind, date: grouped ? monthName : a, value: b, horizon: periods };
       }
       case "discover": {
-        const chosenDate = columns.includes(date) && date !== a ? date : null;
+        const chosenDate = day && day !== a ? day : null;
         const chosen = columns.filter((c) => features.includes(c) && c !== a && c !== chosenDate);
         if (chosen.length === 0 || chosen.length > MAX_FEATURES) return `Select from 1 to ${MAX_FEATURES} dimensions.`;
         return { test: kind, measure: a, dimensions: chosen, date: chosenDate };
@@ -94,23 +127,18 @@ export function StatisticsCard({
       return;
     }
     setError(null);
-    run.mutate({ datasetId, versionId, steps, test });
+    const all: Step[] = grouped ? [...steps, { op: "add_column", name: monthName, formula: DATE_FORMULAS[period](columnRef(a)) }] : steps;
+    run.mutate({ datasetId, versionId, steps: all, test });
   }
 
-  const columnSelect = (label: string, value: string, onChange: (value: string) => void) => (
-    <Select label={label} value={value} onChange={onChange}>
-      {columns.map((c) => (
-        <option key={c} value={c}>
-          {c}
-        </option>
-      ))}
-    </Select>
+  const columnSelect = (label: string, value: string, onChange: (value: string) => void, suggested: string[]) => (
+    <ColumnSelect label={label} value={value} onChange={onChange} best={suggested} all={columns} />
   );
 
   return (
     <Card
       title="Statistics"
-      description="Test the data of this version and its recipe. Python runs the tests in a job. The results stay below."
+      description="Find patterns, make a forecast or test an idea. The work runs on this computer and the results stay below."
     >
       <div className="flex flex-col gap-4">
         {status.data && !status.data.available ? (
@@ -123,96 +151,71 @@ export function StatisticsCard({
               <Select
                 label="Test"
                 value={kind}
+                options={TESTS}
                 onChange={(value) => {
-                  setKind(value as Kind);
+                  setKind(value);
+                  setFirst(null);
+                  setSecond(null);
+                  setChecked(null);
                   setError(null);
                 }}
-              >
-                {Object.entries(TESTS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
+              />
               {(kind === "t_test" || kind === "anova") && (
                 <>
-                  {columnSelect("Value column", a, setFirst)}
-                  {columnSelect("Group column", b, setSecond)}
+                  {columnSelect("Value column", a, setFirst, best[0])}
+                  {columnSelect("Group column", b, setSecond, best[1])}
                 </>
               )}
               {kind === "chi_square" && (
                 <>
-                  {columnSelect("First column", a, setFirst)}
-                  {columnSelect("Second column", b, setSecond)}
+                  {columnSelect("First column", a, setFirst, best[0])}
+                  {columnSelect("Second column", b, setSecond, best[1])}
                 </>
               )}
-              {kind === "normality" && columnSelect("Column", a, setFirst)}
-              {kind === "regression" && columnSelect("Target", a, setFirst)}
+              {kind === "normality" && columnSelect("Column", a, setFirst, best[0])}
+              {kind === "regression" && columnSelect("Target", a, setFirst, best[0])}
               {kind === "discover" && (
                 <>
-                  {columnSelect("Measure", a, setFirst)}
-                  <Select label="Date column" value={date} onChange={setDate}>
-                    <option value="">None</option>
-                    {columns
-                      .filter((c) => c !== a)
-                      .map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                  </Select>
+                  {columnSelect("Measure", a, setFirst, best[0])}
+                  <ColumnSelect label="Date column" value={day} onChange={setDate} best={dates} all={columns.filter((c) => c !== a)} optional />
                 </>
               )}
               {kind === "forecast" && (
                 <>
-                  {columnSelect("Date column", a, setFirst)}
-                  {columnSelect("Value column", b, setSecond)}
+                  {columnSelect("Date column", a, setFirst, best[0])}
+                  {columnSelect("Value column", b, setSecond, best[1])}
+                  {dates.includes(a) && <Select label="Period" value={period} options={{ day: "Day", week: "Week", month: "Month" }} onChange={setPeriod} />}
                   <TextField
-                    label="Horizon"
-                    hint="Periods"
+                    label="Periods to forecast"
                     type="number"
                     min={1}
                     max={MAX_HORIZON}
                     value={horizon}
                     onChange={(e) => setHorizon(e.target.value)}
-                    className="w-28"
+                    className="w-40"
                   />
                 </>
               )}
-              <Button type="submit" variant="secondary" disabled={columns.length === 0 || run.isPending}>
+              <Button type="submit" variant="primary" disabled={columns.length === 0 || run.isPending || running}>
                 Run test
               </Button>
             </div>
+            <p className="text-text-muted">{HELP[kind]}</p>
             {(kind === "regression" || kind === "discover") && (
-              <fieldset className="flex flex-wrap gap-3">
-                <legend className="mb-1 font-medium">{kind === "regression" ? "Features" : "Dimensions"}</legend>
-                {columns
-                  .filter((c) => c !== a && (kind !== "discover" || c !== date))
-                  .map((c) => (
-                    <label key={c} className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={features.includes(c)}
-                        onChange={(e) =>
-                          setFeatures(e.target.checked ? [...features, c] : features.filter((f) => f !== c))
-                        }
-                      />
-                      {c}
-                    </label>
-                  ))}
-              </fieldset>
+              <ColumnChecks
+                legend={kind === "regression" ? "Features" : "Dimensions"}
+                columns={columns.filter((c) => c !== a && (kind !== "discover" || c !== day))}
+                checked={features}
+                onChange={setChecked}
+              />
             )}
             {(error ?? run.error) && (
               <p role="alert" className="text-danger-text">
                 {error ?? run.error?.message}
               </p>
             )}
-            {run.isSuccess && (
-              <p role="status" className="text-text-muted">
-                The test runs in a job. The first test also installs the Python packages. The Jobs card shows its
-                progress.
-              </p>
-            )}
+            <StartedJob job={job} />
+            {running && analyses.length === 0 && <p className="text-xs text-text-muted">The first test can also install the Python packages. That needs some minutes, one time.</p>}
           </form>
         )}
 
@@ -223,6 +226,7 @@ export function StatisticsCard({
                 key={analysis.id}
                 analysis={analysis}
                 onDelete={() => remove.mutate(analysis.id)}
+                onFinding={() => onFinding(analysis.title, findingText(analysis))}
               />
             ))}
           </ul>
@@ -232,7 +236,29 @@ export function StatisticsCard({
   );
 }
 
-function AnalysisResult({ analysis, onDelete }: { analysis: Analysis; onDelete: () => void }) {
+/** The worker marks the names with a code mark. */
+const plain = (text: string) => text.replace(/`/g, "");
+
+/** The text of a result in the report. The patterns are the result of a discovery. */
+function findingText({ test, result }: Analysis): string {
+  if (test.test === "forecast" && result.table) {
+    const sum = (rows: string[][]) => rows.reduce((total, row) => total + Number(row[2]), 0);
+    const next = sum(result.table.rows.filter((row) => row[1] === "forecast"));
+    const last = result.table.rows.filter((row) => row[1] === "history").slice(-test.horizon);
+    const before = sum(last);
+    const change = last.length === test.horizon && before > 0 ? ` The last ${test.horizon} periods have ${formatNumber(before, AUTO)}, so the change is ${formatNumber(next / before - 1, { ...AUTO, style: "percent" })}.` : "";
+    return `• ${test.value} for the next ${test.horizon} periods: ${formatNumber(next, AUTO)}.${change}`;
+  }
+  const rows = test.test === "discover" ? (result.table?.rows ?? []) : [];
+  return rows.length > 0
+    ? rows
+        .slice(0, 5)
+        .map(([finding, detail]) => plain(`• ${finding}. ${detail}`))
+        .join("\n")
+    : plain(result.conclusion);
+}
+
+function AnalysisResult({ analysis, onDelete, onFinding }: { analysis: Analysis; onDelete: () => void; onFinding: () => void }) {
   const { result } = analysis;
   const theme = useTheme();
   const forecast = useMemo(
@@ -244,6 +270,9 @@ function AnalysisResult({ analysis, onDelete }: { analysis: Analysis; onDelete: 
       <div className="flex items-center gap-2">
         <h3 className="flex-1 font-medium">{analysis.title}</h3>
         <span className="text-xs text-text-muted">{new Date(analysis.created_at).toLocaleString()}</span>
+        <Button variant="secondary" size="sm" onClick={onFinding}>
+          Add to report
+        </Button>
         <Button variant="ghost" size="sm" aria-label={`Delete ${analysis.title}`} onClick={onDelete}>
           <X size={14} aria-hidden />
         </Button>
@@ -252,11 +281,11 @@ function AnalysisResult({ analysis, onDelete }: { analysis: Analysis; onDelete: 
         {result.metrics.map((metric) => (
           <div key={metric.name} className="flex gap-1.5">
             <dt className="text-text-muted">{metric.name}</dt>
-            <dd className="font-mono">{metric.value === null ? "n/a" : format(metric.value)}</dd>
+            <dd className="font-mono">{metric.value === null ? "n/a" : formatMetric(metric.value, metric.name)}</dd>
           </div>
         ))}
       </dl>
-      <p>{result.conclusion}</p>
+      <p>{plain(result.conclusion)}</p>
       {forecast && (
         <div className="h-80">
           <EChart option={forecast} label={analysis.title} />
@@ -278,8 +307,8 @@ function AnalysisResult({ analysis, onDelete }: { analysis: Analysis; onDelete: 
               {result.table.rows.map((row, i) => (
                 <tr key={i} className="border-t border-border">
                   {row.map((cell, j) => (
-                    <td key={j} className="px-2 py-1 font-mono">
-                      {cell}
+                    <td key={j} className={cn("px-2 py-1", cell !== "" && !Number.isNaN(Number(cell)) && "font-mono")}>
+                      {plain(cell)}
                     </td>
                   ))}
                 </tr>
@@ -289,34 +318,5 @@ function AnalysisResult({ analysis, onDelete }: { analysis: Analysis; onDelete: 
         </div>
       )}
     </li>
-  );
-}
-
-function format(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toPrecision(4);
-}
-
-function Select({
-  label,
-  value,
-  onChange,
-  children,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="font-medium">{label}</span>
-      <select
-        className="h-9 rounded-md border border-border bg-bg px-2 text-text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        {children}
-      </select>
-    </label>
   );
 }

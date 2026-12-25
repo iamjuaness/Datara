@@ -20,6 +20,8 @@ jobs:
     name: release build
     if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.head_ref, 'release/')
     runs-on: windows-latest
+    env:
+      UV_VERSION: "0.9.24"
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -38,6 +40,16 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: node scripts/bump-version.mjs --check "${GITHUB_REF_NAME#v}"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      # With uv in the installer, the statistics work without another program.
+      - name: Add uv and its license to the installer
+        shell: bash
+        working-directory: runtimes/python/worker
+        run: |
+          cp "$(command -v uv)" uv.exe
+          curl -fsSL "https://raw.githubusercontent.com/astral-sh/uv/$UV_VERSION/LICENSE-MIT" -o uv-LICENSE-MIT.txt
       - name: Build the installer
         uses: tauri-apps/tauri-action@v1
         env:
@@ -45,6 +57,7 @@ jobs:
         with:
           projectPath: apps/desktop
           tauriScript: pnpm tauri
+          args: --config src-tauri/tauri.release.conf.json
           # Without a tag, the action builds only. With a tag, it also creates the release.
           tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: Datara ${{ github.ref_name }}

@@ -53,7 +53,7 @@ def test_t_test_finds_a_difference(dataset):
 def test_t_test_needs_two_groups(dataset):
     response = call(dataset, {"test": "t_test", "column": "value", "group": "three"})
     assert response["status"] == "failed"
-    assert response["error"]["message"] == "The column `three` has 3 groups. A t-test needs 2 groups."
+    assert response["error"]["message"] == "The column `three` has 3 groups. A t-test needs 2 groups. Use ANOVA for more groups."
 
 
 def test_anova_and_chi_square(dataset):
@@ -148,6 +148,12 @@ def test_train_and_predict_with_a_saved_model(tmp_path):
     assert bad["error"]["message"] == "The target `kind` is not a number column. Use classification."
 
 
+def test_the_texts_of_numbers_have_no_powers_of_10():
+    values = [35660.4, 1234567.8, 0.40471, 0.00001269, -0.0000001, 5]
+    assert [worker.text(v) for v in values] == ["35660", "1234568", "0.4047", "0.000013", "0", "5"]
+    assert [worker.p_text(v) for v in (0.0, 1.2e-166, 0.0123)] == ["< 0.0001", "< 0.0001", "0.0123"]
+
+
 def test_discover_ranks_segments_and_trends(tmp_path):
     path = tmp_path / "sales.parquet"
     regions = ["north"] * 40 + ["south", "east", "west", "center", "island"] * 5
@@ -160,7 +166,7 @@ def test_discover_ranks_segments_and_trends(tmp_path):
     rows = response["result"]["table"]["rows"]
     titles = [row[0] for row in rows]
     assert "`north` leads region" in titles
-    assert any("above the average" in t for t in titles)
+    assert any(t.startswith("region `") and "above the average" in t for t in titles)
     assert any("grows" in t for t in titles)
     strengths = [float(row[2]) for row in rows]
     assert strengths == sorted(strengths, reverse=True)

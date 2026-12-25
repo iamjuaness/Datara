@@ -129,10 +129,10 @@ fn column_issues(column: &ColumnProfile, rows: u64, found: &mut Vec<QualityIssue
             Severity::Low
         };
         let message = if column.null_count == rows {
-            "All values are null.".to_owned()
+            "All values are blank.".to_owned()
         } else {
             format!(
-                "{} {} null ({:.1}%).",
+                "{} {} blank ({:.1}%).",
                 column.null_count,
                 if column.null_count == 1 {
                     "value is"
@@ -267,7 +267,7 @@ mod tests {
             ]
         );
         assert_eq!(found[1].message, "1 row is equal to an earlier row.");
-        assert_eq!(found[0].message, "60 values are null (60.0%).");
+        assert_eq!(found[0].message, "60 values are blank (60.0%).");
         assert_eq!(found[4].message, "All values are \"EUR\".");
     }
 
@@ -284,6 +284,6 @@ mod tests {
         ));
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].severity, Severity::High);
-        assert_eq!(found[0].message, "All values are null.");
+        assert_eq!(found[0].message, "All values are blank.");
     }
 }

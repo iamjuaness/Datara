@@ -2012,14 +2012,17 @@ Objetivo: responder preguntas sobre un dataset con un modelo de IA y proponer un
 
 \*\*Alcance\*\*
 
-\- Proveedor: Anthropic, con el SDK oficial de Rust (\`anthropic\`). Modelos: \`claude-opus-5-5\` (por defecto), \`claude-sonnet-5-5\` y \`claude-haiku-5-5\`.\
-\- La clave de API se guarda en el almacén de credenciales del sistema operativo (crate \`keyring\`). La clave nunca va al frontend.\
+\- El usuario elige un proveedor: OpenRouter, Ollama o Anthropic. La app funciona completa sin ninguno.\
+\- OpenRouter: modelos gratis y de pago con una sola clave. El modelo por defecto es \`openrouter/free\`. La lista tiene solo modelos de texto con salida JSON.\
+\- Ollama: modelos en este equipo, sin clave y sin internet.\
+\- Anthropic: el SDK oficial de Rust (\`anthropic\`). Modelos: \`claude-opus-5-6\` (por defecto), \`claude-sonnet-5-6\` y \`claude-haiku-5-5\`.\
+\- Cada clave de API se guarda en el almacén de credenciales del sistema operativo (crate \`keyring\`). La clave nunca va al frontend.\
 \- El analista recibe un resumen: columnas y tipos después de la receta, número de filas y estadísticas del perfil. Nunca recibe las filas.\
-\- La respuesta tiene un texto y una consulta SQL opcional. El usuario agrega la consulta a la receta como un paso SQL (sección 11.14).
+\- La respuesta tiene un texto y una consulta SQL opcional. La app ejecuta la consulta en este equipo y muestra el resultado debajo de la respuesta. El usuario puede abrir la consulta en la vista SQL.
 
 \*\*Fuera de alcance\*\*
 
-\- Otros proveedores (OpenAI, modelos locales). El puerto \`AiAnalyst\` permite agregarlos después.\
+\- Otros proveedores directos. OpenRouter da acceso a la mayoría.\
 \- Conversaciones de varios turnos y agentes que ejecutan consultas solos.\
 \- Enviar filas al proveedor.
 
@@ -2035,7 +2038,7 @@ Objetivo: responder preguntas sobre un dataset con un modelo de IA y proponer un
 
 1\. Guardar, usar y borrar una clave de API sin que el frontend la reciba.\
 2\. Preguntar sobre una versión con receta y recibir una respuesta.\
-3\. Agregar la consulta propuesta a la receta y ver su resultado en la vista previa.\
+3\. Ver el resultado de la consulta propuesta y abrirla en la vista SQL.\
 4\. Comprobar con una prueba que el contexto enviado no tiene filas.\
 5\. Mostrar un mensaje claro para una clave incorrecta o sin conexión.
 
