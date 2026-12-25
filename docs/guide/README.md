@@ -40,8 +40,8 @@ You can go to any step at any time. Each step also has its own view with all the
 
 Open the **Data** view and select a table.
 
-- To remove rows, select them by their numbers. Then select **Remove rows**.
-- To use the values of the first row as names, select **Use first row as names**.
+- To remove rows, select them by their numbers. Hold Ctrl or Shift to select more rows. Then select **Remove rows**.
+- To use the values of the first row as names, select **First row as names**.
 - To remove, rename or split a column, open the menu of the column.
 - To go back, remove the step from **Applied steps**. The source file never changes.
 
@@ -52,7 +52,7 @@ Datara can ask a model for a plan of the complete analysis. The model proposes, 
 1. In the **Guide** view, select **Let the AI do it**.
 2. Write the question. Include a goal if you have one, for example 40,000 each month.
 3. Select a provider and a model. Ollama is free and runs on your computer.
-4. Select **Make a plan**.
+4. Select **Make a plan**. You can open other views while the model works.
 5. Read the plan. Datara ran each item on your data, and it shows the rows and the charts.
 6. Remove the items that you do not want. If some items do not work, you can ask the model to correct the plan.
 7. Select **Create the dashboard**.
