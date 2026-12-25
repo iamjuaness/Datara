@@ -11,6 +11,7 @@ publish.workspace = true
 calamine.workspace = true
 datara-domain.workspace = true
 encoding_rs.workspace = true
+chrono.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

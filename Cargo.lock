@@ -1228,6 +1228,7 @@ version = "1.0.0-beta.1"
 dependencies = [
  "anthropic",
  "calamine",
+ "chrono",
  "datara-domain",
  "datara-shared",
  "encoding_rs",
