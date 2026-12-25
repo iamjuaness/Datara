@@ -56,6 +56,8 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `ai_set_key` | `{ "provider", "key" }` | `null`. Stores the API key of the provider in the credential store of the operating system. A key with spaces gives `VALIDATION_FAILED`. |
 | `ai_delete_key` | `{ "provider" }` | `null` |
 | `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "provider", "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. A provider that needs a key and has none gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
+| `ai_plan` | `{ "datasetIds": string[], "notes", "provider", "model", "goal" }` | `AiPlan`. Sends the goal, the notes and, for each table, the columns, the profile statistics and the issues. A maximum of 20 tables and 60 000 characters of notes. It never sends the rows. The frequent values are only values that occur two or more times. The errors are the same as for `ai_ask`. |
+| `ai_conclude` | `{ "provider", "model", "goal", "results" }` | `AiConclusions`. Sends the goal and `results`: the groups and the values of the charts as text, with a maximum of 60 000 characters. Empty results give `VALIDATION_FAILED`. |
 | `plugin_list` | none | `Plugin[]`, in id order |
 | `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
 | `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
@@ -96,7 +98,7 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `sort` | `column`, `descending` | Sorts the rows. Nulls go last. Equal rows keep their order. |
 | `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
 | `aggregate` | `by: string[]`, `aggregations: [{ function, column }]`, `measures: [{ name, formula }]` | Makes one row for each group of the `by` columns, in the order of the first row of each group. An empty `by` makes one row for all rows. `function` is `count`, `distinct`, `sum`, `mean`, `median`, `min`, `max`, `std`, `q1`, `q3` or `measure`. With `measure`, `column` is the name of a formula in `measures`, and the result column has that name. `count` counts the rows and does not use `column`. The result columns are the `by` columns, then `count` or `<column>_<function>`, for example `price_sum`. `distinct`, `min` and `max` accept all types. The other functions need a number column. Nulls do not count. |
-| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]`, `prefix` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match) or `left` (all rows; no match gives nulls). The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. With a `prefix`, each added column gets the name `<prefix><column>`, and the key columns are added too. |
+| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]`, `prefix`, `steps` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match) or `left` (all rows; no match gives nulls). The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. With a `prefix`, each added column gets the name `<prefix><column>`, and the key columns are added too. The optional `steps` change the other dataset before the join. They cannot be `join`, `union` or `sql`. |
 | `fill_null` | `column`, `strategy`, `value` | Replaces the null cells of the column. `strategy` is `value` (the `value` field), `mean`, `median`, `mode` (the most frequent value), `forward` (the last value above) or `backward` (the first value below). `mean` and `median` need a number column. The column keeps its type: an integer column gets the mean rounded toward zero. |
 | `drop_nulls` | `columns: string[]` | Removes the rows with a null cell in one or more of the columns. An empty list checks all columns. |
 | `trim` | `column` | Removes the white space at the start and the end of each text value. A text column only. |
@@ -145,10 +147,21 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 | `nulls` | The column has null values. | `high` from 50 %, `medium` from 5 %, else `low` |
 | `text_date` | The text values are dates. | `high` |
 | `text_number` | The text values are numbers. | `high` |
+| `variants` | Some text values differ only in case, accents and white space. | `high` |
+| `totals` | Some rows start with a word for a total, for example `Total`. | `high` |
 | `duplicate_rows` | Some rows are equal to an earlier row. `column` is `null`. | `medium` |
 | `whitespace` | Some text values start or end with white space. | `medium` |
 | `constant` | All values that are not null are equal, and there are 2 or more rows. | `medium` |
 | `outliers` | Some values are outside the IQR fences. | `low` |
+
+`AiPlan` is `{ "summary", "cleaning": PlanStep[], "measures": PlanMeasure[], "pages": PlanPage[] }`. All fields are necessary, and an empty text means no value. The model writes the plan, so the frontend checks each item with the data before it uses it (spec 11.21).
+
+- `PlanStep` is `{ "table", "action", "column", "value", "reason" }`. `action` is `trim`, `unify`, `remove_totals`, `parse_date`, `parse_number`, `remove_duplicates`, `remove_column`, `rename_column`, `add_column`, `fill_blanks`, `remove_blank_rows`, `keep_rows`, `remove_rows` or `remove_outliers`.
+- `PlanMeasure` is `{ "name", "table", "formula", "percent": boolean, "reason" }`.
+- `PlanPage` is `{ "name", "filters": string[], "charts": PlanChart[] }`.
+- `PlanChart` is `{ "kind", "title", "table", "group", "period", "second_group", "value", "summary", "goal", "reason" }`.
+
+`AiConclusions` is `{ "findings": [{ "title", "text", "chart": number }], "next_steps": string[] }`. `chart` is the number of the chart in `results`.
 
 `DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.
