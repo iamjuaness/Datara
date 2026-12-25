@@ -20,6 +20,22 @@ const previewSchema = z.object({
   rows: z.array(z.array(z.string().nullable())),
 });
 
+/** One table inside a sheet or a text file. Rows and columns start at 1. `null` goes to the end of the file. */
+const areaSchema = z.object({
+  first_row: z.number(),
+  last_row: z.number().nullable(),
+  first_column: z.number(),
+  last_column: z.number().nullable(),
+  header_rows: z.number(),
+});
+
+const layoutSchema = z.object({
+  rows: z.array(z.array(z.string().nullable())),
+  row_count: z.number(),
+  tables: z.array(areaSchema),
+  clean: z.boolean(),
+});
+
 const datasetDetailSchema = datasetSchema.extend({
   version_number: z.number(),
   content_hash: z.string(),
@@ -194,6 +210,8 @@ export type ColumnProfile = z.infer<typeof columnProfileSchema>;
 export type Profile = z.infer<typeof profileSchema>;
 export type QualityIssue = z.infer<typeof issueSchema>;
 export type Step = z.infer<typeof stepSchema>;
+export type Area = z.infer<typeof areaSchema>;
+export type Layout = z.infer<typeof layoutSchema>;
 export type Version = z.infer<typeof versionSchema>;
 export type Dataset = z.infer<typeof datasetSchema>;
 export type DatasetPageData = z.infer<typeof pageSchema>;
@@ -223,6 +241,8 @@ export type ImportOptions = {
   nullValues: string[];
   /** An Excel sheet or a SQLite table. `null` reads the first one. */
   sheetName: string | null;
+  /** CSV and Excel: the table to read. `null` reads the whole sheet or file. */
+  area: Area | null;
 };
 
 /** `true` for XLSX and XLS files. */
@@ -377,8 +397,19 @@ export function useSheets(path: string) {
   });
 }
 
-export function usePreview(path: string, options: ImportOptions) {
+/** The first cells of a workbook or of a text file as they are, and the tables that Datara found (spec 11.21). */
+export function useLayout(path: string, options: ImportOptions) {
   return useQuery({
+    queryKey: ["import-layout", path, options],
+    queryFn: () => invokeCommand("import_layout", layoutSchema, { path, options: toArgs(options) }),
+    enabled: isWorkbook(path) || isText(path),
+    retry: false,
+  });
+}
+
+export function usePreview(path: string, options: ImportOptions, enabled: boolean) {
+  return useQuery({
+    enabled,
     queryKey: ["import-preview", path, options],
     queryFn: () => invokeCommand("import_preview", previewSchema, { path, options: toArgs(options) }),
     placeholderData: keepPreviousData,

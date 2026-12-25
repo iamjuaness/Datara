@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use datara_domain::dataset::{DataSource, Dataset, DatasetRepository, DatasetVersion, SourceType};
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::import::{CsvOptions, ExcelOptions, ReadOptions, TablePreview, TabularReader};
+use datara_domain::import::{
+    Area, CsvOptions, ExcelOptions, Layout, ReadOptions, TablePreview, TabularReader,
+};
 use datara_domain::project::ProjectRepository;
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
@@ -31,6 +33,8 @@ pub struct ImportInput {
     pub null_values: Vec<String>,
     /// Excel: the sheet to read. SQLite: the table to read. `None` reads the first one.
     pub sheet_name: Option<String>,
+    /// CSV and Excel: the table to read. `None` reads the whole sheet or file.
+    pub area: Option<Area>,
 }
 
 /// An import request with checked options. [`ImportService::prepare`] makes it and
@@ -95,6 +99,18 @@ where
                 "Only Excel workbooks and SQLite databases have sheets.",
             )),
         }
+    }
+
+    /// Reads the first [`PREVIEW_ROWS`] rows of a sheet or of a text file as they are, and finds
+    /// the tables in it (spec 11.21).
+    ///
+    /// # Errors
+    ///
+    /// `INVALID_FILE_FORMAT`, `VALIDATION_FAILED` or `IMPORT_FAILED`.
+    pub async fn layout(&self, path: &Path, input: &ImportInput) -> Result<Layout, DomainError> {
+        let source_type = self.source_type(path).await?;
+        let options = self.read_options(path, source_type, input).await?;
+        self.reader.layout(path, &options, PREVIEW_ROWS).await
     }
 
     /// Reads the first [`PREVIEW_ROWS`] data rows of a file.
@@ -282,6 +298,9 @@ where
         source_type: SourceType,
         input: &ImportInput,
     ) -> Result<ReadOptions, DomainError> {
+        if let Some(area) = &input.area {
+            check_area(area)?;
+        }
         match source_type {
             SourceType::LocalCsv | SourceType::LocalTsv => {
                 let mut options = csv_options(input, source_type)?;
@@ -295,6 +314,7 @@ where
             SourceType::LocalXlsx | SourceType::LocalXls => Ok(ReadOptions::Excel(ExcelOptions {
                 sheet: self.sheet(path, input).await?,
                 has_header: input.has_header,
+                area: input.area,
             })),
             SourceType::LocalParquet => Ok(ReadOptions::Parquet),
             SourceType::LocalSqlite => Ok(ReadOptions::Sqlite {
@@ -388,7 +408,27 @@ fn csv_options(input: &ImportInput, source_type: SourceType) -> Result<CsvOption
             .filter(|v| !v.is_empty())
             .cloned()
             .collect(),
+        area: input.area,
     })
+}
+
+/// The maximum number of rows with column names.
+const MAX_HEADER_ROWS: u32 = 5;
+
+fn check_area(area: &Area) -> Result<(), DomainError> {
+    let ordered = |first: u32, last: Option<u32>| first > 0 && last.is_none_or(|l| l >= first);
+    if ordered(area.first_row, area.last_row)
+        && ordered(area.first_column, area.last_column)
+        && area.header_rows <= MAX_HEADER_ROWS
+    {
+        return Ok(());
+    }
+    Err(DomainError::new(
+        ErrorCode::ValidationFailed,
+        format!(
+            "Select rows and columns that start at 1 and end after they start, with a maximum of {MAX_HEADER_ROWS} rows of names."
+        ),
+    ))
 }
 
 /// The file name without its extension, at most 100 characters.

@@ -201,7 +201,7 @@ fn sure_number(
 /// Changes the text columns that hold dates or numbers to date and number columns. A column stays
 /// text if one value does not fit, or if the text has two readings: the day and the month can
 /// change places, or a separator can be for the thousands or for the decimals (spec 11.5).
-pub(super) fn convert_text(df: DataFrame, decimal_comma: bool) -> PolarsResult<DataFrame> {
+pub(crate) fn convert_text(df: DataFrame, decimal_comma: bool) -> PolarsResult<DataFrame> {
     let mut changes = Vec::new();
     for column in df.columns() {
         if column.dtype() != &DataType::String {

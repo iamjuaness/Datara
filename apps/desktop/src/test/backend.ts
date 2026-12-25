@@ -50,6 +50,18 @@ export const job = {
   finished_at: null,
 };
 
+/** A clean file: one table with names and no other cells. A test can change it. */
+export const layout = {
+  rows: [
+    ["producto", "precio"],
+    ["Café", "1,5"],
+    ["Té", null],
+  ] as (string | null)[][],
+  row_count: 3,
+  tables: [{ first_row: 1, last_row: null as number | null, first_column: 1, last_column: null as number | null, header_rows: 1 }],
+  clean: true,
+};
+
 type Job = Omit<typeof job, "status" | "progress" | "message" | "error_code" | "result_ref"> & {
   status: string;
   progress: number | null;
@@ -142,7 +154,7 @@ type Args = {
   steps?: unknown[];
   path?: string;
   input?: Record<string, unknown>;
-  options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
+  options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null; area?: object | null };
 };
 
 export const analysis = {
@@ -233,6 +245,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return [plugin];
       case "import_list_sheets":
         return ["Notes", "Sales"];
+      case "import_layout":
+        return layout;
       case "import_preview":
         return {
           columns: [

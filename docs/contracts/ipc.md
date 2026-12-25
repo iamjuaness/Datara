@@ -20,6 +20,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `project_update` | `{ "projectId", "input": ProjectInput }` | `Project` |
 | `project_delete` | `{ "projectId" }` | `null` |
 | `import_list_sheets` | `{ "path" }` | `string[]`, sheet names of an XLSX or XLS file, or tables and views of a SQLite database |
+| `import_layout` | `{ "path", "options": ImportOptions }` | `Layout`: the first 100 rows of a sheet or of a text file as they are, and the tables that Datara found. Other formats give `VALIDATION_FAILED`. |
 | `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
 | `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Job`. The command checks the request, then the import runs in the job. The job `result_ref` is the dataset ID. |
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
@@ -62,9 +63,15 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
-`ImportOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[], "sheetName": string | null }`.
+`ImportOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[], "sheetName": string | null, "area": Area | null }`.
 The file extension selects the format: `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.sqlite`, `.sqlite3`, `.db` or a type of an installed plugin. The backend ignores the options of the other formats.
 `sheetName` is a sheet of a workbook or a table of a SQLite database. A `null` value reads the first one.
+
+`Area` is the part of a sheet or of a text file that holds one table: `{ "first_row", "last_row": number | null, "first_column", "last_column": number | null, "header_rows" }`. Rows and columns start at 1. A `null` last row or column goes to the end of the file, so a refresh also reads the new rows. `header_rows` is from 0 to 5. Two or more rows of names make one name, for example `2025 Sales`. With an `area`, the import does not use `hasHeader`.
+
+`Layout` is `{ "rows": (string | null)[][], "row_count", "tables": Area[], "clean" }`. The largest table is first. `clean` is `true` if the file is one table with names and no other cells. Datara cuts the cells at the empty rows and columns. Then it removes the titles above each table and the totals and notes below it. For a text file, it examines the first 32 MiB.
+
+The import of a sheet or of a text file leaves out the rows without values.
 `Plugin` is `{ "id", "name", "version", "extensions": string[], "content_hash" }`.
 A `null` delimiter lets the backend find the delimiter in the first lines. If no delimiter fits, it uses a comma for `.csv` and a tab for `.tsv`. The backend reads UTF-8, UTF-16 with a byte order mark, and Windows-1252. It finds the column types from all rows. A text column with dates in one clear format becomes a `Date` or `Datetime` column. A text column with numbers becomes a `Float64` column, for example `7.346,07`, `$1,234.50` or `45%`. A column stays text, and its profile has a hint, if the day and the month can change places or if a separator has two readings. For example, all values of `1,234` can be 1234 or 1.234. `decimal_comma` removes that second doubt. Codes such as `00123` stay text. A `null` sheet name reads the first sheet.
 In a workbook, empty cells and Excel errors are null. Date cells make a `Date` column, or a `Datetime` column if a cell has a time.

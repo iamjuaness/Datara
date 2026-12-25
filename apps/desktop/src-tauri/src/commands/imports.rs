@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use datara_application::imports::{IMPORT_OPERATION, ImportInput, ImportService};
-use datara_domain::import::{ColumnInfo, TablePreview};
+use datara_domain::import::{Area, ColumnInfo, Layout, TablePreview};
 use datara_infrastructure::polars::PolarsTabularReader;
 use datara_shared::ids::{DatasetId, ProjectId};
 use datara_storage::local::LocalStorageProvider;
@@ -42,6 +42,8 @@ pub struct ImportOptionsDto {
     pub null_values: Vec<String>,
     #[serde(default)]
     pub sheet_name: Option<String>,
+    #[serde(default)]
+    pub area: Option<Area>,
 }
 
 impl From<ImportOptionsDto> for ImportInput {
@@ -52,6 +54,7 @@ impl From<ImportOptionsDto> for ImportInput {
             decimal_comma: dto.decimal_comma,
             null_values: dto.null_values,
             sheet_name: dto.sheet_name,
+            area: dto.area,
         }
     }
 }
@@ -87,6 +90,27 @@ impl From<TablePreview> for PreviewDto {
     }
 }
 
+/// The first rows of a sheet or of a text file as they are, and the tables that Datara found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LayoutDto {
+    pub rows: Vec<Vec<Option<String>>>,
+    pub row_count: u32,
+    pub tables: Vec<Area>,
+    /// `true` if the file is one table with names and no other cells.
+    pub clean: bool,
+}
+
+impl From<Layout> for LayoutDto {
+    fn from(layout: Layout) -> Self {
+        Self {
+            rows: layout.rows,
+            row_count: layout.row_count,
+            tables: layout.tables,
+            clean: layout.clean,
+        }
+    }
+}
+
 /// Returns the sheet names of a workbook that the user selected in the file dialog.
 #[tauri::command]
 pub async fn import_list_sheets(
@@ -94,6 +118,16 @@ pub async fn import_list_sheets(
     path: PathBuf,
 ) -> Result<Vec<String>, IpcError> {
     Ok(imports.list_sheets(&path).await?)
+}
+
+/// Finds the tables in a workbook or in a text file that the user selected (spec 11.21).
+#[tauri::command]
+pub async fn import_layout(
+    imports: State<'_, Imports>,
+    path: PathBuf,
+    options: ImportOptionsDto,
+) -> Result<LayoutDto, IpcError> {
+    Ok(imports.layout(&path, &options.into()).await?.into())
 }
 
 /// Reads the first rows of a file that the user selected in the file dialog.
@@ -257,6 +291,7 @@ mod tests {
                 projects::project_create,
                 projects::project_list,
                 import_list_sheets,
+                import_layout,
                 import_preview,
                 import_dataset,
                 datasets::dataset_list,
@@ -500,6 +535,33 @@ mod tests {
         let dataset = import(&app, project_id, &xlsx, options);
         assert_eq!(dataset["name"], "libro");
         assert_eq!(dataset["row_count"], 1);
+
+        // The import reads the table that the layout gives.
+        let messy = app.data.path().join("messy.csv");
+        let text = "My report\n\ncity;sales\nCali;1\nTunja;2\nTotal;3\n";
+        fs::write(&messy, text).unwrap();
+        let mut options = json!({ "delimiter": null, "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let layout = invoke(
+            &app,
+            "import_layout",
+            json!({ "path": messy, "options": options }),
+        )
+        .unwrap();
+        assert_eq!(layout["row_count"], 6);
+        assert_eq!(layout["rows"][0], json!(["My report", null]));
+        options["area"] = layout["tables"][0].clone();
+        assert_eq!(options["area"]["first_row"], 3);
+        let dataset = import(&app, project_id, &messy, options.clone());
+        assert_eq!(dataset["row_count"], 2);
+        assert_eq!(dataset["columns"][0]["name"], "city");
+        options["area"]["first_row"] = json!(0);
+        let err = invoke(
+            &app,
+            "import_preview",
+            json!({ "path": messy, "options": options }),
+        )
+        .unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
 
         let csv = app.data.path().join("a.csv");
         fs::write(&csv, "a\n1\n").unwrap();
@@ -1654,9 +1716,18 @@ mod tests {
         let app = app();
         let project_id = create_project(&app);
         let path = app.data.path().join("sales_large.csv");
-        let mut text = String::from("id,product,quantity,price\n");
+        // The last two columns are text that the import changes to dates and numbers.
+        let mut text = String::from("id,product,quantity,price,day,total\n");
         for i in 0..1_000_000_u32 {
-            writeln!(text, "{i},product {},{},{}.25", i % 997, i % 50, i % 1000).unwrap();
+            let (day, month) = (i % 28 + 1, i % 12 + 1);
+            write!(text, "{i},product {},{},{}.25", i % 997, i % 50, i % 1000).unwrap();
+            writeln!(
+                text,
+                ",{day:02}/{month:02}/2025,\"{}.{:03},50\"",
+                i % 90 + 1,
+                i % 1000
+            )
+            .unwrap();
         }
         fs::write(&path, text).unwrap();
 
@@ -1666,6 +1737,15 @@ mod tests {
         let dataset = import(&app, &project_id, &path, comma);
         println!("import of 1,000,000 rows: {:?}", start.elapsed());
         assert_eq!(dataset["row_count"], 1_000_000);
+        let types: Vec<_> = ["day", "total"]
+            .iter()
+            .map(|name| {
+                let columns = dataset["columns"].as_array().unwrap();
+                let column = columns.iter().find(|c| c["name"] == *name).unwrap();
+                column["data_type"].clone()
+            })
+            .collect();
+        assert_eq!(types, ["Date", "Float64"]);
 
         let start = Instant::now();
         let page = invoke(

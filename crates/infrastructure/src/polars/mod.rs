@@ -9,6 +9,7 @@ mod formula;
 mod profile;
 mod transform;
 
+pub(crate) use detect::convert_text;
 pub use explorer::PolarsDatasetReader;
 
 use std::borrow::Cow;
@@ -18,12 +19,13 @@ use std::path::Path;
 
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::{
-    ColumnInfo, CsvOptions, ImportSummary, ReadOptions, TablePreview, TabularReader,
+    Area, ColumnInfo, CsvOptions, ImportSummary, Layout, ReadOptions, TablePreview, TabularReader,
 };
 use datara_domain::plugin::PluginHost;
 use polars::prelude::*;
 use sha2::{Digest, Sha256};
 
+use crate::layout::{self, Grid};
 use crate::plugins::WasmPlugins;
 
 /// Reads files on the blocking thread pool of Tokio. The default reader has no plugins.
@@ -92,6 +94,27 @@ impl TabularReader for PolarsTabularReader {
             Ok(detect_delimiter(&utf8(&bytes)))
         })
         .await
+    }
+
+    async fn layout(
+        &self,
+        path: &Path,
+        options: &ReadOptions,
+        max_rows: usize,
+    ) -> Result<Layout, DomainError> {
+        let path = path.to_path_buf();
+        match options.clone() {
+            ReadOptions::Csv(csv) => {
+                run_blocking(move || csv_layout(&path, csv.delimiter, max_rows)).await
+            }
+            ReadOptions::Excel(excel) => {
+                run_blocking(move || crate::excel::layout(&path, &excel.sheet, max_rows)).await
+            }
+            _ => Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Only text files and workbooks have titles and notes around a table.",
+            )),
+        }
     }
 
     async fn preview(
@@ -187,6 +210,11 @@ pub(crate) async fn run_blocking<T: Send + 'static>(
 /// The bytes that the delimiter check reads.
 const DETECT_BYTES: usize = 64 * 1024;
 
+/// The bytes that the detection of tables reads. A larger file does not show its last rows, so
+/// Datara does not find the totals below the data.
+/// shortcut: read the end of the file too when users have large files with totals.
+const LAYOUT_BYTES: usize = 32 * 1024 * 1024;
+
 /// The bytes that a preview reads. 100 rows of a normal file need much less.
 const PREVIEW_BYTES: usize = 8 * 1024 * 1024;
 
@@ -199,11 +227,11 @@ fn read_csv(
         Some(_) => read_start(path, PREVIEW_BYTES)?,
         None => fs::read(path).map_err(|e| open_error(path, &e))?,
     };
-    // Files of Excel and old systems are often not UTF-8.
-    let bytes = match utf8(&bytes) {
-        Cow::Borrowed(_) => bytes,
-        Cow::Owned(text) => text.into_bytes(),
-    };
+    let mut bytes = to_utf8(bytes);
+    let mut names = None;
+    if let Some(area) = &options.area {
+        (bytes, names) = cut_area(&bytes, area, options.delimiter)?;
+    }
     let null_values = (!options.null_values.is_empty()).then(|| {
         NullValues::AllColumns(
             options
@@ -216,18 +244,182 @@ fn read_csv(
     let parse_options = CsvParseOptions::default()
         .with_separator(options.delimiter)
         .with_decimal_comma(options.decimal_comma)
-        .with_null_values(null_values);
+        .with_null_values(null_values)
+        // The user sees the cells of an area. The cells after its last column are not data.
+        .with_truncate_ragged_lines(options.area.is_some());
     CsvReadOptions::default()
-        .with_has_header(options.has_header)
+        .with_has_header(options.has_header || options.area.is_some())
         .with_n_rows(n_rows)
         // All rows decide the type: a column can have its first decimal or text after many rows.
         .with_infer_schema_length(n_rows)
         .with_parse_options(parse_options)
         .into_reader_with_file_handle(Cursor::new(bytes))
         .finish()
-        .and_then(clean_names)
+        .and_then(|df| match (&options.area, names) {
+            (Some(area), Some(names)) => {
+                let first = area.first_column as usize - 1;
+                let columns: Vec<Column> = df.columns().iter().skip(first).cloned().collect();
+                let mut df = DataFrame::new(df.height(), columns)?;
+                df.set_column_names(&names)?;
+                Ok(df)
+            }
+            _ => clean_names(df),
+        })
+        .and_then(without_blank_rows)
         .and_then(|df| detect::convert_text(df, options.decimal_comma))
         .map_err(|e| read_error(path, &e))
+}
+
+/// Files of Excel and old systems are often not UTF-8.
+fn to_utf8(bytes: Vec<u8>) -> Vec<u8> {
+    match utf8(&bytes) {
+        Cow::Borrowed(_) => bytes,
+        Cow::Owned(text) => text.into_bytes(),
+    }
+}
+
+/// Removes the rows without values. They are not data, for example `;;;` below the last row.
+fn without_blank_rows(df: DataFrame) -> PolarsResult<DataFrame> {
+    if df.width() == 0 || df.columns().iter().any(|c| c.null_count() == 0) {
+        return Ok(df);
+    }
+    let mut filled = df.columns()[0].is_not_null();
+    for column in &df.columns()[1..] {
+        filled = &filled | &column.is_not_null();
+    }
+    df.filter(&filled)
+}
+
+/// Reads the first record of a CSV text. Returns its fields and the position after it. A quote
+/// starts a quoted field only at the start of the field, so `5" pipe` is text.
+fn record(bytes: &[u8], delimiter: u8) -> (Vec<Cow<'_, str>>, usize) {
+    let mut fields = Vec::new();
+    let mut at = 0;
+    loop {
+        if bytes.get(at) == Some(&b'"') {
+            let mut text = Vec::new();
+            at += 1;
+            while let Some(byte) = bytes.get(at) {
+                if *byte == b'"' {
+                    if bytes.get(at + 1) != Some(&b'"') {
+                        at += 1;
+                        break;
+                    }
+                    at += 1;
+                }
+                text.push(*byte);
+                at += 1;
+            }
+            fields.push(Cow::Owned(String::from_utf8_lossy(&text).into_owned()));
+            while bytes
+                .get(at)
+                .is_some_and(|b| *b != delimiter && *b != b'\n')
+            {
+                at += 1;
+            }
+        } else {
+            let end = bytes[at..]
+                .iter()
+                .position(|b| *b == delimiter || *b == b'\n')
+                .map_or(bytes.len(), |n| at + n);
+            let field = bytes[at..end]
+                .strip_suffix(b"\r")
+                .unwrap_or(&bytes[at..end]);
+            fields.push(String::from_utf8_lossy(field));
+            at = end;
+        }
+        match bytes.get(at) {
+            Some(b) if *b == delimiter => at += 1,
+            Some(_) => return (fields, at + 1),
+            None => return (fields, at),
+        }
+    }
+}
+
+/// Reads the first records of a text file as they are and finds the tables.
+fn csv_layout(path: &Path, delimiter: u8, max_rows: usize) -> Result<Layout, DomainError> {
+    let bytes = to_utf8(read_start(path, LAYOUT_BYTES)?);
+    let (mut records, mut at) = (Vec::new(), 0);
+    while at < bytes.len() {
+        let (fields, length) = record(&bytes[at..], delimiter);
+        records.push(fields);
+        at += length;
+    }
+    let width = records.iter().map(Vec::len).max().unwrap_or(0);
+    let text = |row: usize, column: usize| {
+        let text = records[row].get(column)?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    let grid = Grid {
+        width,
+        kinds: records
+            .iter()
+            .flat_map(|fields| {
+                (0..width).map(|column| {
+                    fields
+                        .get(column)
+                        .map_or(layout::Kind::Empty, |text| layout::text_kind(text))
+                })
+            })
+            .collect(),
+        text: Box::new(text),
+    };
+    let tables = grid.tables();
+    // A record with more fields than the names stops the usual reader.
+    let names = records.first().map_or(0, Vec::len);
+    Ok(Layout {
+        clean: width == names && layout::is_clean(&tables, 1, 1),
+        rows: (0..records.len().min(max_rows))
+            .map(|row| (0..width).map(|column| text(row, column)).collect())
+            .collect(),
+        row_count: u32::try_from(records.len()).unwrap_or(u32::MAX),
+        tables,
+    })
+}
+
+/// Cuts the records of an area from a CSV text and gives the names of its columns. The new text
+/// starts with a record of temporary names, because the first record gives the number of columns.
+fn cut_area(
+    bytes: &[u8],
+    area: &Area,
+    delimiter: u8,
+) -> Result<(Vec<u8>, Option<Vec<String>>), DomainError> {
+    let (mut at, mut row, mut width) = (0, 1, 0);
+    let mut header: Vec<Vec<Option<String>>> = Vec::new();
+    let (mut start, first_data) = (None, area.first_row + area.header_rows);
+    while at < bytes.len() && area.last_row.is_none_or(|last| row <= last) {
+        let (fields, length) = record(&bytes[at..], delimiter);
+        if row >= first_data {
+            start.get_or_insert(at);
+        } else if row >= area.first_row {
+            header.push(fields.iter().map(|f| Some(f.to_string())).collect());
+        }
+        if row >= area.first_row {
+            width = width.max(fields.len());
+        }
+        at += length;
+        row += 1;
+    }
+    let first = area.first_column as usize - 1;
+    let width = area.last_column.map_or(width, |last| last as usize);
+    if start.is_none() && header.is_empty() || first >= width {
+        return Err(DomainError::new(
+            ErrorCode::ValidationFailed,
+            "The selected rows and columns have no cells.",
+        ));
+    }
+    let header: Vec<Vec<Option<String>>> = header
+        .into_iter()
+        .map(|cells| cells.into_iter().skip(first).collect())
+        .collect();
+    let mut text = (0..width)
+        .map(|n| format!("c{n}"))
+        .collect::<Vec<_>>()
+        .join(&char::from(delimiter).to_string())
+        .into_bytes();
+    text.push(b'\n');
+    text.extend_from_slice(&bytes[start.unwrap_or(at)..at]);
+    Ok((text, Some(layout::names(&header, width - first))))
 }
 
 /// The first bytes of a file, up to the end of the last full line.
@@ -258,20 +450,26 @@ fn utf8(bytes: &[u8]) -> Cow<'_, str> {
     encoding.decode(bytes).0
 }
 
-/// The delimiter that splits each of the first lines into the same number of fields.
-/// `None` if no line has a delimiter.
+/// The delimiter that splits most of the first lines into the same number of fields. A title or a
+/// note above the table has a different number. `None` if no line has a delimiter.
 fn detect_delimiter(text: &str) -> Option<u8> {
     let lines: Vec<&str> = text
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .take(20)
+        .take(50)
         .collect();
     let score = |delimiter: u8| {
         let counts: Vec<usize> = lines.iter().map(|line| fields(line, delimiter)).collect();
-        let first = counts.first().copied().unwrap_or(0);
-        let same = counts.iter().filter(|c| **c == first).count();
-        // A delimiter that is only in some lines is part of the text.
-        (first > 0).then_some((same, first))
+        // A delimiter that is only in some lines is part of the text, so it has fewer equal lines.
+        // With an equal score, the lines of a table follow each other.
+        counts
+            .chunk_by(|a, b| a == b)
+            .filter(|run| run[0] > 0)
+            .map(|run| {
+                let same = counts.iter().filter(|c| **c == run[0]).count();
+                (same, run.len(), run[0])
+            })
+            .max()
     };
     // With an equal score, the last delimiter of the list wins.
     b"|\t;,"
@@ -576,6 +774,101 @@ mod tests {
         assert_eq!(detect_delimiter("a\tb\n1\t2\n"), Some(b'\t'));
         assert_eq!(detect_delimiter("a|b\n1|2\n"), Some(b'|'));
         assert_eq!(detect_delimiter("name\nAna\n"), None);
+        assert_eq!(
+            detect_delimiter("My report, 2025\n\na;b\n1,5;2\n3,5;4\n"),
+            Some(b';')
+        );
+    }
+
+    #[test]
+    fn a_record_has_quoted_fields_and_lines_in_a_field() {
+        let (fields, length) = record(b"a,\"b \"\"c\"\",\nd\",5\" pipe\r\nnext", b',');
+        assert_eq!(fields, ["a", "b \"c\",\nd", "5\" pipe"]);
+        assert_eq!(length, 24);
+        assert_eq!(record(b"a;", b';'), (vec!["a".into(), "".into()], 2));
+    }
+
+    #[tokio::test]
+    async fn a_table_between_titles_and_totals_is_found_and_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "report.csv",
+            "Sales report\nPrepared by, the team\n\nCity;Day;Sales\nCali;2025-01-01;10,5\n;;\nBogotá;2025-01-02;20\nTotal;;30,5\nSource: finance\n",
+        );
+        let reader = PolarsTabularReader::default();
+        let options = CsvOptions {
+            delimiter: b';',
+            decimal_comma: true,
+            ..CsvOptions::default()
+        };
+        let found = reader
+            .layout(&path, &csv(options.clone()), 100)
+            .await
+            .unwrap();
+        assert_eq!((found.rows.len(), found.row_count), (9, 9));
+        assert_eq!((found.tables.len(), found.clean), (1, false));
+        let area = found.tables[0];
+        assert_eq!(
+            (area.first_row, area.last_row, area.header_rows),
+            (4, Some(7), 1)
+        );
+
+        let with = |area| {
+            csv(CsvOptions {
+                area: Some(area),
+                ..options.clone()
+            })
+        };
+        let preview = reader.preview(&path, &with(area), 10).await.unwrap();
+        let types: Vec<_> = preview
+            .columns
+            .iter()
+            .map(|c| (c.name.as_str(), c.data_type.as_str()))
+            .collect();
+        assert_eq!(
+            types,
+            [("City", "String"), ("Day", "Date"), ("Sales", "Float64")]
+        );
+        assert_eq!(preview.rows.len(), 2);
+
+        // The user can select fewer columns.
+        let last = Area {
+            first_column: 3,
+            ..area
+        };
+        let preview = reader.preview(&path, &with(last), 10).await.unwrap();
+        assert_eq!(preview.columns.len(), 1);
+        assert_eq!(preview.columns[0].name, "Sales");
+
+        let after = Area {
+            first_row: 90,
+            last_row: None,
+            ..area
+        };
+        let err = reader.preview(&path, &with(after), 10).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ValidationFailed);
+    }
+
+    #[tokio::test]
+    async fn a_file_with_different_numbers_of_fields_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "ragged.csv", "a,b\n1,2,extra\n3\n4,5\n");
+        let reader = PolarsTabularReader::default();
+        let found = reader
+            .layout(&path, &csv(CsvOptions::default()), 100)
+            .await
+            .unwrap();
+        assert!(!found.clean);
+        let options = CsvOptions {
+            area: Some(found.tables[0]),
+            ..CsvOptions::default()
+        };
+        let preview = reader.preview(&path, &csv(options), 10).await.unwrap();
+        let names: Vec<_> = preview.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "column_3"]);
+        assert_eq!(preview.rows.len(), 3);
+        assert_eq!(preview.rows[0][2].as_deref(), Some("extra"));
     }
 
     #[tokio::test]

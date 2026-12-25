@@ -114,6 +114,7 @@ pub fn run() {
             commands::projects::project_update,
             commands::projects::project_delete,
             commands::imports::import_list_sheets,
+            commands::imports::import_layout,
             commands::imports::import_preview,
             commands::imports::import_dataset,
             commands::imports::dataset_refresh,
