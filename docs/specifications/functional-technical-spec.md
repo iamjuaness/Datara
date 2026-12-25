@@ -2141,15 +2141,15 @@ Objetivo: una persona abre Datara con un archivo CSV y termina con un dashboard 
 
 \*\*Alcance\*\*
 
-\- Importación robusta: codificación, delimitador, tipos con todas las filas y fechas en texto.\
+\- Importación robusta: codificación, delimitador, tipos con todas las filas, y fechas y números en texto.\
 \- Pasos de limpieza: fechas y números en texto, dividir, despivotar, rellenar, muestrear y listas de valores.\
 \- Fórmulas de DAX y de Excel en columnas calculadas y medidas.\
 \- Un modelo de datos con relaciones entre las tablas del proyecto.\
 \- Reportes con páginas, visuales con posición libre, filtros, segmentadores, metas y filtro cruzado.\
 \- Un espacio de trabajo con cinta, vistas y paneles, como Power BI.\
 \- Consultas SQL sobre todas las tablas del proyecto.\
-\- Un reporte rápido automático y hallazgos sin IA.\
-\- Un proveedor de IA local y gratuito, además del proveedor de pago.
+\- Un reporte rápido automático con metas, y hallazgos sin IA.\
+\- Tres proveedores de IA opcionales: OpenRouter, con modelos gratuitos y de pago, Ollama, local y gratuito, y Claude, de pago.
 
 \*\*Fuera de alcance\*\*
 
@@ -2162,7 +2162,7 @@ Objetivo: una persona abre Datara con un archivo CSV y termina con un dashboard 
 
 \- Todas las funciones base son gratuitas y locales. Un servicio de pago es siempre opcional.\
 \- Cada operación tiene un camino con botones o con arrastrar y soltar. La fórmula y el SQL son otra forma de hacer lo mismo.\
-\- Datara no adivina el orden del día y del mes. Si los dos órdenes son posibles, el usuario elige.\
+\- Datara no adivina el orden del día y del mes. Si los dos órdenes son posibles, el usuario elige. La misma regla vale para el separador de miles y el decimal.\
 \- Una división por cero da un nulo, para no cambiar una suma ni un gráfico.\
 \- Un error de fórmula dice qué parte está mal y cómo corregirla.
 

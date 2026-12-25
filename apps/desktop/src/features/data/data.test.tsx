@@ -1,8 +1,9 @@
 import { clearMocks } from "@tauri-apps/api/mocks";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { dataset, mockBackend, project, versions } from "../../test/backend";
 import { renderApp } from "../../test/render-app";
+import { DataGrid } from "./DataGrid";
 
 const saved = versions[0].steps;
 
@@ -110,4 +111,10 @@ describe("the Data view", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete table" }));
     expect(await screen.findByRole("heading", { name: "Add data to your report" })).toBeInTheDocument();
   });
+});
+
+it("writes decimals without a power of 10 and does not change a text", () => {
+  const columns = ["Float64", "Float64", "Float64", "String"].map((data_type, i) => ({ name: `c${i}`, data_type }));
+  render(<DataGrid label="Result" page={{ columns, rows: [["9.911107184054708e-5", "1e16", "2.123456789", "1e5"]], total_rows: 1 }} />);
+  for (const text of ["0.0000991111", "10000000000000000", "2.123457", "1e5"]) expect(screen.getByRole("cell", { name: text })).toBeInTheDocument();
 });
