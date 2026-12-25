@@ -151,6 +151,8 @@ pub fn run() {
             commands::ai::ai_set_key,
             commands::ai::ai_delete_key,
             commands::ai::ai_ask,
+            commands::ai::ai_plan,
+            commands::ai::ai_conclude,
             commands::plugins::plugin_list,
             commands::plugins::plugin_install,
             commands::plugins::plugin_remove,

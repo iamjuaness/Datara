@@ -48,6 +48,71 @@ export function useDeleteKey() {
   });
 }
 
+// Keep in sync with crates/domain/src/ai.rs.
+const planStepSchema = z.object({
+  table: z.string(),
+  action: z.enum([
+    "trim",
+    "unify",
+    "remove_totals",
+    "parse_date",
+    "parse_number",
+    "remove_duplicates",
+    "remove_column",
+    "rename_column",
+    "add_column",
+    "fill_blanks",
+    "remove_blank_rows",
+    "keep_rows",
+    "remove_rows",
+    "remove_outliers",
+  ]),
+  column: z.string(),
+  value: z.string(),
+  reason: z.string(),
+});
+const planMeasureSchema = z.object({ name: z.string(), table: z.string(), formula: z.string(), percent: z.boolean(), reason: z.string() });
+const planChartSchema = z.object({
+  kind: z.enum(["card", "kpi", "line", "area", "column", "bar", "donut", "heatmap", "scatter", "histogram", "boxplot", "table", "matrix"]),
+  title: z.string(),
+  table: z.string(),
+  group: z.string(),
+  period: z.enum(["none", "year", "quarter", "month", "week", "day", "month_of_year", "weekday"]),
+  second_group: z.string(),
+  value: z.string(),
+  summary: z.enum(["sum", "mean", "median", "min", "max", "count", "distinct", "measure"]),
+  goal: z.string(),
+  reason: z.string(),
+});
+const planSchema = z.object({
+  summary: z.string(),
+  cleaning: z.array(planStepSchema),
+  measures: z.array(planMeasureSchema),
+  pages: z.array(z.object({ name: z.string(), filters: z.array(z.string()), charts: z.array(planChartSchema) })),
+});
+/** The plan of the model. Datara checks each item before it uses it. */
+export type AiPlan = z.infer<typeof planSchema>;
+export type PlanStep = z.infer<typeof planStepSchema>;
+export type PlanChart = z.infer<typeof planChartSchema>;
+
+const conclusionsSchema = z.object({
+  findings: z.array(z.object({ title: z.string(), text: z.string(), chart: z.number() })),
+  next_steps: z.array(z.string()),
+});
+export type AiConclusions = z.infer<typeof conclusionsSchema>;
+
+type Request = { provider: Provider; model: string; goal: string };
+
+/** Asks a model for a plan. The backend sends a summary of the tables and the notes, never the rows. */
+export function requestPlan(args: Request & { datasetIds: string[]; notes: string }): Promise<AiPlan> {
+  return invokeCommand("ai_plan", planSchema, args);
+}
+
+/** Asks a model what the results of the charts say. */
+export function requestConclusions(args: Request & { results: string }): Promise<AiConclusions> {
+  return invokeCommand("ai_conclude", conclusionsSchema, args);
+}
+
 const answerSchema = z.object({ answer: z.string(), sql: z.string().nullable() });
 
 export type AiAnswer = z.infer<typeof answerSchema>;

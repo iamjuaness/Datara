@@ -10,6 +10,7 @@ import { AnalyzeView } from "../analyze/AnalyzeView";
 import { DataView } from "../data/DataView";
 import { datasetQuery, useApplyRecipe, useDatasets, useRefreshDataset, type DatasetDetail, type Step } from "../datasets/api";
 import { ImportDialog } from "../datasets/ImportDialog";
+import { newWork } from "../ai/build";
 import { GuideView } from "../guide/GuideView";
 import { useJobEvents, useJobs } from "../jobs/api";
 import { detect } from "../model/detect";
@@ -107,6 +108,9 @@ function Loaded({
   const [drafts, setDrafts] = useState<Record<string, Step[]>>({});
   const [applying, setApplying] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [aiWork, setAiWork] = useState(newWork);
+  /** The code that waits for each job. */
+  const waiting = useRef(new Map<string, (done: boolean) => void>());
   const apply = useApplyRecipe(project.id);
   const refresh = useRefreshDataset(project.id);
 
@@ -142,6 +146,8 @@ function Loaded({
       setApplying((all) => without(all, datasetId));
       if (job.status === "completed") setDrafts((all) => without(all, datasetId));
       else setNotice({ kind: "error", text: job.message ?? "The steps were not applied." });
+      waiting.current.get(jobId)?.(job.status === "completed");
+      waiting.current.delete(jobId);
     }
   }, [jobs, applying]);
 
@@ -179,14 +185,16 @@ function Loaded({
     selectTable: setSelected,
     drafts,
     setDraft,
-    applyDraft: (datasetId, baseVersionId, steps = drafts[datasetId] ?? []) =>
-      apply.mutate(
-        { datasetId, baseVersionId, steps },
-        {
-          onSuccess: (job) => setApplying((all) => ({ ...all, [datasetId]: job.id })),
-          onError: (error) => setNotice({ kind: "error", text: error.message }),
-        },
-      ),
+    applyDraft: async (datasetId, baseVersionId, steps = drafts[datasetId] ?? []) => {
+      try {
+        const job = await apply.mutateAsync({ datasetId, baseVersionId, steps });
+        setApplying((all) => ({ ...all, [datasetId]: job.id }));
+        return await new Promise<boolean>((resolve) => waiting.current.set(job.id, resolve));
+      } catch (error) {
+        setNotice({ kind: "error", text: (error as Error).message });
+        return false;
+      }
+    },
     applying: Object.keys(applying),
     getData: () => void files.select(),
     enterData: () => setEntering(true),
@@ -197,6 +205,8 @@ function Loaded({
       setNotice({ kind: "info", text: "Datara reads the files again." });
     },
     notify: setNotice,
+    aiWork,
+    setAiWork,
   };
   // Undo changes the document of the view.
   const history = view.id === "report" ? report : view.id === "model" ? model : null;

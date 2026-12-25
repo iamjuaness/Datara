@@ -5,7 +5,7 @@ import { fetchRows } from "./engine";
 import type { TableFacts } from "./quickReport";
 
 /** Asks the engine for the facts of a table and of the tables that its rows point to. */
-async function readFacts(client: QueryClient, table: Table, tables: Table[], model: ModelDoc): Promise<TableFacts> {
+export async function readFacts(client: QueryClient, table: Table, tables: Table[], model: ModelDoc): Promise<TableFacts> {
   const near = model.relationships.filter((r) => r.from === table.id).map((r) => r.to);
   const parts = await Promise.all(
     tables

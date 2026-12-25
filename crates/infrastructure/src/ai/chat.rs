@@ -10,16 +10,28 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::{Reply, SYSTEM, no_answer};
+use super::no_answer;
 
 /// The model that `OpenRouter` selects from its free models.
 const FREE_ROUTER: &str = "openrouter/free";
 
 /// A model on a computer without a GPU can need some minutes.
 const TIMEOUT: Duration = Duration::from_mins(10);
+/// A model on a computer without a graphics card writes about four words each second.
+const LOCAL_TIMEOUT: Duration = Duration::from_mins(40);
 
 /// The largest answer, with the thinking of the model.
 const MAX_ANSWER_TOKENS: u32 = 16_000;
+
+/// What a model must do.
+#[derive(Debug)]
+pub struct Task<'a> {
+    pub system: &'a str,
+    /// The text that explains the JSON object, for a model that reads the schema badly.
+    pub format: &'a str,
+    pub schema: Value,
+    pub text: String,
+}
 
 /// The addresses of the two servers.
 #[derive(Debug, Clone)]
@@ -149,19 +161,19 @@ impl ChatApi {
         Ok(models)
     }
 
-    pub async fn ask_openrouter(
+    pub async fn ask_openrouter<T: DeserializeOwned>(
         &self,
         key: &str,
         model: &str,
-        text: &str,
-    ) -> Result<Reply, DomainError> {
+        task: &Task<'_>,
+    ) -> Result<T, DomainError> {
         let body = json!({
             "model": model,
-            "messages": messages(text),
+            "messages": messages(task),
             "max_tokens": MAX_ANSWER_TOKENS,
             "response_format": {
                 "type": "json_schema",
-                "json_schema": { "name": "reply", "strict": true, "schema": schema() },
+                "json_schema": { "name": "reply", "strict": true, "schema": task.schema },
             },
             // Without this, a server that ignores the schema can get the question.
             "provider": { "require_parameters": true },
@@ -175,14 +187,18 @@ impl ChatApi {
         parse(content.and_then(|c| c.message.content).as_deref())
     }
 
-    pub async fn ask_ollama(&self, model: &str, text: &str) -> Result<Reply, DomainError> {
+    pub async fn ask_ollama<T: DeserializeOwned>(
+        &self,
+        model: &str,
+        task: &Task<'_>,
+    ) -> Result<T, DomainError> {
         let body = json!({
             "model": model,
-            "messages": messages(text),
+            "messages": messages(task),
             "stream": false,
             "think": false,
-            "format": schema(),
-            "options": { "num_ctx": context_tokens(text) },
+            "format": task.schema,
+            "options": { "num_ctx": context_tokens(task) },
         });
         let request = client(true)?
             .post(format!("{}/api/chat", self.ollama))
@@ -196,7 +212,7 @@ impl ChatApi {
 fn client(local: bool) -> Result<Client, DomainError> {
     let mut builder = Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .timeout(TIMEOUT);
+        .timeout(if local { LOCAL_TIMEOUT } else { TIMEOUT });
     if local {
         builder = builder.no_proxy();
     }
@@ -256,17 +272,15 @@ fn provider_error(message: &str) -> DomainError {
     DomainError::new(ErrorCode::AiProviderError, message)
 }
 
-fn messages(text: &str) -> Value {
+fn messages(task: &Task<'_>) -> Value {
     json!([
-        {
-            "role": "system",
-            "content": format!("{SYSTEM} Reply only with a JSON object: \"answer\" has the text, and \"sql\" has the query or null."),
-        },
-        { "role": "user", "content": text },
+        { "role": "system", "content": format!("{} {}", task.system, task.format) },
+        { "role": "user", "content": task.text },
     ])
 }
 
-fn schema() -> Value {
+/// The schema of an answer to a question.
+pub fn reply_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -283,8 +297,10 @@ fn schema() -> Value {
 
 /// The context size for a question. Ollama cuts a longer text without a message. A power of two
 /// keeps the size equal for most questions, so Ollama does not load the model again.
-fn context_tokens(text: &str) -> usize {
-    (text.len() / 3 + 4_096).next_power_of_two().max(8_192)
+fn context_tokens(task: &Task<'_>) -> usize {
+    ((task.system.len() + task.text.len()) / 3 + 4_096)
+        .next_power_of_two()
+        .max(8_192)
 }
 
 /// Prices are text, for example `"0.0000003"`.
@@ -293,7 +309,7 @@ fn is_zero(price: &str) -> bool {
 }
 
 /// Reads the JSON object of an answer. Some models put it in a Markdown block.
-fn parse(content: Option<&str>) -> Result<Reply, DomainError> {
+fn parse<T: DeserializeOwned>(content: Option<&str>) -> Result<T, DomainError> {
     let content = content.unwrap_or_default();
     let object = content
         .find('{')
@@ -312,6 +328,7 @@ mod tests {
     use std::net::TcpListener;
     use std::thread::{self, JoinHandle};
 
+    use super::super::{Reply, question};
     use super::*;
 
     /// A server that answers one request and returns the text of that request.
@@ -392,8 +409,8 @@ mod tests {
             "200 OK",
             &json!({ "choices": [{ "message": { "content": content } }] }),
         );
-        let reply = api
-            .ask_openrouter("sk-or-1", FREE_ROUTER, "Which region?")
+        let reply: Reply = api
+            .ask_openrouter("sk-or-1", FREE_ROUTER, &question("Which region?".into()))
             .await
             .unwrap();
         assert_eq!(reply.answer, "North.");
@@ -412,7 +429,10 @@ mod tests {
             ("429 Too Many Requests", "too many requests"),
         ] {
             let (api, _) = serve(status, &json!({ "error": { "message": "x" } }));
-            let error = api.ask_openrouter("k", "m", "q").await.unwrap_err();
+            let error = api
+                .ask_openrouter::<Reply>("k", "m", &question("q".into()))
+                .await
+                .unwrap_err();
             assert_eq!(error.code(), ErrorCode::AiProviderError);
             assert!(
                 error.message().contains(part),
@@ -422,7 +442,11 @@ mod tests {
         }
         // An error in a good response has no choices.
         let (api, _) = serve("200 OK", &json!({ "error": { "code": 502 } }));
-        assert!(api.ask_openrouter("k", "m", "q").await.is_err());
+        assert!(
+            api.ask_openrouter::<Reply>("k", "m", &question("q".into()))
+                .await
+                .is_err()
+        );
         // The listener stopped, so nothing answers at this address.
         let address = TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -453,8 +477,8 @@ mod tests {
             "200 OK",
             &json!({ "message": { "content": "{\"answer\":\"Two rows.\",\"sql\":null}" } }),
         );
-        let reply = api
-            .ask_ollama("qwen3.5:latest", "How many rows?")
+        let reply: Reply = api
+            .ask_ollama("qwen3.5:latest", &question("How many rows?".into()))
             .await
             .unwrap();
         assert_eq!((reply.answer.as_str(), reply.sql), ("Two rows.", None));
@@ -463,7 +487,7 @@ mod tests {
 
     #[test]
     fn a_long_question_gets_a_larger_context() {
-        assert_eq!(context_tokens("short"), 8_192);
-        assert_eq!(context_tokens(&"a".repeat(60_000)), 32_768);
+        assert_eq!(context_tokens(&question("short".into())), 8_192);
+        assert_eq!(context_tokens(&question("a".repeat(60_000))), 32_768);
     }
 }

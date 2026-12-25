@@ -1,9 +1,11 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
 import type { DocumentState } from "../../lib/document";
+import type { AiWork } from "../ai/build";
 import type { DatasetDetail, Step } from "../datasets/api";
 import type { ModelDoc, Table } from "../model/doc";
 import type { Project } from "../projects/api";
 import type { ReportDoc } from "../report/doc";
+import type { Recipes } from "../report/engine";
 
 export type Notice = { kind: "info" | "error"; text: string };
 
@@ -23,8 +25,11 @@ export type Workspace = {
   /** The changed steps of each table that the user did not apply yet. */
   drafts: Record<string, Step[]>;
   setDraft: (datasetId: string, steps: Step[] | null) => void;
-  /** Saves the changed steps of a table as a new version. Without `steps`, it saves the draft. */
-  applyDraft: (datasetId: string, baseVersionId: string, steps?: Step[]) => void;
+  /**
+   * Saves the changed steps of a table as a new version. Without `steps`, it saves the draft. The result
+   * is `true` when the job is complete, and `false` if it failed.
+   */
+  applyDraft: (datasetId: string, baseVersionId: string, steps?: Step[]) => Promise<boolean>;
   /** The tables with a job that applies their steps. */
   applying: string[];
   /** Selects files and shows the import dialog. */
@@ -32,6 +37,10 @@ export type Workspace = {
   enterData: () => void;
   refreshAll: () => void;
   notify: (notice: Notice) => void;
+  aiWork: AiWork;
+  setAiWork: Dispatch<SetStateAction<AiWork>>;
+  /** The steps that a preview runs before each query. The project has none. */
+  recipes?: Recipes;
 };
 
 export const WorkspaceContext = createContext<Workspace | null>(null);

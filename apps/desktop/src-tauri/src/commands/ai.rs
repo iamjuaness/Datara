@@ -1,8 +1,8 @@
-//! AI Data Analyst commands: `ai_status`, `ai_models`, `ai_set_key`, `ai_delete_key` and `ai_ask`
-//! (spec 11.16).
+//! AI Data Analyst commands: `ai_status`, `ai_models`, `ai_set_key`, `ai_delete_key`, `ai_ask`
+//! (spec 11.16), `ai_plan` and `ai_conclude` (spec 11.21).
 
 use datara_application::ai::AiService;
-use datara_domain::ai::{AiAnswer, AiModel, Provider};
+use datara_domain::ai::{AiAnswer, AiConclusions, AiModel, AiPlan, Provider};
 use datara_domain::dataset::transform::Step;
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_shared::ids::{DatasetId, DatasetVersionId};
@@ -129,12 +129,41 @@ pub async fn ai_ask(
     Ok(answer.into())
 }
 
+/// Makes a plan for the analysis of some tables. Sends a summary, not the rows.
+#[tauri::command]
+pub async fn ai_plan(
+    ai: State<'_, Ai>,
+    dataset_ids: Vec<DatasetId>,
+    notes: String,
+    provider: Provider,
+    model: String,
+    goal: String,
+) -> Result<AiPlan, IpcError> {
+    Ok(ai
+        .plan(&dataset_ids, &notes, provider, &model, &goal)
+        .await?)
+}
+
+/// Writes what the results of a dashboard say. Sends the groups and the values of the charts.
+#[tauri::command]
+pub async fn ai_conclude(
+    ai: State<'_, Ai>,
+    provider: Provider,
+    model: String,
+    goal: String,
+    results: String,
+) -> Result<AiConclusions, IpcError> {
+    Ok(ai.conclude(provider, &model, &goal, &results).await?)
+}
+
 #[cfg(test)]
 pub mod fakes {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use datara_domain::ai::{AiAnalyst, AiAnswer, AiModel, Provider, SecretStore};
+    use datara_domain::ai::{
+        AiAnalyst, AiAnswer, AiConclusions, AiFinding, AiModel, AiPlan, Provider, SecretStore,
+    };
     use datara_domain::error::DomainError;
 
     /// Keeps the keys in memory.
@@ -179,6 +208,40 @@ pub mod fakes {
             Ok(AiAnswer {
                 answer: context.to_owned(),
                 sql: Some(format!("SELECT COUNT(*) AS n FROM data -- {model}")),
+            })
+        }
+
+        async fn plan(
+            &self,
+            _provider: Provider,
+            _key: &str,
+            _model: &str,
+            context: &str,
+            _goal: &str,
+        ) -> Result<AiPlan, DomainError> {
+            Ok(AiPlan {
+                summary: context.to_owned(),
+                cleaning: vec![],
+                measures: vec![],
+                pages: vec![],
+            })
+        }
+
+        async fn conclude(
+            &self,
+            _provider: Provider,
+            _key: &str,
+            _model: &str,
+            results: &str,
+            goal: &str,
+        ) -> Result<AiConclusions, DomainError> {
+            Ok(AiConclusions {
+                findings: vec![AiFinding {
+                    title: goal.to_owned(),
+                    text: results.to_owned(),
+                    chart: 1,
+                }],
+                next_steps: vec![],
             })
         }
     }

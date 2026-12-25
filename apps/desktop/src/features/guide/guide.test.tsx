@@ -10,6 +10,7 @@ import { addCharts, FINDINGS } from "../report/edit";
 import type { TableFacts } from "../report/quickReport";
 import { recommendCharts } from "./charts";
 import { corrections, stepsOf } from "./cleaning";
+import { respell } from "./ConnectStep";
 import { withFindings } from "./findings";
 
 // jsdom has no canvas.
@@ -65,6 +66,15 @@ describe("the recommended corrections", () => {
     const column = { name: "order_id", data_type: "Int64", null_count: 0, distinct_count: 9, whitespace_count: 0, outlier_count: 0, min: "1", max: "9", numeric: null, top_values: [], histogram: [] };
     expect(corrections(profile({ issues: [equal] }))[0].recommended).toBe(false);
     expect(corrections(profile({ issues: [equal], columns: [column] }))[0]).toMatchObject({ recommended: true, steps: [{ op: "dedupe", columns: [] }] });
+  });
+});
+
+describe("the keys without a match", () => {
+  it("get the spelling of the other table", () => {
+    expect([...respell(["CALI", " bogota", "Quito"], ["Cali", "Bogotá"])]).toEqual([
+      ["CALI", "Cali"],
+      [" bogota", "Bogotá"],
+    ]);
   });
 });
 

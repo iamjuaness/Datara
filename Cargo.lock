@@ -1217,6 +1217,7 @@ version = "1.0.0-beta.2"
 dependencies = [
  "datara-shared",
  "jiff",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

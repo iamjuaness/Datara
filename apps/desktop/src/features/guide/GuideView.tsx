@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, ClipboardCheck, ChartColumn, HelpCircle, Lightbulb, Sparkles, Target, Upload, Waypoints, type LucideIcon } from "lucide-react";
+import { ArrowRight, Check, ClipboardCheck, ChartColumn, HelpCircle, Lightbulb, Sparkles, Target, Upload, WandSparkles, Waypoints, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Card, cn } from "../../components/ui";
@@ -8,12 +8,14 @@ import { FINDINGS } from "../report/edit";
 import { useFacts } from "../report/facts";
 import { withMeasures, withPages } from "../report/quickReport";
 import { QuickReportDialog } from "../report/QuickReportDialog";
+import { AiBuilder } from "../ai/AiBuilder";
 import { useWorkspace, type Workspace } from "../workspace/context";
 import { StatusBar } from "../workspace/StatusBar";
 import { recommendCharts } from "./charts";
 import { CheckStep } from "./CheckStep";
 import { corrections } from "./cleaning";
 import { CleanStep } from "./CleanStep";
+import { ConnectStep } from "./ConnectStep";
 import { ExploreStep } from "./ExploreStep";
 import { findingsOf, withFindings } from "./findings";
 import { useProfiles, type TableProfile } from "./useProfiles";
@@ -57,10 +59,12 @@ function statusOf({ datasets, model, report }: Workspace, profiles: Record<strin
 /** Guides the user from a question to a verified report (spec 11.21). Each step also has its own view. */
 export function GuideView() {
   const workspace = useWorkspace();
-  const { project, datasets } = workspace;
+  const { project, datasets, aiWork } = workspace;
   const profiles = useProfiles(project.id, datasets);
   const status = statusOf(workspace, profiles);
   const [chosen, setChosen] = useState<StepId | null>(null);
+  /** The AI view stays in the page after its first use, and opens again if it has work. */
+  const [ai, setAi] = useState<"never" | "open" | "hidden">(aiWork.phase || aiWork.plan ? "open" : "never");
   const [hadData, setHadData] = useState(datasets.length > 0);
   // The question is optional, so a project with data opens at its next step.
   const [first] = useState<StepId>(datasets.length === 0 ? "ask" : !status.explore.done ? "clean" : !status.report.done ? "report" : "check");
@@ -71,6 +75,10 @@ export function GuideView() {
   const step = STEPS.find((s) => s.id === (chosen ?? first)) ?? STEPS[0];
   const next = STEPS[STEPS.indexOf(step) + 1] as (typeof STEPS)[number] | undefined;
   const locked = datasets.length === 0 && step.id !== "ask" && step.id !== "data";
+  const show = (id: StepId) => {
+    setChosen(id);
+    setAi((current) => (current === "open" ? "hidden" : current));
+  };
 
   return (
     <>
@@ -80,9 +88,9 @@ export function GuideView() {
             <button
               key={s.id}
               type="button"
-              aria-current={s === step ? "step" : undefined}
-              onClick={() => setChosen(s.id)}
-              className={cn("flex items-start gap-3 rounded-md px-2 py-2 text-left", s === step ? "bg-accent-soft" : "hover:bg-surface-raised")}
+              aria-current={s === step && ai !== "open" ? "step" : undefined}
+              onClick={() => show(s.id)}
+              className={cn("flex items-start gap-3 rounded-md px-2 py-2 text-left", s === step && ai !== "open" ? "bg-accent-soft" : "hover:bg-surface-raised")}
             >
               <span className={cn("mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold", status[s.id].done ? "bg-accent text-white" : "border border-border text-text-muted")}>
                 {status[s.id].done ? <Check size={14} aria-label="Complete" /> : i + 1}
@@ -93,8 +101,18 @@ export function GuideView() {
               </span>
             </button>
           ))}
+          <Button variant={ai === "open" ? "primary" : "secondary"} className="mt-3" aria-pressed={ai === "open"} onClick={() => setAi("open")}>
+            <WandSparkles size={16} aria-hidden />
+            Let the AI do it
+          </Button>
+          <p className="px-2 text-xs text-text-muted">Optional. The AI proposes the steps and the charts. Datara calculates and checks them.</p>
         </nav>
-        <div className="min-w-0 flex-1 overflow-y-auto p-6">
+        {ai !== "never" && (
+          <div className={cn("min-w-0 flex-1 overflow-y-auto p-6", ai === "hidden" && "hidden")}>
+            <AiBuilder profiles={profiles} onCheck={() => show("check")} />
+          </div>
+        )}
+        <div className={cn("min-w-0 flex-1 overflow-y-auto p-6", ai === "open" && "hidden")}>
           <div className="mx-auto flex max-w-5xl flex-col gap-4">
             <header className="flex items-start gap-3">
               <step.icon size={22} aria-hidden className="mt-0.5 shrink-0 text-accent" />
@@ -103,7 +121,7 @@ export function GuideView() {
                 <p className="text-text-muted">{step.text}</p>
               </div>
             </header>
-            {locked ? <DataStep /> : <Body id={step.id} profiles={profiles} onStep={setChosen} />}
+            {locked ? <DataStep /> : <Body id={step.id} profiles={profiles} onStep={show} />}
             {next && !locked && (
               <Button variant={status[step.id].done ? "primary" : "secondary"} className="self-end" onClick={() => setChosen(next.id)}>
                 Next: {next.label}
@@ -218,33 +236,6 @@ function DataStep() {
           Type or paste a table
         </Button>
       </div>
-    </Card>
-  );
-}
-
-function ConnectStep() {
-  const { tables, model, project } = useWorkspace();
-  const navigate = useNavigate();
-  const name = (id: string) => tables.find((t) => t.id === id)?.name ?? id;
-  const { relationships } = model.doc;
-  return (
-    <Card>
-      {tables.length < 2 ? (
-        <p>You have one table, so there is nothing to connect.</p>
-      ) : relationships.length === 0 ? (
-        <p>Datara found no equal keys. If two tables have the same key, connect them in the Model view.</p>
-      ) : (
-        <ul className="flex flex-col gap-2">
-          {relationships.map((r) => (
-            <li key={r.id}>
-              Many rows of <span className="font-medium">{name(r.from)}</span> have one row of <span className="font-medium">{name(r.to)}</span>: {r.fromColumn} = {r.toColumn}
-            </li>
-          ))}
-        </ul>
-      )}
-      <Button variant="secondary" className="mt-4" onClick={() => void navigate(`/projects/${project.id}/model`)}>
-        Open the Model view
-      </Button>
     </Card>
   );
 }

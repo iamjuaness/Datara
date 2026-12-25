@@ -2,6 +2,7 @@
 
 use std::future::Future;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DomainError, ErrorCode};
@@ -68,6 +69,179 @@ pub struct AiAnswer {
     pub sql: Option<String>,
 }
 
+/// The maximum number of tables in a plan.
+pub const MAX_PLAN_TABLES: usize = 20;
+
+/// The maximum number of characters in the notes for a plan and in the results for the conclusions.
+pub const MAX_NOTES_CHARS: usize = 60_000;
+
+/// A plan for a complete analysis (spec 11.21). The model proposes it. The app checks each item with
+/// the data, and the user approves it. The comments of the fields go to the model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AiPlan {
+    /// How the plan answers the goal, in two or three short sentences.
+    pub summary: String,
+    /// The corrections and the new columns of the tables, in the order in which they run.
+    pub cleaning: Vec<PlanStep>,
+    /// The calculations that the charts use. Empty if the charts need only columns.
+    pub measures: Vec<PlanMeasure>,
+    /// One to three pages.
+    pub pages: Vec<PlanPage>,
+}
+
+/// One correction of a table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PlanStep {
+    /// The name of the table.
+    pub table: String,
+    pub action: PlanAction,
+    /// The name of the column.
+    pub column: String,
+    /// The value that the action needs, or an empty text.
+    pub value: String,
+    /// Why the table needs this step, in one short sentence.
+    pub reason: String,
+}
+
+/// What a step does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanAction {
+    Trim,
+    Unify,
+    RemoveTotals,
+    ParseDate,
+    ParseNumber,
+    RemoveDuplicates,
+    RemoveColumn,
+    RenameColumn,
+    AddColumn,
+    FillBlanks,
+    RemoveBlankRows,
+    KeepRows,
+    RemoveRows,
+    RemoveOutliers,
+}
+
+/// A calculation with a name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PlanMeasure {
+    pub name: String,
+    /// The name of the table.
+    pub table: String,
+    /// The formula, for example `DIVIDE(SUM([Profit]), SUM([Sales]))`.
+    pub formula: String,
+    /// True if the result is a part of 1 that shows as a percent.
+    pub percent: bool,
+    /// What the measure tells, in one short sentence.
+    pub reason: String,
+}
+
+/// One page of the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PlanPage {
+    pub name: String,
+    /// The names of one to three columns that the user can filter on this page.
+    pub filters: Vec<String>,
+    pub charts: Vec<PlanChart>,
+}
+
+/// One chart of a page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct PlanChart {
+    pub kind: PlanChartKind,
+    pub title: String,
+    /// The name of the table.
+    pub table: String,
+    /// The column on the axis. Empty for `card` and `kpi`.
+    pub group: String,
+    /// The part of the date if `group` is a date.
+    pub period: PlanPeriod,
+    /// The column that divides each bar or line, or an empty text.
+    pub second_group: String,
+    /// The column with the numbers or the name of a measure. Empty to count the rows.
+    pub value: String,
+    pub summary: PlanSummary,
+    /// The target number of the user, or an empty text.
+    pub goal: String,
+    /// The question that the chart answers, in one short sentence.
+    pub reason: String,
+}
+
+/// The kind of a chart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanChartKind {
+    Card,
+    Kpi,
+    Line,
+    Area,
+    Column,
+    Bar,
+    Donut,
+    Heatmap,
+    Scatter,
+    Histogram,
+    Boxplot,
+    Table,
+    Matrix,
+}
+
+/// The part of a date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanPeriod {
+    None,
+    Year,
+    Quarter,
+    Month,
+    Week,
+    Day,
+    MonthOfYear,
+    Weekday,
+}
+
+/// How a chart makes one number from many rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanSummary {
+    Sum,
+    Mean,
+    Median,
+    Min,
+    Max,
+    Count,
+    Distinct,
+    Measure,
+}
+
+/// What the results of a dashboard say. The app checks each number of a text with the results.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AiConclusions {
+    /// Three to five findings, the most important first.
+    pub findings: Vec<AiFinding>,
+    /// One to three things that the user can do now, each in one sentence.
+    pub next_steps: Vec<String>,
+}
+
+/// One finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AiFinding {
+    /// A short title that says the result.
+    pub title: String,
+    /// One to three sentences with the numbers of the results.
+    pub text: String,
+    /// The number of the chart that shows it.
+    pub chart: u32,
+}
+
 /// Trims a question and checks its length and the model.
 ///
 /// # Errors
@@ -128,6 +302,26 @@ pub trait AiAnalyst: Send + Sync {
         context: &str,
         question: &str,
     ) -> impl Future<Output = Result<AiAnswer, DomainError>> + Send;
+
+    /// Makes a plan that reaches `goal` with the tables that `context` describes.
+    fn plan(
+        &self,
+        provider: Provider,
+        key: &str,
+        model: &str,
+        context: &str,
+        goal: &str,
+    ) -> impl Future<Output = Result<AiPlan, DomainError>> + Send;
+
+    /// Writes what the results of a dashboard say about `goal`.
+    fn conclude(
+        &self,
+        provider: Provider,
+        key: &str,
+        model: &str,
+        results: &str,
+        goal: &str,
+    ) -> impl Future<Output = Result<AiConclusions, DomainError>> + Send;
 }
 
 /// The port of the operating system store for the API keys, one for each provider. A key never goes

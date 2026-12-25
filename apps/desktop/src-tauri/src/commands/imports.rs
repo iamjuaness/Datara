@@ -324,7 +324,9 @@ mod tests {
                 crate::commands::ai::ai_models,
                 crate::commands::ai::ai_set_key,
                 crate::commands::ai::ai_delete_key,
-                crate::commands::ai::ai_ask
+                crate::commands::ai::ai_ask,
+                crate::commands::ai::ai_plan,
+                crate::commands::ai::ai_conclude
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -1371,6 +1373,37 @@ mod tests {
         assert_eq!(context["columns"][0]["name"], "client");
         assert!(!answer["answer"].as_str().unwrap().contains("Private"));
         assert!(answer["sql"].as_str().unwrap().starts_with("SELECT"));
+
+        // A plan gets the statistics and the issues, but not the values that occur one time.
+        let run = json!({ "datasetId": dataset["id"], "versionId": null });
+        let job = invoke(&app, "dataset_profile_run", run).unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+        let plan = |ids: Value| {
+            invoke(
+                &app,
+                "ai_plan",
+                json!({ "datasetIds": ids, "notes": "No relationships.", "provider": "openrouter", "model": "m", "goal": "Sales?" }),
+            )
+        };
+        let summary = plan(json!([dataset["id"]])).unwrap()["summary"].clone();
+        let context: Value = serde_json::from_str(summary.as_str().unwrap()).unwrap();
+        assert_eq!(context["notes"], "No relationships.");
+        assert_eq!(context["tables"][0]["name"], "secret");
+        assert_eq!(
+            context["tables"][0]["columns"][1]["statistics"]["mean"],
+            15.0
+        );
+        assert!(!summary.as_str().unwrap().contains("Private"));
+        assert_eq!(plan(json!([])).unwrap_err()["code"], "VALIDATION_FAILED");
+        let conclude = |results: &str| {
+            invoke(
+                &app,
+                "ai_conclude",
+                json!({ "provider": "openrouter", "model": "m", "goal": "Sales?", "results": results }),
+            )
+        };
+        assert_eq!(conclude("30").unwrap()["findings"][0]["text"], "30");
+        assert_eq!(conclude(" ").unwrap_err()["code"], "VALIDATION_FAILED");
 
         invoke(&app, "ai_delete_key", json!({ "provider": "openrouter" })).unwrap();
         assert_eq!(status()[0]["has_key"], false);

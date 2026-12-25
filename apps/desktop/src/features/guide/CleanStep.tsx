@@ -67,7 +67,7 @@ function TableCleaning({ dataset, state }: { dataset: DatasetDetail; state: Tabl
       )}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         {list.length > 0 && (
-          <Button disabled={added.length === 0 || busy || !line} onClick={() => line && applyDraft(dataset.id, line.base.id, steps)}>
+          <Button disabled={added.length === 0 || busy || !line} onClick={() => line && void applyDraft(dataset.id, line.base.id, steps)}>
             {busy ? "Datara corrects the table…" : `Apply ${count(added.length, "correction")}`}
           </Button>
         )}
