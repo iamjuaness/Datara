@@ -6,22 +6,35 @@ import { updatePage } from "./edit";
 import type { ChangeReport } from "./Canvas";
 
 /** Adds a page after the others. */
-export function addPage(doc: ReportDoc): ReportDoc {
+export function addPage(doc: ReportDoc, id: string): ReportDoc {
   const names = new Set(doc.pages.map((p) => p.name));
   let n = doc.pages.length + 1;
   while (names.has(`Page ${n}`)) n++;
-  return { ...doc, pages: [...doc.pages, newPage(`Page ${n}`)] };
+  return { ...doc, pages: [...doc.pages, { ...newPage(`Page ${n}`), id }] };
 }
 
-export function duplicatePage(doc: ReportDoc, id: string): ReportDoc {
+export function duplicatePage(doc: ReportDoc, id: string, copyId: string): ReportDoc {
   const at = doc.pages.findIndex((p) => p.id === id);
   const page = doc.pages[at];
-  const copy = { ...page, id: newId(), name: `${page.name} (copy)`, visuals: page.visuals.map((v) => ({ ...v, id: newId() })) };
+  const copy = { ...page, id: copyId, name: `${page.name} (copy)`, visuals: page.visuals.map((v) => ({ ...v, id: newId() })) };
   return { ...doc, pages: [...doc.pages.slice(0, at + 1), copy, ...doc.pages.slice(at + 1)] };
 }
 
 /** The pages of the report as tabs under the page. */
-export function PageTabs({ doc, current, onSelect, onChange }: { doc: ReportDoc; current: string; onSelect: (id: string) => void; onChange: ChangeReport }) {
+export function PageTabs({
+  doc,
+  current,
+  onSelect,
+  onChange,
+  onMake,
+}: {
+  doc: ReportDoc;
+  current: string;
+  onSelect: (id: string) => void;
+  onChange: ChangeReport;
+  /** Makes a page with the given ID and opens it. */
+  onMake: (update: (doc: ReportDoc, id: string) => ReportDoc) => void;
+}) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const move = (at: number, by: number) =>
     onChange((d) => {
@@ -65,7 +78,7 @@ export function PageTabs({ doc, current, onSelect, onChange }: { doc: ReportDoc;
               <Menu
                 items={[
                   { label: "Rename", onSelect: () => setTimeout(() => setRenaming(page.id), 0) },
-                  { label: "Duplicate", onSelect: () => onChange((d) => duplicatePage(d, page.id)) },
+                  { label: "Duplicate", onSelect: () => onMake((d, id) => duplicatePage(d, page.id, id)) },
                   { label: "Move left", disabled: i === 0, onSelect: () => move(i, -1) },
                   { label: "Move right", disabled: i === doc.pages.length - 1, onSelect: () => move(i, 1) },
                   "separator",
@@ -93,7 +106,7 @@ export function PageTabs({ doc, current, onSelect, onChange }: { doc: ReportDoc;
         aria-label="New page"
         title="New page"
         className="px-2 text-text-muted hover:bg-surface-raised"
-        onClick={() => onChange(addPage)}
+        onClick={() => onMake(addPage)}
       >
         <Plus size={13} aria-hidden />
       </button>

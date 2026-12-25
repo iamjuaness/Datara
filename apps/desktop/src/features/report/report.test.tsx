@@ -55,6 +55,16 @@ describe("the Report view", () => {
     expect(saved.pages[0].filters).toEqual([]);
   });
 
+  it("opens a new page and a copy of a page", async () => {
+    mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}`);
+    fireEvent.click(await screen.findByRole("button", { name: "New page" }));
+    expect(screen.getByRole("tab", { name: "Page 2" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Insert" }));
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate page" }));
+    expect(screen.getByRole("tab", { name: "Page 2 (copy)" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("removes a visual and gives it back with undo", async () => {
     mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}`);

@@ -37,7 +37,7 @@ import { useWorkspace } from "../workspace/context";
 import { Ribbon, type RibbonTab } from "../workspace/Ribbon";
 import { StatusBar } from "../workspace/StatusBar";
 import { Canvas, useKeys, type Zoom } from "./Canvas";
-import { newId, VISUAL_KINDS, type Field, type Filter, type Visual, type VisualKind, type Well } from "./doc";
+import { newId, VISUAL_KINDS, type Field, type Filter, type ReportDoc, type Visual, type VisualKind, type Well } from "./doc";
 import { DragArea, type Dragged } from "./drag";
 import { chartImage } from "./EChart";
 import { updatePage, updateVisuals } from "./edit";
@@ -73,7 +73,7 @@ let clipboard: Visual[] = [];
 
 /** The Report view: pages with visuals, and the Filters, Visualizations and Data panes, like Power BI. */
 export function ReportView() {
-  const { project, tables, model, report, drafts, getData, enterData, refreshAll, selectTable, notify } = useWorkspace();
+  const { project, datasets, tables, model, report, drafts, getData, enterData, refreshAll, selectTable, notify } = useWorkspace();
   const client = useQueryClient();
   const navigate = useNavigate();
   const exportPng = useExportPng();
@@ -100,6 +100,12 @@ export function ReportView() {
     setPageId(id);
     setChosen([]);
     setCross(null);
+  };
+
+  const makePage = (update: (doc: ReportDoc, id: string) => ReportDoc) => {
+    const id = newId();
+    change((d) => update(d, id));
+    openPage(id);
   };
 
   function add(next: Visual) {
@@ -251,7 +257,9 @@ export function ReportView() {
 
   const kinds = (list: VisualKind[]): MenuItem[] => list.map((kind) => ({ label: VISUAL_NAMES[kind], icon: VISUAL_ICONS[kind], onSelect: () => insert(kind) }));
   const table = visual ? Object.values(visual.wells).flatMap((l) => l ?? [])[0]?.dataset : undefined;
-  const home = tables.find((t) => t.id === table) ?? tables[0];
+  // The largest table has the facts, so it has the numbers of a new measure.
+  const largest = datasets.reduce((a, b) => ((b.row_count ?? 0) > (a.row_count ?? 0) ? b : a));
+  const home = tables.find((t) => t.id === (table ?? largest.id)) ?? tables[0];
   const newMeasure = () => setMeasure({ name: null, dataset: home.id });
   const numbers = home.columns.filter((c) => isNumberType(c.data_type)).slice(0, 30);
   const quick = (label: string, formula: (column: string) => string): MenuItem => ({
@@ -341,8 +349,8 @@ export function ReportView() {
         {
           name: "Pages",
           items: [
-            { label: "New page", icon: FilePlus2, onClick: () => change(addPage) },
-            { label: "Duplicate page", icon: Files, onClick: () => change((d) => duplicatePage(d, page.id)) },
+            { label: "New page", icon: FilePlus2, onClick: () => makePage(addPage) },
+            { label: "Duplicate page", icon: Files, onClick: () => makePage((d, id) => duplicatePage(d, page.id, id)) },
           ],
         },
         {
@@ -451,7 +459,7 @@ export function ReportView() {
       readOnly={presenting}
     />
   );
-  const pages = <PageTabs doc={doc} current={page.id} onSelect={openPage} onChange={change} />;
+  const pages = <PageTabs doc={doc} current={page.id} onSelect={openPage} onChange={change} onMake={makePage} />;
 
   if (presenting) {
     return (

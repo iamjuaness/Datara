@@ -278,7 +278,8 @@ function Sparkline({ points, color, label }: { points: number[]; color: string; 
   return (
     <svg role="img" aria-label={label} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="max-h-12 min-h-0 w-full flex-1">
       <polyline points={points.map((v, i) => place(v, i).join(",")).join(" ")} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-      <circle cx={x} cy={y} r={3} fill={color} />
+      {/* The view box stretches, so a circle would become an ellipse. */}
+      <path d={`M ${x} ${y} h 0.01`} stroke={color} strokeWidth={6} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
