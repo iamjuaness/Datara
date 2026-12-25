@@ -110,6 +110,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
   const chosen = column !== null && names.includes(column) ? column : null;
   const busy = applying.includes(dataset.id);
   const full = steps.length >= MAX_STEPS;
+  const alone = datasets.length < 2;
 
   function change(next: Step[], show: number | null) {
     setDraft(dataset.id, JSON.stringify(next) === JSON.stringify(line.steps) ? null : next);
@@ -262,8 +263,8 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
         {
           name: "Combine",
           items: [
-            { label: "Merge tables", icon: Merge, disabled: full, onClick: () => ask("join"), hint: "Join the columns of another table" },
-            { label: "Append tables", icon: ListPlus, disabled: full, onClick: () => ask("union"), hint: "Add the rows of another table" },
+            { label: "Merge tables", icon: Merge, disabled: full || alone, onClick: () => ask("join"), hint: alone ? "Add another table first" : "Join the columns of another table" },
+            { label: "Append tables", icon: ListPlus, disabled: full || alone, onClick: () => ask("union"), hint: alone ? "Add another table first" : "Add the rows of another table" },
           ],
         },
       ],
@@ -527,7 +528,8 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
           <DialogContent title={dialog.index === undefined ? OPS[dialog.op] : `Edit step ${dialog.index + 1}`} size="lg">
             <StepForm
               columns={names}
-              datasets={datasets.map((d) => ({ id: d.id, name: d.name }))}
+              numbers={columns.filter((c) => isNumberType(c.data_type)).map((c) => c.name)}
+              datasets={datasets.filter((d) => d.id !== dataset.id).map((d) => ({ id: d.id, name: d.name }))}
               op={dialog.op}
               column={dialog.column}
               initial={dialog.index === undefined ? undefined : steps[dialog.index]}

@@ -258,7 +258,7 @@ export function datasetQuery(datasetId: string) {
 }
 
 export function useDataset(datasetId: string) {
-  return useQuery(datasetQuery(datasetId));
+  return useQuery({ ...datasetQuery(datasetId), enabled: datasetId !== "" });
 }
 
 export function useDatasetPage(datasetId: string, page: PageRequest) {

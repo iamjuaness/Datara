@@ -2,6 +2,7 @@ import { Plus, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button, Select, TextField } from "../../components/ui";
 import { FormulaInput } from "../formulas/FormulaInput";
+import { candidates } from "../model/detect";
 import { useDataset, type Step } from "./api";
 import {
   COLUMN_TYPES,
@@ -54,6 +55,8 @@ export const OPS: Record<Op, string> = {
   sample: "Keep a sample of rows",
   sql: "SQL query",
 };
+
+const NUMBER_FUNCTIONS: AggregateFunction[] = ["sum", "mean", "median", "std", "q1", "q3"];
 
 /** The fields of the form for a step that the user edits. */
 function fieldsOf(step: Step | undefined) {
@@ -126,6 +129,7 @@ function fieldsOf(step: Step | undefined) {
 /** The form of one recipe step (spec 11.11). With `initial`, it edits that step. */
 export function StepForm({
   columns,
+  numbers = columns,
   datasets,
   op: firstOp = "filter",
   column: firstColumn = "",
@@ -134,7 +138,9 @@ export function StepForm({
   onAdd,
 }: {
   columns: string[];
-  /** The datasets of the project, for a join or a union. */
+  /** The columns with numbers. */
+  numbers?: string[];
+  /** The other tables of the project, for a join or a union. */
   datasets: { id: string; name: string }[];
   op?: Op;
   /** The column that the form shows first. */
@@ -161,12 +167,18 @@ export function StepForm({
   const [newText, setNewText] = useState(first.newText);
   const [format, setFormat] = useState(first.format);
   const [error, setError] = useState<string | null>(null);
-  // A column that a previous step removed or renamed falls back to the first column.
-  const selected = columns.includes(column) ? column : (columns[0] ?? "");
   const other = datasets.some((d) => d.id === otherId) ? otherId : (datasets[0]?.id ?? "");
   // The columns of the current version of the other dataset. The backend reads that version.
   const otherColumns = (useDataset(other).data?.columns ?? []).map((c) => c.name);
-  const otherSelected = otherColumns.includes(otherColumn) ? otherColumn : (otherColumns[0] ?? "");
+  // The columns with the same name in the two tables are the best keys of a join.
+  const asTable = (id: string, names: string[]) => ({ id, name: datasets.find((d) => d.id === id)?.name ?? "", columns: names.map((name) => ({ name, data_type: "String" })) });
+  const [keys] = op === "join" ? candidates(asTable("", columns), asTable(other, otherColumns)) : [];
+  const otherSelected = otherColumns.includes(otherColumn) ? otherColumn : (keys?.toColumn ?? otherColumns[0] ?? "");
+  const choices = op === "remove_outliers" || (op === "aggregate" && NUMBER_FUNCTIONS.includes(fn)) ? numbers : columns;
+  // A column that a previous step removed or renamed falls back to the best column.
+  const selected = choices.includes(column) ? column : (keys?.fromColumn ?? choices[0] ?? "");
+
+  const summary: Aggregation = fn === "count" ? { function: fn, column: null } : { function: fn, column: selected };
 
   function build(): Step | string {
     switch (op) {
@@ -195,9 +207,7 @@ export function StepForm({
       case "dedupe":
         return { op, columns: columns.filter((c) => chosen.includes(c)) };
       case "aggregate":
-        return aggregations.length
-          ? { op, by: columns.filter((c) => chosen.includes(c)), aggregations }
-          : "Add one or more summaries.";
+        return { op, by: columns.filter((c) => chosen.includes(c)), aggregations: aggregations.length ? aggregations : [summary] };
       case "rename":
         return text.trim() ? { op, from: selected, to: text.trim() } : "Enter the new name.";
       case "cast":
@@ -205,11 +215,11 @@ export function StepForm({
       case "sort":
         return { op, column: selected, descending };
       case "join":
-        if (!other || !otherSelected) return "Select a dataset and its key column.";
+        if (!other || !otherSelected) return "Select a table and its key column.";
         // shortcut: the form makes one key pair. The step takes more; add rows here when users ask.
         return { op, dataset_id: other, version_id: null, how, on: [{ left: selected, right: otherSelected }] };
       case "union":
-        return other ? { op, dataset_id: other, version_id: null } : "Select a dataset.";
+        return other ? { op, dataset_id: other, version_id: null } : "Select a table.";
       case "filter":
         if (needsList(condition)) {
           const values = text.split(",").map((v) => v.trim()).filter(Boolean);
@@ -237,14 +247,13 @@ export function StepForm({
   }
 
   function addSummary() {
-    const aggregation: Aggregation = fn === "count" ? { function: fn, column: null } : { function: fn, column: selected };
-    const name = outputName(aggregation);
+    const name = outputName(summary);
     if (aggregations.some((a) => outputName(a) === name)) {
       setError(`The summary ${name} is already in the list.`);
       return;
     }
     setError(null);
-    setAggregations([...aggregations, aggregation]);
+    setAggregations([...aggregations, summary]);
   }
 
   function submit(event: FormEvent) {
@@ -260,7 +269,7 @@ export function StepForm({
 
   const columnSelect = (
     <Select label="Column" value={selected} onChange={setColumn}>
-      {columns.map((c) => (
+      {choices.map((c) => (
         <option key={c} value={c}>
           {c}
         </option>
@@ -443,7 +452,7 @@ export function StepForm({
         )}
 
         {(op === "join" || op === "union") && (
-          <Select label="Dataset" value={other} onChange={setOtherId}>
+          <Select label="Table" value={other} onChange={setOtherId}>
             {datasets.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
@@ -502,7 +511,7 @@ export function StepForm({
         <div className="flex flex-col gap-1.5">
           <span className="font-medium">Summaries</span>
           {aggregations.length === 0 ? (
-            <p className="text-xs text-text-muted">No summaries yet. Add one or more.</p>
+            <p className="text-xs text-text-muted">The step uses the selected summary. Add each summary to have more than one.</p>
           ) : (
             <ul aria-label="Summaries" className="flex flex-wrap gap-2">
               {aggregations.map((a, i) => (

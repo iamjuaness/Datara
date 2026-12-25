@@ -10,6 +10,11 @@ export function TypeIcon({ type, size = 13 }: { type: string; size?: number }) {
   return <Icon size={size} aria-hidden className="shrink-0 text-text-muted" />;
 }
 
+/** Removes the last digits of a long decimal number. The title of the cell has all of them. */
+function shorten(cell: string): string {
+  return /^-?\d+\.\d{7,}$/.test(cell) && Math.abs(Number(cell)) >= 0.001 ? String(Number(Number(cell).toFixed(6))) : cell;
+}
+
 /** A table of rows with a menu in each column header. */
 export function DataGrid({
   label,
@@ -102,7 +107,7 @@ export function DataGrid({
                     selected === page.columns[c].name && "bg-accent-soft/60",
                   )}
                 >
-                  {cell ?? <span className="text-text-muted italic">blank</span>}
+                  {cell !== null ? shorten(cell) : <span className="text-text-muted italic">blank</span>}
                 </td>
               ))}
             </tr>
