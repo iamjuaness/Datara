@@ -763,8 +763,9 @@ impl Compiler<'_> {
             "TODAY" | "NOW" => {
                 needs(0, 0)?;
                 // The date of the user, not the date in UTC.
-                let now = chrono::Local::now().naive_local();
-                let now = lit(now.and_utc().timestamp_micros())
+                let now = jiff::ZonedDateTime::now();
+                let offset = i64::from(now.offset().seconds()) * 1_000_000;
+                let now = lit(now.timestamp().as_microsecond() + offset)
                     .cast(DataType::Datetime(TimeUnit::Microseconds, None));
                 Ok(if name == "TODAY" {
                     now.cast(DataType::Date)
@@ -1356,6 +1357,13 @@ mod tests {
         ] {
             assert_eq!(cells(formula)[0], first, "{formula}");
         }
+    }
+
+    #[test]
+    fn today_is_the_local_date() {
+        let today = jiff::ZonedDateTime::now().date().to_string();
+        assert_eq!(cells("TODAY()")[0], today);
+        assert!(cells("NOW()")[0].starts_with(&today));
     }
 
     #[test]
