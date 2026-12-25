@@ -1,6 +1,7 @@
 import { Plus, X } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button, Card, TextField } from "../../components/ui";
+import { FormulaInput } from "../formulas/FormulaInput";
 import { useApplyRecipe, useDataset, useDatasets, type Step } from "./api";
 import {
   COLUMN_TYPES,
@@ -30,6 +31,7 @@ const OPS: Record<Op, string> = {
   filter: "Filter rows",
   select: "Keep columns",
   drop: "Remove columns",
+  add_column: "Add a column with a formula",
   rename: "Rename a column",
   cast: "Change a type",
   parse_date: "Read text as dates",
@@ -180,6 +182,9 @@ function StepForm({
         return chosen.length
           ? { op, columns: columns.filter((c) => chosen.includes(c)), name: "Attribute", value: "Value" }
           : "Select one or more columns.";
+      case "add_column":
+        if (!newText.trim()) return "Enter the name of the column.";
+        return text.trim() ? { op, name: newText.trim(), formula: text.trim() } : "Enter a formula.";
       case "parse_date":
         return { op, column: selected, format };
       case "parse_number":
@@ -321,6 +326,18 @@ function StepForm({
               ))}
             </Select>
           </>
+        )}
+        {op === "add_column" && (
+          <div className="flex w-full items-end gap-3">
+            <TextField label="New name" value={newText} onChange={(e) => setNewText(e.target.value)} className="w-48" />
+            <FormulaInput
+              label="Formula"
+              value={text}
+              onChange={setText}
+              names={columns}
+              placeholder="=[Price] * [Quantity]"
+            />
+          </div>
         )}
         {op === "parse_date" && (
           <>

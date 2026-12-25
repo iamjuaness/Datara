@@ -57,9 +57,12 @@ export const conditionSchema = z.enum([
   "is_not_null",
 ]);
 
-export const functionSchema = z.enum(["count", "distinct", "sum", "mean", "median", "min", "max", "std", "q1", "q3"]);
+export const functionSchema = z.enum(["count", "distinct", "sum", "mean", "median", "min", "max", "std", "q1", "q3", "measure"]);
 
 // Keep in sync with crates/domain/src/dataset/transform.rs.
+/** A named formula that makes one value for a group of rows. */
+export const measureSchema = z.object({ name: z.string(), formula: z.string() });
+
 export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("select"), columns: z.array(z.string()) }),
   z.object({ op: z.literal("drop"), columns: z.array(z.string()) }),
@@ -69,6 +72,7 @@ export const stepSchema = z.discriminatedUnion("op", [
     column: z.string(),
     to: z.enum(["String", "Int64", "Float64", "Boolean", "Date", "Datetime"]),
   }),
+  z.object({ op: z.literal("add_column"), name: z.string(), formula: z.string() }),
   z.object({ op: z.literal("parse_date"), column: z.string(), format: z.string() }),
   z.object({ op: z.literal("parse_number"), column: z.string(), decimal_comma: z.boolean() }),
   z.object({
@@ -89,6 +93,7 @@ export const stepSchema = z.discriminatedUnion("op", [
         column: z.string().nullable().optional(),
       }),
     ),
+    measures: z.array(measureSchema).optional(),
   }),
   z.object({
     op: z.literal("join"),
