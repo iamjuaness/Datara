@@ -37,16 +37,12 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `job_get` | `{ "jobId" }` | `Job` |
 | `job_list` | `{ "projectId" }` | `Job[]`, the newest 50, newest first |
 | `job_cancel` | `{ "jobId" }` | `null`. A pending job stops at once. A running job stops at its next step and removes its partial results. `VALIDATION_FAILED` for a finished job. |
-| `chart_list` | `{ "projectId" }` | `Chart[]`, the chart changed last first |
+| `chart_list` | `{ "projectId" }` | `Chart[]`, the charts of older versions, the chart changed last first. The first report of a project uses them. |
 | `document_get` | `{ "projectId", "kind": "report" \| "model" }` | The JSON document of the project, or `null` if the project has none. The frontend owns the format (`features/report/doc.ts` and `features/model/doc.ts`). |
 | `document_save` | `{ "projectId", "kind", "body": object }` | `null`. Replaces the document. A body that is not a JSON object, or that is larger than 20 MB, gives `VALIDATION_FAILED`. |
-| `chart_save` | `{ "input": ChartInput }` | `Chart`. A `null` `id` makes a new chart. An existing `id` replaces the chart and keeps `created_at`. |
-| `chart_delete` | `{ "chartId" }` | `null`. A chart that does not exist is not an error. A dashboard skips a deleted chart. |
 | `chart_export_png` | `{ "path", "bytes": number[] }` | `null`. Writes the PNG image of a chart. `path` must be a full path that ends with `.png`, and `bytes` must start with the PNG signature, or the command gives `VALIDATION_FAILED`. An existing file is replaced only when the write succeeds. |
-| `report_save` | `{ "path", "html" }` | `null`. Writes the HTML report of a dashboard. `path` must be a full path that ends with `.html`. `html` must start with `<!DOCTYPE html>` and have a maximum of 50 MB, or the command gives `VALIDATION_FAILED`. |
-| `dashboard_list` | `{ "projectId" }` | `Dashboard[]`, the dashboard changed last first |
-| `dashboard_save` | `{ "input": DashboardInput }` | `Dashboard`. A `null` `id` makes a new dashboard. |
-| `dashboard_delete` | `{ "dashboardId" }` | `null`. The charts of the dashboard stay. |
+| `report_save` | `{ "path", "html" }` | `null`. Writes the report as one HTML file, in the folder that the user selected. `path` must be a full path that ends with `.html`. `html` must start with `<!DOCTYPE html>` and have a maximum of 50 MB, or the command gives `VALIDATION_FAILED`. |
+| `dashboard_list` | `{ "projectId" }` | `Dashboard[]`, the dashboards of older versions, the dashboard changed last first |
 | `statistics_status` | none | `{ "available", "version", "message" }`. `available` is false when `uv` is not installed. `message` tells the user what to do. |
 | `statistics_run` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "test": StatTest }` | `Job` with the operation `statistics.test`. The job runs the test in the Python Worker. On success, `result_ref` is the id of the saved analysis. Data that do not fit the test fail the job with `VALIDATION_FAILED`. Without `uv`, the job fails with `WORKER_UNAVAILABLE`. |
 | `analysis_list` | `{ "datasetId" }` | `Analysis[]`, newest first |
@@ -143,10 +139,8 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.
 Argument names are camelCase. Tauri converts them to the snake_case parameters of the command.
 
-`ChartInput` is `{ "id": string | null, "projectId", "datasetId", "versionId", "name", "spec": ChartSpec }`. The name has 1 to 120 characters after the trim.
 `ChartSpec` is `{ "kind": "bar" | "line" | "scatter" | "pie", "x", "y": string | null, "aggregation": AggregateFunction, "steps": Step[] }`. The backend validates the steps like a recipe.
 `Chart` is `{ "id", "project_id", "dataset_id", "version_id", "name", "spec", "created_at", "updated_at" }`. The chart keeps its version. A deleted version does not delete the chart.
-`DashboardInput` is `{ "id": string | null, "projectId", "name", "layout": Layout }`.
 `Layout` is `{ "items": [{ "chart_id", "wide" }], "filter": { "dataset_id", "column", "condition", "value" } | null }`, with a maximum of 24 items. The filter applies to each chart of `dataset_id`.
 `Dashboard` is `{ "id", "project_id", "name", "layout", "created_at", "updated_at" }`.
 
