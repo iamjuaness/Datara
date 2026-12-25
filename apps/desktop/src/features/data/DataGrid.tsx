@@ -26,6 +26,9 @@ export function DataGrid({
   offset = 0,
   selected,
   onSelect,
+  rows,
+  onRows,
+  onDelete,
   menu,
 }: {
   label: string;
@@ -34,6 +37,12 @@ export function DataGrid({
   offset?: number;
   selected?: string | null;
   onSelect?: (column: string) => void;
+  /** The numbers of the selected rows. */
+  rows?: number[];
+  /** Selects rows by their numbers. Without it, the user cannot select rows. */
+  onRows?: (rows: number[]) => void;
+  /** Runs when the user presses the Delete key in the table. */
+  onDelete?: () => void;
   menu?: (column: { name: string; data_type: string }) => MenuItem[];
 }) {
   // A new column can be out of the view.
@@ -46,8 +55,30 @@ export function DataGrid({
     return () => cancelAnimationFrame(frame);
   }, [selected, shown]);
 
+  // The start of a range that Shift selects.
+  const anchor = useRef<number | null>(null);
+  function selectRow(row: number, event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }) {
+    const current = rows ?? [];
+    if (event.shiftKey && anchor.current !== null) {
+      const [from, to] = [Math.min(anchor.current, row), Math.max(anchor.current, row)];
+      onRows?.(Array.from({ length: to - from + 1 }, (_, i) => from + i));
+      return;
+    }
+    anchor.current = row;
+    if (event.ctrlKey || event.metaKey) onRows?.(current.includes(row) ? current.filter((r) => r !== row) : [...current, row]);
+    else onRows?.(current.length === 1 && current[0] === row ? [] : [row]);
+  }
+  const chosen = new Set(rows);
+
   return (
-    <div className="min-h-0 flex-1 overflow-auto bg-surface">
+    <div
+      className="min-h-0 flex-1 overflow-auto bg-surface"
+      onKeyDown={(event) => {
+        if (event.key !== "Delete" || !onDelete) return;
+        event.preventDefault();
+        onDelete();
+      }}
+    >
       <table className="border-separate border-spacing-0 text-left text-xs">
         <caption className="sr-only">{label}</caption>
         <thead className="sticky top-0 z-10">
@@ -94,12 +125,29 @@ export function DataGrid({
         </thead>
         <tbody>
           {page.rows.map((row, r) => (
-            <tr key={offset + r} className="hover:bg-surface-raised/60">
+            <tr key={offset + r} className={cn("hover:bg-surface-raised/60", chosen.has(offset + r + 1) && "bg-accent-soft hover:bg-accent-soft")}>
               <th
                 scope="row"
-                className="sticky left-0 border-r border-b border-border bg-surface-raised px-2 text-right font-normal text-text-muted"
+                className={cn(
+                  "sticky left-0 border-r border-b border-border bg-surface-raised text-right font-normal text-text-muted",
+                  onRows ? "p-0" : "px-2",
+                  chosen.has(offset + r + 1) && "bg-accent-soft text-text",
+                )}
               >
-                {(offset + r + 1).toLocaleString("en")}
+                {onRows ? (
+                  <button
+                    type="button"
+                    title="Select the row. Use Ctrl or Shift to select more rows."
+                    aria-label={`Select row ${offset + r + 1}`}
+                    aria-pressed={chosen.has(offset + r + 1)}
+                    onClick={(event) => selectRow(offset + r + 1, event)}
+                    className="w-full px-2 py-1 text-right select-none"
+                  >
+                    {(offset + r + 1).toLocaleString("en")}
+                  </button>
+                ) : (
+                  (offset + r + 1).toLocaleString("en")
+                )}
               </th>
               {row.map((cell, c) => (
                 <td

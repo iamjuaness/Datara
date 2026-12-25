@@ -7,13 +7,10 @@ import type { Field, Page } from "./doc";
 import { fetchAnswer } from "./engine";
 import { useFacts } from "./facts";
 import { formatNumber } from "./format";
-import { datesOf, groupsOf, periodOf, quickReport, shareMeasure, suggestGoal, valueField, valueName, valuesOf, withMeasures, type TableFacts, type Value } from "./quickReport";
+import { datesOf, groupsOf, periodOf, quickReport, shareMeasure, suggestGoal, valueField, valueKey, valuesOf, valueText, withMeasures, type TableFacts, type Value } from "./quickReport";
 
 const MAX_GROUPS = 3;
 const SUMMARIES = { sum: "Sum", mean: "Mean" } as const;
-
-const valueKey = (value: Value) => (value.fn === "share" ? `share:${value.column}` : `value:${value.column ?? ""}`);
-const valueText = (value: Value) => (value.fn === "count" ? "Count of rows" : value.fn === "share" ? `${valueName(value)} (percent of rows)` : value.column);
 
 /** Makes a report with goals from five answers. Datara suggests each answer. */
 export function QuickReportDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (pages: Page[], measures: ModelMeasure[]) => void }) {

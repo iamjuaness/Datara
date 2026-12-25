@@ -6,6 +6,7 @@ import {
   useRunProfile,
   type ColumnProfile,
   type DatasetDetail,
+  type Profile,
   type QualityIssue,
   type Version,
   type Step,
@@ -85,7 +86,7 @@ export function ProfileCard({
           </p>
           <Issues
             issues={profile.data.issues}
-            columns={profile.data.columns}
+            profile={profile.data}
             onSuggest={onSuggest}
           />
           <h3 className="mt-4 text-sm font-semibold">Correlations</h3>
@@ -115,11 +116,11 @@ const SEVERITY_STYLE = {
 /** The quality issues of a version, high severity first (spec 11.12). */
 function Issues({
   issues,
-  columns,
+  profile,
   onSuggest,
 }: {
   issues: QualityIssue[];
-  columns: ColumnProfile[];
+  profile: Profile;
   onSuggest?: (step: Step) => void;
 }) {
   return (
@@ -130,8 +131,7 @@ function Issues({
       ) : (
         <ul className="mt-2 flex flex-col gap-1.5">
           {issues.map((issue) => {
-            const numeric = columns.find((c) => c.name === issue.column)?.numeric != null;
-            const steps = onSuggest ? suggestSteps(issue, numeric) : [];
+            const steps = onSuggest ? suggestSteps(issue, profile) : [];
             return (
             <li key={`${issue.kind}-${issue.column ?? ""}`} className="flex items-baseline gap-3">
               <span className={`w-16 shrink-0 rounded px-1.5 py-0.5 text-center text-xs capitalize ${SEVERITY_STYLE[issue.severity]}`}>

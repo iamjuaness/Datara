@@ -3,17 +3,20 @@
 //! Calamine finds the used range of the sheet. Empty cells and Excel errors such as
 //! `#N/A` become null. A column gets the narrowest type that fits all its values.
 //! Cells with a date format become `Date`, or `Datetime` if one of them has a time.
+//! Text cells with clear dates or numbers convert like the text of a CSV file. Rows without
+//! values are not data, so the reader leaves them out.
 
 use std::path::Path;
 
 use calamine::{Data, Range, Reader, open_workbook_auto};
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::import::ExcelOptions;
+use datara_domain::import::{Area, ExcelOptions, Layout};
 use jiff::SignedDuration;
 use jiff::civil::{Date, DateTime};
 use polars::prelude::*;
 
-use crate::polars::open_error;
+use crate::layout::{self, Grid};
+use crate::polars::{convert_text, open_error};
 
 /// Returns the sheet names of a workbook, in workbook order.
 pub(crate) fn sheet_names(path: &Path) -> Result<Vec<String>, DomainError> {
@@ -26,9 +29,76 @@ pub(crate) fn read_sheet(
     options: &ExcelOptions,
     n_rows: Option<usize>,
 ) -> Result<DataFrame, DomainError> {
-    let range = open(path)?.worksheet_range(&options.sheet).map_err(|e| {
+    let range = used_range(path, &options.sheet)?;
+    let (range, header_rows) = match &options.area {
+        Some(area) => (
+            part(&range, area).ok_or_else(|| {
+                DomainError::new(
+                    ErrorCode::ValidationFailed,
+                    "The selected rows and columns have no cells.",
+                )
+            })?,
+            area.header_rows as usize,
+        ),
+        None => (range, usize::from(options.has_header)),
+    };
+    to_dataframe(&range, header_rows, n_rows)
+        .and_then(|df| convert_text(df, false))
+        .map_err(|e| {
+            DomainError::new(ErrorCode::ImportFailed, "The sheet could not be read.")
+                .with_detail(format!("{} [{}]: {e}", path.display(), options.sheet))
+        })
+}
+
+/// Reads the first cells of a sheet as they are and finds its tables.
+pub(crate) fn layout(path: &Path, sheet: &str, max_rows: usize) -> Result<Layout, DomainError> {
+    let range = used_range(path, sheet)?;
+    let (first_row, first_column) = range.start().unwrap_or_default();
+    let (last_row, last_column) = range.end().unwrap_or_default();
+    let (first_row, first_column) = (first_row as usize, first_column as usize);
+    let (height, width) = (last_row as usize + 1, last_column as usize + 1);
+    let cell = |row: usize, column: usize| {
+        range.get((
+            row.checked_sub(first_row)?,
+            column.checked_sub(first_column)?,
+        ))
+    };
+    let text = |row: usize, column: usize| cell(row, column).and_then(cell_text);
+    let grid = Grid {
+        width,
+        kinds: (0..height)
+            .flat_map(|row| (0..width).map(move |column| (row, column)))
+            .map(|(row, column)| cell(row, column).map_or(layout::Kind::Empty, cell_kind))
+            .collect(),
+        text: Box::new(text),
+    };
+    let tables = grid.tables();
+    let first = range.start().unwrap_or_default();
+    Ok(Layout {
+        clean: layout::is_clean(&tables, first.0 + 1, first.1 + 1),
+        rows: (0..height.min(max_rows))
+            .map(|row| (0..width).map(|column| text(row, column)).collect())
+            .collect(),
+        row_count: last_row + 1,
+        tables,
+    })
+}
+
+/// The kind of a cell for the detection of tables.
+fn cell_kind(cell: &Data) -> layout::Kind {
+    match cell {
+        Data::Empty | Data::Error(_) => layout::Kind::Empty,
+        Data::String(s) => layout::text_kind(s),
+        Data::Int(i) if layout::is_year(*i) => layout::Kind::Year,
+        Data::Float(f) if as_integer(*f).is_some_and(layout::is_year) => layout::Kind::Year,
+        _ => layout::Kind::Value,
+    }
+}
+
+fn used_range(path: &Path, sheet: &str) -> Result<Range<Data>, DomainError> {
+    let range = open(path)?.worksheet_range(sheet).map_err(|e| {
         DomainError::new(ErrorCode::ImportFailed, "The sheet could not be read.")
-            .with_detail(format!("{} [{}]: {e}", path.display(), options.sheet))
+            .with_detail(format!("{} [{sheet}]: {e}", path.display()))
     })?;
     if range.is_empty() {
         return Err(DomainError::new(
@@ -36,10 +106,22 @@ pub(crate) fn read_sheet(
             "The sheet is empty.",
         ));
     }
-    to_dataframe(&range, options.has_header, n_rows).map_err(|e| {
-        DomainError::new(ErrorCode::ImportFailed, "The sheet could not be read.")
-            .with_detail(format!("{} [{}]: {e}", path.display(), options.sheet))
-    })
+    Ok(range)
+}
+
+/// The cells of an area. `None` if the area starts after the last cell of the sheet.
+fn part(range: &Range<Data>, area: &Area) -> Option<Range<Data>> {
+    let (last_row, last_column) = range.end()?;
+    let start = (
+        area.first_row.checked_sub(1)?,
+        area.first_column.checked_sub(1)?,
+    );
+    let last = |last: Option<u32>, end: u32| last.map_or(end, |l| end.min(l.saturating_sub(1)));
+    let end = (
+        last(area.last_row, last_row),
+        last(area.last_column, last_column),
+    );
+    (start.0 <= end.0 && start.1 <= end.1).then(|| range.range(start, end))
 }
 
 fn open(path: &Path) -> Result<calamine::Sheets<std::io::BufReader<std::fs::File>>, DomainError> {
@@ -55,14 +137,23 @@ fn open(path: &Path) -> Result<calamine::Sheets<std::io::BufReader<std::fs::File
 
 fn to_dataframe(
     range: &Range<Data>,
-    has_header: bool,
+    header_rows: usize,
     n_rows: Option<usize>,
 ) -> PolarsResult<DataFrame> {
     let mut rows = range.rows();
-    let header = if has_header { rows.next() } else { None };
-    let data: Vec<&[Data]> = rows.take(n_rows.unwrap_or(usize::MAX)).collect();
-    let names = column_names(header, range.width());
-    let columns = names
+    let header: Vec<Vec<Option<String>>> = rows
+        .by_ref()
+        .take(header_rows)
+        .map(|row| row.iter().map(cell_text).collect())
+        .collect();
+    let data: Vec<&[Data]> = rows
+        .filter(|row| {
+            row.iter()
+                .any(|cell| cell_kind(cell) != layout::Kind::Empty)
+        })
+        .take(n_rows.unwrap_or(usize::MAX))
+        .collect();
+    let columns = layout::names(&header, range.width())
         .into_iter()
         .enumerate()
         .map(|(index, name)| {
@@ -74,28 +165,6 @@ fn to_dataframe(
         })
         .collect::<PolarsResult<_>>()?;
     DataFrame::new(data.len(), columns)
-}
-
-/// Header texts, or `column_1`, `column_2`… for empty cells and for sheets without a header.
-/// A repeated name gets a suffix, for example `price_2`, because a DataFrame needs unique names.
-fn column_names(header: Option<&[Data]>, width: usize) -> Vec<String> {
-    let mut names: Vec<String> = Vec::with_capacity(width);
-    for index in 0..width {
-        let text = header
-            .and_then(|h| h.get(index))
-            .and_then(cell_text)
-            .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| format!("column_{}", index + 1));
-        let mut name = text.clone();
-        let mut suffix = 2;
-        while names.contains(&name) {
-            name = format!("{text}_{suffix}");
-            suffix += 1;
-        }
-        names.push(name);
-    }
-    names
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +368,7 @@ mod tests {
         ExcelOptions {
             sheet: sheet.into(),
             has_header,
+            area: None,
         }
     }
 
@@ -342,6 +412,75 @@ mod tests {
             df.column("column_1").unwrap().get(0).unwrap(),
             AnyValue::String("name")
         );
+    }
+
+    #[test]
+    fn a_table_between_titles_and_totals_is_found_and_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("report.xlsx");
+        let mut workbook = Workbook::new();
+        let sheet = workbook.add_worksheet().set_name("Report").unwrap();
+        let rows: [&[&str]; 9] = [
+            &["Sales report 2025"],
+            &[],
+            &["", "City", "Day", "Sales"],
+            &["", "Cali", "31/01/2025", "$ 1.234,50"],
+            &["", "Bogotá", "01/02/2025", "$ 20,00"],
+            &[],
+            &["", "Tunja", "02/02/2025", "$ 5,25"],
+            &["", "Total", "", "$ 1.259,75"],
+            &["Source: the finance system"],
+        ];
+        for (row, cells) in rows.iter().enumerate() {
+            for (column, text) in cells.iter().enumerate().filter(|(_, t)| !t.is_empty()) {
+                let (row, column) = (row.try_into().unwrap(), column.try_into().unwrap());
+                sheet.write(row, column, *text).unwrap();
+            }
+        }
+        workbook.save(&path).unwrap();
+
+        let found = layout(&path, "Report", 4).unwrap();
+        assert_eq!((found.rows.len(), found.row_count), (4, 9));
+        assert_eq!(found.rows[2][1].as_deref(), Some("City"));
+        let area = Area {
+            first_row: 3,
+            last_row: Some(7),
+            first_column: 2,
+            last_column: None,
+            header_rows: 1,
+        };
+        assert_eq!(found.tables, [area]);
+        assert!(!found.clean);
+        assert!(
+            layout(&super::tests::workbook(&dir), "Sales", 4)
+                .unwrap()
+                .clean
+        );
+
+        let options = ExcelOptions {
+            area: Some(area),
+            ..options("Report", true)
+        };
+        let df = read_sheet(&path, &options, None).unwrap();
+        // The empty row is not data, and the text has clear dates and numbers.
+        assert_eq!(df.shape(), (3, 3));
+        let types: Vec<_> = df.dtypes().iter().map(|t| format!("{t:?}")).collect();
+        assert_eq!(types, ["String", "Date", "Float64"]);
+        assert_eq!(
+            df.column("Sales").unwrap().f64().unwrap().sum(),
+            Some(1259.75)
+        );
+
+        let after = ExcelOptions {
+            area: Some(Area {
+                first_row: 90,
+                last_row: None,
+                ..area
+            }),
+            ..options
+        };
+        let err = read_sheet(&path, &after, None).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ValidationFailed);
     }
 
     #[test]

@@ -85,6 +85,10 @@ pub enum Step {
         /// of the other dataset are added too.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefix: Option<String>,
+        /// The steps that change the other dataset before the join. They cannot read a third
+        /// dataset. A preview uses them for corrections that are not saved yet.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<Self>,
     },
     /// Adds the rows of another dataset of the project. The two datasets must have the same
     /// column names. The result keeps the column order of this dataset.
@@ -141,6 +145,23 @@ pub enum Step {
     Limit { rows: u32 },
     /// Keeps at most `rows` rows with an equal distance between them. The result is always the same.
     Sample { rows: u32 },
+    /// Removes the rows at these positions. The first row has the position 1.
+    RemoveRows { rows: Vec<u32> },
+    /// Removes some rows at the start and at the end, for example titles and totals.
+    SkipRows {
+        #[serde(default)]
+        first: u32,
+        #[serde(default)]
+        last: u32,
+    },
+    /// Uses the values of the first row as the column names and removes the row.
+    PromoteHeader,
+    /// Gives one spelling to the text values that differ only in case, accents and white space.
+    /// The most frequent spelling stays.
+    Unify { column: String },
+    /// Removes the rows with a word for a total at the start of the text, for example `Total` or
+    /// `Subtotal North`. A sum counts the values of these rows two times.
+    RemoveTotals { column: String },
     /// Runs one SQL `SELECT` query on the rows (spec 11.14). The query reads the rows of the
     /// previous steps as the table `data`, and other datasets of the project with the names in
     /// `tables`. The query cannot read files.
@@ -156,6 +177,9 @@ pub const MAX_SQL_CHARS: usize = 20_000;
 
 /// The maximum number of columns that a split step makes.
 pub const MAX_SPLIT_PARTS: u32 = 20;
+
+/// The maximum number of positions in a step that removes rows.
+pub const MAX_REMOVED_ROWS: usize = 10_000;
 
 /// The maximum number of values in the list of a filter.
 pub const MAX_FILTER_VALUES: usize = 5_000;
@@ -407,6 +431,19 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
             Step::Limit { rows: 0 } | Step::Sample { rows: 0 } => {
                 return Err(invalid(format!("Step {number}: keep one or more rows.")));
             }
+            Step::RemoveRows { rows } if rows.is_empty() || rows.contains(&0) => {
+                return Err(invalid(format!(
+                    "Step {number}: enter one or more row numbers, from 1."
+                )));
+            }
+            Step::RemoveRows { rows } if rows.len() > MAX_REMOVED_ROWS => {
+                return Err(invalid(format!(
+                    "Step {number}: one step can remove a maximum of {MAX_REMOVED_ROWS} rows. Use a filter."
+                )));
+            }
+            Step::SkipRows { first: 0, last: 0 } => {
+                return Err(invalid(format!("Step {number}: remove one or more rows.")));
+            }
             Step::Filter { values, .. } if values.len() > MAX_FILTER_VALUES => {
                 return Err(invalid(format!(
                     "Step {number}: a filter list can have a maximum of {MAX_FILTER_VALUES} values."
@@ -431,6 +468,17 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
                 return Err(invalid(format!(
                     "Step {number}: add one or more key columns."
                 )));
+            }
+            Step::Join { steps, .. } if !steps.is_empty() => {
+                if steps
+                    .iter()
+                    .any(|s| matches!(s, Step::Join { .. } | Step::Union { .. } | Step::Sql { .. }))
+                {
+                    return Err(invalid(format!(
+                        "Step {number}: the steps of the other dataset cannot read a third dataset."
+                    )));
+                }
+                validate(steps)?;
             }
             Step::Sql { query, .. } if query.trim().is_empty() => {
                 return Err(invalid(format!("Step {number}: enter a SQL query.")));
@@ -498,7 +546,9 @@ mod tests {
                 {"op": "cast", "column": "a", "to": "Int64"},
                 {"op": "filter", "column": "a", "condition": "greater_or_equal", "value": "3"},
                 {"op": "filter", "column": "b", "condition": "is_null"},
-                {"op": "dedupe"}
+                {"op": "dedupe"},
+                {"op": "skip_rows", "last": 1},
+                {"op": "promote_header"}
             ]"#,
         )
         .unwrap();
@@ -510,6 +560,8 @@ mod tests {
             }
         );
         assert_eq!(steps[4], Step::Dedupe { columns: vec![] });
+        assert_eq!(steps[5], Step::SkipRows { first: 0, last: 1 });
+        assert_eq!(steps[6], Step::PromoteHeader);
         assert!(validate(&steps).is_ok());
 
         let fill: Step =
@@ -586,9 +638,27 @@ mod tests {
             how: JoinKind::Inner,
             on: vec![],
             prefix: None,
+            steps: vec![],
         };
         let err = validate(&[no_keys]).unwrap_err();
         assert_eq!(err.message(), "Step 1: add one or more key columns.");
+
+        let nested = Step::Join {
+            dataset_id: dataset,
+            version_id: None,
+            how: JoinKind::Inner,
+            on: vec![JoinKey {
+                left: "a".into(),
+                right: "a".into(),
+            }],
+            prefix: None,
+            steps: vec![union],
+        };
+        let err = validate(&[nested]).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Step 1: the steps of the other dataset cannot read a third dataset."
+        );
     }
 
     #[test]
@@ -609,6 +679,9 @@ mod tests {
         };
         assert!(validate(&[rename]).is_err());
         assert!(validate(&[Step::Select { columns: vec![] }]).is_err());
+        assert!(validate(&[Step::RemoveRows { rows: vec![] }]).is_err());
+        assert!(validate(&[Step::RemoveRows { rows: vec![2, 0] }]).is_err());
+        assert!(validate(&[Step::SkipRows { first: 0, last: 0 }]).is_err());
         let many = vec![Step::Dedupe { columns: vec![] }; MAX_STEPS + 1];
         assert!(validate(&many).is_err());
     }

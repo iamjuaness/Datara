@@ -50,6 +50,18 @@ export const job = {
   finished_at: null,
 };
 
+/** A clean file: one table with names and no other cells. A test can change it. */
+export const layout = {
+  rows: [
+    ["producto", "precio"],
+    ["Café", "1,5"],
+    ["Té", null],
+  ] as (string | null)[][],
+  row_count: 3,
+  tables: [{ first_row: 1, last_row: null as number | null, first_column: 1, last_column: null as number | null, header_rows: 1 }],
+  clean: true,
+};
+
 type Job = Omit<typeof job, "status" | "progress" | "message" | "error_code" | "result_ref"> & {
   status: string;
   progress: number | null;
@@ -142,7 +154,7 @@ type Args = {
   steps?: unknown[];
   path?: string;
   input?: Record<string, unknown>;
-  options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
+  options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null; area?: object | null };
 };
 
 export const analysis = {
@@ -180,6 +192,23 @@ export const model = {
     conclusion: "The importance is the loss of the score.",
   },
   created_at: "2026-12-20T10:00:00Z",
+};
+
+/** A plan with one correction that works and one column that does not exist. */
+export const aiPlan = {
+  summary: "Compare the products.",
+  cleaning: [
+    { table: "ventas", action: "trim", column: "producto", value: "", reason: "The spaces make other groups." },
+    { table: "ventas", action: "trim", column: "tienda", value: "", reason: "Same." },
+  ],
+  measures: [],
+  pages: [
+    {
+      name: "Products",
+      filters: ["producto"],
+      charts: [{ kind: "bar", title: "Price by product", table: "ventas", group: "producto", period: "none", second_group: "", value: "precio", summary: "sum", goal: "", reason: "Which product sells most?" }],
+    },
+  ],
 };
 
 function hasStep(args: Args, op: string): boolean {
@@ -233,6 +262,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return [plugin];
       case "import_list_sheets":
         return ["Notes", "Sales"];
+      case "import_layout":
+        return layout;
       case "import_preview":
         return {
           columns: [
@@ -309,6 +340,17 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
       case "ai_set_key":
         hasKey = true;
         return null;
+      case "ai_plan":
+        return aiPlan;
+      case "ai_conclude":
+        return {
+          findings: [
+            { title: "The two products are equal", text: "Each product has 1.5.", chart: 1 },
+            { title: "A big change", text: "The sales grew 80%.", chart: 1 },
+            { title: "A good year", text: "The sales are very good.", chart: 1 },
+          ],
+          next_steps: ["Compare the products each month."],
+        };
       case "ai_ask":
         return { answer: "North sells most.", sql: 'SELECT "producto", SUM("precio") AS total FROM data GROUP BY 1' };
       case "model_list":
@@ -349,6 +391,11 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return jobs[0];
       case "dataset_apply_recipe":
         jobs = [{ ...job, operation: "dataset.transform", label: "Transform ventas", status: "running", progress: 0.1, message: "Applying the recipe" }];
+        setTimeout(() => {
+          const done = { ...jobs[0], status: "completed", progress: 1, result_ref: dataset.id };
+          jobs = [done];
+          void emit("job:completed", done);
+        }, 0);
         return jobs[0];
     }
     },

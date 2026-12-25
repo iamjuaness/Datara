@@ -7,6 +7,8 @@ This page tells what Datara protects, how it does it, and what it does not do.
 | Feature | Data | Destination |
 | --- | --- | --- |
 | AI Analyst | The question, the column names and types, the row count and the profile statistics. The statistics can include frequent values and the smallest and largest values. Never the rows. | The provider that the user selects, only when the user asks a question: OpenRouter, the Anthropic API, or Ollama on the same computer |
+| AI plan of an analysis | The question, the column names and types, the row counts, the profile statistics, the quality issues, the measures and the relationships of all tables. The frequent values are only values that occur two or more times. Never the rows. | The provider that the user selects, only when the user selects **Make a plan** |
+| AI conclusions | The question, and the groups and the values of the charts of the plan. Never the rows. | The same provider, only when the user creates the dashboard with **Write the conclusions too** |
 | AI Analyst, list of models | No user data | OpenRouter, only when the user selects it and has a key |
 | First run of the Python Worker | No user data. It downloads Python, if the computer does not have it, and the locked packages. | GitHub and PyPI |
 

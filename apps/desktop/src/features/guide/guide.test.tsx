@@ -1,0 +1,158 @@
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { dataset, mockBackend, project } from "../../test/backend";
+import { renderApp } from "../../test/render-app";
+import type { Profile } from "../datasets/api";
+import { EMPTY_MODEL, type Table } from "../model/doc";
+import { emptyReport, newPage, reportSchema } from "../report/doc";
+import { addCharts, FINDINGS } from "../report/edit";
+import type { TableFacts } from "../report/quickReport";
+import { recommendCharts } from "./charts";
+import { corrections, stepsOf } from "./cleaning";
+import { respell } from "./ConnectStep";
+import { withFindings } from "./findings";
+
+// jsdom has no canvas.
+vi.mock("../report/EChart", () => ({ EChart: ({ label }: { label: string }) => <p>Chart of {label}</p>, chartImage: () => null }));
+
+type Column = [name: string, type: string, distinct: number, min: string | number, max: string | number];
+function make(rows: number, columns: Column[]): { table: Table; facts: TableFacts } {
+  return {
+    table: { id: "t", name: "store", columns: columns.map(([name, data_type]) => ({ name, data_type })) },
+    facts: { rows, columns: columns.map(([name, type, distinct, min, max]) => ({ dataset: "t", name, type, distinct, min, max })) },
+  };
+}
+const store = make(12_000, [
+  ["Order ID", "String", 12_000, "a", "z"],
+  ["Order Date", "Date", 1000, "2023-01-01", "2025-12-30"],
+  ["Region", "String", 4, "Coast", "West"],
+  ["Product", "String", 20, "Bag", "Tent"],
+  ["Discount", "Float64", 5, 0, 0.4],
+  ["Sales", "Float64", 9000, 1, 9600],
+]);
+const profile = (parts: Partial<Profile>): Profile => ({ row_count: 10, duplicate_rows: 0, columns: [], correlations: [], issues: [], ...parts });
+
+describe("the recommended corrections", () => {
+  const issue = { severity: "high", count: 2, message: "" } as const;
+
+  it("selects the safe corrections, in the order in which they must run", () => {
+    const list = corrections(
+      profile({
+        issues: [
+          { ...issue, kind: "nulls", column: "price" },
+          { ...issue, kind: "text_date", column: "day", hint: { type: "date", format: "%d/%m/%Y", other: "%m/%d/%Y" } },
+          { ...issue, kind: "totals", column: "city" },
+          { ...issue, kind: "variants", column: "city" },
+          { ...issue, kind: "whitespace", column: "city" },
+          { ...issue, kind: "nulls", column: "empty", count: 10 },
+        ],
+      }),
+    );
+    expect(list.map((c) => [c.issue.kind, c.recommended])).toEqual([
+      ["whitespace", true],
+      ["variants", true],
+      ["totals", true],
+      ["text_date", false],
+      ["nulls", false],
+      ["nulls", true],
+    ]);
+    // The user selects the second order of the date.
+    expect(stepsOf(list, (i) => (i === 3 ? 1 : list[i].recommended ? 0 : null)).map((s) => s.op)).toEqual(["trim", "unify", "remove_totals", "parse_date", "drop"]);
+  });
+
+  it("removes equal rows only if the table has a key", () => {
+    const equal = { ...issue, kind: "duplicate_rows", column: null } as const;
+    const column = { name: "order_id", data_type: "Int64", null_count: 0, distinct_count: 9, whitespace_count: 0, outlier_count: 0, min: "1", max: "9", numeric: null, top_values: [], histogram: [] };
+    expect(corrections(profile({ issues: [equal] }))[0].recommended).toBe(false);
+    expect(corrections(profile({ issues: [equal], columns: [column] }))[0]).toMatchObject({ recommended: true, steps: [{ op: "dedupe", columns: [] }] });
+  });
+});
+
+describe("the keys without a match", () => {
+  it("get the spelling of the other table", () => {
+    expect([...respell(["CALI", " bogota", "Quito"], ["Cali", "Bogotá"])]).toEqual([
+      ["CALI", "Cali"],
+      [" bogota", "Bogotá"],
+    ]);
+  });
+});
+
+describe("the recommended charts", () => {
+  it("answers questions about time, groups, distribution and relations", () => {
+    const correlations = [{ left: "Discount", right: "Sales", value: -0.62 }];
+    const list = recommendCharts(store.table, store.facts, profile({ correlations }), EMPTY_MODEL);
+    expect(list.map((r) => [r.visual.kind, r.question])).toEqual([
+      ["card", "What is the sum of Sales?"],
+      ["line", "How does Sales change in time?"],
+      ["bar", "Which Region has the most Sales?"],
+      ["bar", "Which Product has the most Sales?"],
+      ["donut", "What part of the Sales does each Region have?"],
+      ["area", "Does the change in time come from one Region?"],
+      ["histogram", "How are the values of Sales distributed?"],
+      ["boxplot", "Is Sales different for each Region?"],
+      ["scatter", "Do Discount and Sales change together?"],
+      ["column", "Which months of the year have more Sales?"],
+    ]);
+    expect(list.find((r) => r.visual.kind === "scatter")?.reason).toContain("-0.62");
+    expect(reportSchema.safeParse({ version: 1, pages: [{ ...newPage("a"), visuals: list.map((r) => r.visual) }] }).success).toBe(true);
+  });
+
+  it("makes a measure for a yes or no column, and does not change a measure of the user", () => {
+    const people = make(891, [
+      ["Survived", "Int64", 2, 0, 1],
+      ["Sex", "String", 2, "female", "male"],
+    ]);
+    const mine = { name: "Survived rate", dataset: "t", formula: "1" };
+    const [first] = recommendCharts(people.table, people.facts, null, { ...EMPTY_MODEL, measures: [mine] });
+    expect(first.measures).toMatchObject([{ name: "Survived rate 2", formula: "AVERAGE([Survived])" }]);
+    expect(first.visual.wells.values).toEqual([{ dataset: "t", column: "Survived rate 2", measure: true }]);
+  });
+
+  it("puts the charts on pages without covering another chart", () => {
+    const visuals = recommendCharts(store.table, store.facts, null, EMPTY_MODEL).map((r) => r.visual);
+    const doc = addCharts(emptyReport(), visuals);
+    expect(doc.pages.map((p) => p.name)).toEqual(["Charts", "Charts 2"]);
+    expect(doc.pages.flatMap((p) => p.visuals)).toHaveLength(visuals.length);
+    for (const page of doc.pages) {
+      for (const [i, a] of page.visuals.entries()) {
+        for (const b of page.visuals.slice(i + 1)) expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true);
+      }
+    }
+  });
+
+  it("writes a finding again in its place", () => {
+    const once = withFindings(emptyReport(), [{ title: "Sales by Region", text: "• old" }]);
+    const twice = withFindings(once, [{ title: "Sales by Region", text: "• new" }]);
+    expect(twice.pages.find((p) => p.name === FINDINGS)?.visuals.map((v) => v.text)).toEqual(["• new"]);
+  });
+});
+
+describe("the guide", () => {
+  afterEach(() => clearMocks());
+
+  it("finds the problems, applies the recommended corrections and adds charts", async () => {
+    const calls = mockBackend("C:\\data\\ventas.csv", [dataset]);
+    renderApp(`/projects/${project.id}`);
+    const steps = await screen.findByRole("navigation", { name: "Steps of the analysis" });
+    expect(await screen.findByRole("heading", { name: "Clean the data" })).toBeInTheDocument();
+    // The mock has one safe correction and one that the user must decide.
+    const trim = await screen.findByRole("checkbox", { name: /^producto: Remove the white space/ });
+    expect(trim).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /^precio: Fill the blanks/ })).not.toBeChecked();
+    expect(calls.filter((c) => c.cmd === "dataset_profile_run")).toHaveLength(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Apply 1 correction" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "dataset_apply_recipe")).toBe(true));
+    expect(calls.find((c) => c.cmd === "dataset_apply_recipe")?.args.steps).toContainEqual({ op: "trim", column: "producto" });
+
+    fireEvent.click(within(steps).getByRole("button", { name: /Explore/ }));
+    const add = await screen.findByRole("button", { name: /^Add to the report: What is the usual precio/ });
+    fireEvent.click(add);
+    expect(add).toBeDisabled();
+    await waitFor(() => expect(within(steps).getByText("1 visual in the report")).toBeInTheDocument());
+
+    fireEvent.click(within(steps).getByRole("button", { name: /Check/ }));
+    expect(await screen.findByText("1. Read the source")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Calculation of each chart" })).toBeInTheDocument();
+  });
+});

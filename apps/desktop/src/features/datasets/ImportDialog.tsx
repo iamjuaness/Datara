@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
-import { isDatabase, isText, isWorkbook, useImportDataset, usePreview, useSheets, type ImportOptions, type Preview } from "./api";
+import { isDatabase, isText, isWorkbook, useImportDataset, useLayout, usePreview, useSheets, type Area, type ImportOptions, type Preview } from "./api";
 import { typeName } from "./steps";
+import { TablePicker, type Tables } from "./TablePicker";
 
 /** The texts that mean "no value" in most public datasets. */
 const NULL_VALUES = ["NA", "N/A", "NaN", "nan", "null", "NULL", "None", "#N/A"];
@@ -12,7 +13,10 @@ const defaultOptions: ImportOptions = {
   decimalComma: false,
   nullValues: NULL_VALUES,
   sheetName: null,
+  area: null,
 };
+
+const WHOLE_FILE: Area = { first_row: 1, last_row: null, first_column: 1, last_column: null, header_rows: 1 };
 
 export type ImportDialogProps = {
   projectId: string;
@@ -34,13 +38,33 @@ export function ImportDialog({ projectId, path, onClose }: ImportDialogProps) {
 }
 
 function ImportForm({ projectId, path, onDone }: { projectId: string; path: string; onDone: () => void }) {
-  const [options, setOptions] = useState(defaultOptions);
+  const [options, setAllOptions] = useState(defaultOptions);
+  // `undefined` uses the tables that Datara found. `null` reads the whole file.
+  const [choice, setChoice] = useState<Tables | null | undefined>();
   const workbook = isWorkbook(path);
   const database = isDatabase(path);
   const sheets = useSheets(path);
-  const preview = usePreview(path, options);
+  const layout = useLayout(path, options);
+  const found = layout.data && {
+    list: (layout.data.tables.length > 0 ? layout.data.tables : [WHOLE_FILE]).map((area, index) => ({ area, on: index === 0 })),
+    active: 0,
+  };
+  const tables = choice === undefined ? (layout.data?.clean ? null : (found ?? null)) : choice;
+  const preview = usePreview(path, { ...options, area: tables?.list[tables.active].area ?? null }, !layout.isLoading);
   const importDataset = useImportDataset(projectId);
   const error = importDataset.error ?? sheets.error ?? preview.error;
+  const areas = tables ? tables.list.filter((t) => t.on).map((t) => t.area) : [null];
+
+  function setOptions(next: ImportOptions) {
+    // Another sheet or delimiter gives other cells.
+    if (next.sheetName !== options.sheetName || next.delimiter !== options.delimiter) setChoice(undefined);
+    setAllOptions(next);
+  }
+  async function importAll() {
+    // An import that fails keeps the dialog open with its message.
+    for (const area of areas) await importDataset.mutateAsync({ path, options: { ...options, area } });
+    onDone();
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -61,7 +85,7 @@ function ImportForm({ projectId, path, onDone }: { projectId: string; path: stri
               ))}
             </select>
           </label>
-          {workbook && (
+          {workbook && !tables && (
             <Checkbox
               label="First row is the header"
               checked={options.hasHeader}
@@ -70,7 +94,16 @@ function ImportForm({ projectId, path, onDone }: { projectId: string; path: stri
           )}
         </div>
       )}
-      {isText(path) && <CsvFields options={options} setOptions={setOptions} />}
+      {isText(path) && <CsvFields options={options} setOptions={setOptions} hasHeader={!tables} />}
+      {tables && layout.data ? (
+        <TablePicker layout={layout.data} tables={tables} onChange={setChoice} />
+      ) : (
+        found && (
+          <button type="button" className="self-start text-accent underline" onClick={() => setChoice(found)}>
+            Select the cells of the table
+          </button>
+        )
+      )}
 
       {preview.isPending && <p className="text-text-muted">Reading the file…</p>}
       {preview.data && <PreviewTable preview={preview.data} />}
@@ -85,17 +118,26 @@ function ImportForm({ projectId, path, onDone }: { projectId: string; path: stri
           <Button variant="secondary">Cancel</Button>
         </DialogClose>
         <Button
-          disabled={!preview.isSuccess || importDataset.isPending}
-          onClick={() => importDataset.mutate({ path, options }, { onSuccess: onDone })}
+          disabled={!preview.isSuccess || importDataset.isPending || areas.length === 0}
+          onClick={() => void importAll().catch(() => undefined)}
         >
-          {importDataset.isPending ? "Importing…" : "Import"}
+          {importDataset.isPending ? "Importing…" : areas.length > 1 ? `Import ${areas.length} tables` : "Import"}
         </Button>
       </div>
     </div>
   );
 }
 
-function CsvFields({ options, setOptions }: { options: ImportOptions; setOptions: (options: ImportOptions) => void }) {
+function CsvFields({
+  options,
+  setOptions,
+  hasHeader,
+}: {
+  options: ImportOptions;
+  setOptions: (options: ImportOptions) => void;
+  /** Shows the header option. A selected table has its own rows with names. */
+  hasHeader: boolean;
+}) {
   const [nullText, setNullText] = useState(options.nullValues.join(", "));
   return (
     <>
@@ -118,11 +160,13 @@ function CsvFields({ options, setOptions }: { options: ImportOptions; setOptions
         />
       </div>
       <div className="flex gap-6">
-        <Checkbox
-          label="First row is the header"
-          checked={options.hasHeader}
-          onChange={(hasHeader) => setOptions({ ...options, hasHeader })}
-        />
+        {hasHeader && (
+          <Checkbox
+            label="First row is the header"
+            checked={options.hasHeader}
+            onChange={(hasHeader) => setOptions({ ...options, hasHeader })}
+          />
+        )}
         <Checkbox
           label="Decimal comma (1,5)"
           checked={options.decimalComma}

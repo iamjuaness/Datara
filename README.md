@@ -13,6 +13,8 @@ Status: beta of version 1.0. All stages of `docs/specifications/functional-techn
 - Connect tables in a model. Write measures with DAX or Excel formulas.
 - Make a quick report with goals, or drag fields to a page. Export HTML, PDF or images.
 - Run statistics tests, forecasts, models and opportunity discovery.
+- Follow the guide from a question to a verified report. Datara finds the tables in a disordered file, and it recommends the corrections and the charts.
+- Let an AI model propose the complete analysis. Datara runs each item on your data, and you approve it.
 - Ask the AI Analyst. Use a free OpenRouter model, a local Ollama model, or your own Anthropic API key. The AI Analyst is optional.
 
 The installer includes `uv`, which prepares Python for the statistics and the models. The first test downloads Python and its packages one time. No part of Datara needs a paid service. All data stays on your computer. Read `docs/security/README.md` for the one exception, the AI Analyst.

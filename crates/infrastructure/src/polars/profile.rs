@@ -4,8 +4,8 @@ use std::path::Path;
 
 use datara_domain::dataset::DatasetProfile;
 use datara_domain::dataset::profile::{
-    ColumnProfile, Correlation, HISTOGRAM_BINS, HistogramBin, MAX_CORRELATION_COLUMNS,
-    NumericStats, TOP_VALUES, ValueCount,
+    ColumnProfile, Correlation, HISTOGRAM_BINS, HistogramBin, MAX_CATEGORIES,
+    MAX_CORRELATION_COLUMNS, NumericStats, TOP_VALUES, ValueCount,
 };
 use datara_domain::error::DomainError;
 use polars::prelude::*;
@@ -105,6 +105,7 @@ fn column(frame: &LazyFrame, name: &PlSmallStr, dtype: &DataType) -> PolarsResul
     if matches!(dtype, DataType::String) {
         let padded = value().str().contains(lit(r"^\s|\s$"), true);
         exprs.push(value().filter(padded).count().alias("whitespace"));
+        exprs.push(detect::is_total(value()).sum().alias("totals"));
     }
     if numeric {
         let quartile = |q: f64| finite().quantile(lit(q), QuantileMethod::Linear);
@@ -160,13 +161,28 @@ fn column(frame: &LazyFrame, name: &PlSmallStr, dtype: &DataType) -> PolarsResul
         (None, vec![])
     };
 
+    let distinct_count = count(&stats, "distinct")?;
+    let categories = matches!(dtype, DataType::String) && distinct_count <= MAX_CATEGORIES;
+    let variant_count = if categories {
+        let spellings = detect::spelling(value()).drop_nulls().n_unique();
+        let df = frame
+            .clone()
+            .select([spellings.alias("spellings")])
+            .collect()?;
+        distinct_count.saturating_sub(count(&df, "spellings")?)
+    } else {
+        0
+    };
+
     Ok(ColumnProfile {
         name: name.to_string(),
         data_type: type_name(dtype),
         null_count: count(&stats, "nulls")?,
         whitespace_count: optional_count(&stats, "whitespace")?,
         outlier_count: optional_count(&stats, "outliers")?,
-        distinct_count: count(&stats, "distinct")?,
+        variant_count,
+        total_count: optional_count(&stats, "totals")?,
+        distinct_count,
         min: text("min")?,
         max: text("max")?,
         numeric: numeric_stats,
@@ -304,6 +320,19 @@ mod tests {
             .finish(&mut df)
             .unwrap();
         path
+    }
+
+    #[test]
+    fn different_spellings_and_totals_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let df = df!("city" => [
+            Some("Bogotá"), Some("bogota"), Some(" BOGOTÁ"), Some("Cali"), Some("Totalgaz"),
+            Some("Total"), Some("Subtotal: Cali"), None,
+        ])
+        .unwrap();
+        let profile = profile(&write(&dir, df), 10).unwrap();
+        assert_eq!(profile.columns[0].variant_count, 2);
+        assert_eq!(profile.columns[0].total_count, 2);
     }
 
     #[test]

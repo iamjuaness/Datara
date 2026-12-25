@@ -1,10 +1,12 @@
 import type { Format } from "../model/doc";
-import type { Field } from "./doc";
+import type { DatePart, Field } from "./doc";
 import { fieldLabel } from "./fields";
 import { formatGroup, formatNumber } from "./format";
 import { trend } from "./chartOption";
 import type { Cell } from "./query";
 
+/** The parts of a date that start again. The first and the last one are not the start and the end of a trend. */
+const CYCLES: DatePart[] = ["monthName", "weekday", "hour"];
 const PERCENT: Format = { style: "percent", decimals: null, symbol: "", short: false };
 
 /**
@@ -29,7 +31,7 @@ export function narrative(rows: Cell[][], group: Field | undefined, value: Field
 
   const share = adds && total > 0 ? ` (${formatNumber(best.value / total, PERCENT)} of the total)` : "";
   result.push(`${label(best.name)} has the highest value: ${text(best.value)}${share}. ${label(worst.name)} has the lowest: ${text(worst.value)}.`);
-  if (ordered) {
+  if (ordered && group.part !== undefined && !CYCLES.includes(group.part)) {
     const [first, last, before] = [list[0], list[list.length - 1], list[list.length - 2]];
     const change = (from: number, to: number) => (from === 0 ? null : (to - from) / Math.abs(from));
     const all = change(first.value, last.value);
@@ -45,7 +47,7 @@ export function narrative(rows: Cell[][], group: Field | undefined, value: Field
       const slope = line.slope / Math.abs(mean);
       result.push(Math.abs(slope) < 0.01 ? "The trend is flat." : `The trend is ${slope > 0 ? "up" : "down"}: about ${text(Math.abs(line.slope))} for each period.`);
     }
-  } else if (adds && total > 0 && list.length >= 5) {
+  } else if (!ordered && adds && total > 0 && list.length >= 5) {
     const sorted = [...list].sort((a, b) => b.value - a.value);
     let [sum, count] = [0, 0];
     while (sum < total * 0.8 && count < sorted.length) sum += sorted[count++].value;

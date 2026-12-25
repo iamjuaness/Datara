@@ -20,6 +20,22 @@ const previewSchema = z.object({
   rows: z.array(z.array(z.string().nullable())),
 });
 
+/** One table inside a sheet or a text file. Rows and columns start at 1. `null` goes to the end of the file. */
+const areaSchema = z.object({
+  first_row: z.number(),
+  last_row: z.number().nullable(),
+  first_column: z.number(),
+  last_column: z.number().nullable(),
+  header_rows: z.number(),
+});
+
+const layoutSchema = z.object({
+  rows: z.array(z.array(z.string().nullable())),
+  row_count: z.number(),
+  tables: z.array(areaSchema),
+  clean: z.boolean(),
+});
+
 const datasetDetailSchema = datasetSchema.extend({
   version_number: z.number(),
   content_hash: z.string(),
@@ -102,6 +118,10 @@ export const stepSchema = z.discriminatedUnion("op", [
     how: z.enum(["inner", "left"]),
     on: z.array(z.object({ left: z.string(), right: z.string() })),
     prefix: z.string().nullable().optional(),
+    /** The steps that change the other dataset before the join. */
+    get steps(): z.ZodOptional<z.ZodArray<typeof stepSchema>> {
+      return z.array(stepSchema).optional();
+    },
   }),
   z.object({ op: z.literal("union"), dataset_id: z.string(), version_id: z.string().nullable().optional() }),
   z.object({
@@ -119,6 +139,11 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("unpivot"), columns: z.array(z.string()), name: z.string(), value: z.string() }),
   z.object({ op: z.literal("add_index"), name: z.string() }),
   z.object({ op: z.literal("limit"), rows: z.number() }),
+  z.object({ op: z.literal("remove_rows"), rows: z.array(z.number()) }),
+  z.object({ op: z.literal("skip_rows"), first: z.number(), last: z.number() }),
+  z.object({ op: z.literal("promote_header") }),
+  z.object({ op: z.literal("unify"), column: z.string() }),
+  z.object({ op: z.literal("remove_totals"), column: z.string() }),
   z.object({ op: z.literal("sample"), rows: z.number() }),
   z.object({
     op: z.literal("sql"),
@@ -174,7 +199,7 @@ const columnProfileSchema = z.object({
 
 // Keep in sync with crates/domain/src/dataset/quality.rs.
 const issueSchema = z.object({
-  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers", "text_date", "text_number"]),
+  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers", "variants", "totals", "text_date", "text_number"]),
   severity: z.enum(["low", "medium", "high"]),
   column: z.string().nullable(),
   count: z.number(),
@@ -194,6 +219,8 @@ export type ColumnProfile = z.infer<typeof columnProfileSchema>;
 export type Profile = z.infer<typeof profileSchema>;
 export type QualityIssue = z.infer<typeof issueSchema>;
 export type Step = z.infer<typeof stepSchema>;
+export type Area = z.infer<typeof areaSchema>;
+export type Layout = z.infer<typeof layoutSchema>;
 export type Version = z.infer<typeof versionSchema>;
 export type Dataset = z.infer<typeof datasetSchema>;
 export type DatasetPageData = z.infer<typeof pageSchema>;
@@ -223,6 +250,8 @@ export type ImportOptions = {
   nullValues: string[];
   /** An Excel sheet or a SQLite table. `null` reads the first one. */
   sheetName: string | null;
+  /** CSV and Excel: the table to read. `null` reads the whole sheet or file. */
+  area: Area | null;
 };
 
 /** `true` for XLSX and XLS files. */
@@ -270,14 +299,17 @@ export function useDatasetPage(datasetId: string, page: PageRequest) {
   });
 }
 
-/** The versions of a dataset, newest first. The first version is the current version. */
-export function useVersions(datasetId: string, enabled = true) {
-  return useQuery({
-    enabled,
+export function versionsQuery(datasetId: string) {
+  return {
     queryKey: ["datasets", datasetId, "versions"],
     queryFn: () => invokeCommand("dataset_versions", z.array(versionSchema), { datasetId }),
     retry: false,
-  });
+  };
+}
+
+/** The versions of a dataset, newest first. The first version is the current version. */
+export function useVersions(datasetId: string, enabled = true) {
+  return useQuery({ ...versionsQuery(datasetId), enabled });
 }
 
 /** Starts a job that reads the source file again and applies the recipe again (spec 11.18). */
@@ -327,12 +359,16 @@ export function useApplyRecipe(projectId: string) {
 
 /** The saved profile of a version, or `null` if no job made it. A `null` version is the current version. */
 export function useProfile(datasetId: string, versionId: string | null) {
-  return useQuery({
+  return useQuery(profileQuery(datasetId, versionId));
+}
+
+export function profileQuery(datasetId: string, versionId: string | null) {
+  return {
     // The job events invalidate ["datasets"], so a completed profile job shows here.
     queryKey: ["datasets", datasetId, "profile", versionId],
     queryFn: () => invokeCommand("dataset_profile", profileSchema.nullable(), { datasetId, versionId }),
     retry: false,
-  });
+  };
 }
 
 /** Starts a job that computes and saves the profile of a version. */
@@ -377,8 +413,19 @@ export function useSheets(path: string) {
   });
 }
 
-export function usePreview(path: string, options: ImportOptions) {
+/** The first cells of a workbook or of a text file as they are, and the tables that Datara found (spec 11.21). */
+export function useLayout(path: string, options: ImportOptions) {
   return useQuery({
+    queryKey: ["import-layout", path, options],
+    queryFn: () => invokeCommand("import_layout", layoutSchema, { path, options: toArgs(options) }),
+    enabled: isWorkbook(path) || isText(path),
+    retry: false,
+  });
+}
+
+export function usePreview(path: string, options: ImportOptions, enabled: boolean) {
+  return useQuery({
+    enabled,
     queryKey: ["import-preview", path, options],
     queryFn: () => invokeCommand("import_preview", previewSchema, { path, options: toArgs(options) }),
     placeholderData: keepPreviousData,

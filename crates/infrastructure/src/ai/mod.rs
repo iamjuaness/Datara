@@ -2,21 +2,21 @@
 //! [`chat`], and the API keys in the credential store of the operating system.
 
 mod chat;
+mod prompts;
 
 use anthropic::Client;
 use anthropic::types::beta::messages::{BetaFallbacksParam, BetaMessageParam, MessageCreateParams};
-use datara_domain::ai::{AiAnalyst, AiAnswer, AiModel, Provider, SecretStore};
+use datara_domain::ai::{
+    AiAnalyst, AiAnswer, AiConclusions, AiModel, AiPlan, Provider, SecretStore,
+};
 use datara_domain::error::{DomainError, ErrorCode};
+use schemars::JsonSchema;
+use schemars::generate::SchemaSettings;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
-/// The instructions of the analyst. It is fixed text, so the API can cache it.
-const SYSTEM: &str = "You are a data analyst in Datara, a desktop app. The user asks a question about one dataset. \
-You receive a summary of the dataset: the columns with their types, and statistics if the user made a profile. You do not receive the rows. \
-Answer in the language of the question, in a few short sentences. \
-If the answer needs the rows, write one SQL SELECT query that gets it. The app runs the query at once and shows its result below your answer. \
-In that case, say what the result shows and how to read it. Do not invent its numbers. \
-The app uses Polars SQL on one table named `data`. Use only the columns in the summary, with double quotes around each column name. \
-Do not read files and do not use other tables.";
+use chat::{Task, reply_schema};
 
 /// The beta that lets the API run a refused request again on another model.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
@@ -94,21 +94,90 @@ impl AiAnalyst for Analysts {
         question: &str,
     ) -> Result<AiAnswer, DomainError> {
         let text = format!("<dataset>\n{context}\n</dataset>\n\n{question}");
-        let reply = match provider {
-            Provider::OpenRouter => self.chat.ask_openrouter(key, model, &text).await?,
-            Provider::Ollama => self.chat.ask_ollama(model, &text).await?,
-            Provider::Anthropic => ask_claude(key, model, text).await?,
-        };
+        let reply: Reply = self.run(provider, key, model, self::question(text)).await?;
         Ok(reply.into())
+    }
+
+    async fn plan(
+        &self,
+        provider: Provider,
+        key: &str,
+        model: &str,
+        context: &str,
+        goal: &str,
+    ) -> Result<AiPlan, DomainError> {
+        let task = Task {
+            system: prompts::PLAN,
+            format: prompts::JSON,
+            schema: schema_of::<AiPlan>(),
+            text: format!("<project>\n{context}\n</project>\n\n<goal>\n{goal}\n</goal>"),
+        };
+        self.run(provider, key, model, task).await
+    }
+
+    async fn conclude(
+        &self,
+        provider: Provider,
+        key: &str,
+        model: &str,
+        results: &str,
+        goal: &str,
+    ) -> Result<AiConclusions, DomainError> {
+        let task = Task {
+            system: prompts::CONCLUDE,
+            format: prompts::JSON,
+            schema: schema_of::<AiConclusions>(),
+            text: format!("<results>\n{results}\n</results>\n\n<goal>\n{goal}\n</goal>"),
+        };
+        self.run(provider, key, model, task).await
     }
 }
 
+impl Analysts {
+    async fn run<T: DeserializeOwned + JsonSchema + Send + Sync + 'static>(
+        &self,
+        provider: Provider,
+        key: &str,
+        model: &str,
+        task: Task<'_>,
+    ) -> Result<T, DomainError> {
+        match provider {
+            Provider::OpenRouter => self.chat.ask_openrouter(key, model, &task).await,
+            Provider::Ollama => self.chat.ask_ollama(model, &task).await,
+            Provider::Anthropic => ask_claude(key, model, task).await,
+        }
+    }
+}
+
+/// The task for a question about one dataset.
+fn question(text: String) -> Task<'static> {
+    Task {
+        system: prompts::QUESTION,
+        format: prompts::QUESTION_JSON,
+        schema: reply_schema(),
+        text,
+    }
+}
+
+/// The JSON schema of a type in one piece. Some servers cannot read references.
+fn schema_of<T: JsonSchema>() -> Value {
+    SchemaSettings::draft2020_12()
+        .with(|s| s.inline_subschemas = true)
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .to_value()
+}
+
 /// Asks Claude through the Anthropic Messages API.
-async fn ask_claude(key: &str, model: &str, text: String) -> Result<Reply, DomainError> {
+async fn ask_claude<T: DeserializeOwned + JsonSchema + Send + Sync + 'static>(
+    key: &str,
+    model: &str,
+    task: Task<'_>,
+) -> Result<T, DomainError> {
     let client = Client::new(key)
         .map_err(|_| DomainError::new(ErrorCode::AiProviderError, "The API key is not valid."))?;
-    let mut params =
-        MessageCreateParams::new(model, [BetaMessageParam::user(text)], 16_000).system(SYSTEM);
+    let mut params = MessageCreateParams::new(model, [BetaMessageParam::user(task.text)], 16_000)
+        .system(task.system);
     // Claude Haiku 5.5 has no server-side fallback.
     if !model.starts_with("claude-haiku") {
         params = params
@@ -118,7 +187,7 @@ async fn ask_claude(key: &str, model: &str, text: String) -> Result<Reply, Domai
     let reply = client
         .beta()
         .messages()
-        .parse::<Reply>(params)
+        .parse::<T>(params)
         .await
         .map_err(|error| {
             tracing::warn!(status = ?error.status(), "the AI request failed");
@@ -197,6 +266,34 @@ fn store_error(error: keyring::Error) -> DomainError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_schema_of_a_plan_is_strict() {
+        fn check(schema: &Value, objects: &mut usize) {
+            match schema {
+                Value::Object(map) => {
+                    assert!(
+                        !map.contains_key("$ref") && !map.contains_key("oneOf"),
+                        "{schema}"
+                    );
+                    if let Some(properties) = map.get("properties").and_then(Value::as_object) {
+                        // A strict schema refuses other fields and needs all of its fields.
+                        assert_eq!(map["additionalProperties"], false, "{schema}");
+                        assert_eq!(map["required"].as_array().unwrap().len(), properties.len());
+                        *objects += 1;
+                    }
+                    map.values().for_each(|v| check(v, objects));
+                }
+                Value::Array(list) => list.iter().for_each(|v| check(v, objects)),
+                _ => {}
+            }
+        }
+        let mut objects = 0;
+        check(&schema_of::<AiPlan>(), &mut objects);
+        assert_eq!(objects, 5);
+        check(&schema_of::<AiConclusions>(), &mut objects);
+        assert_eq!(objects, 7);
+    }
 
     #[test]
     fn a_query_loses_the_marks_around_it() {

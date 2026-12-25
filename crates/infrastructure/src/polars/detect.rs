@@ -37,6 +37,31 @@ const TIME_FORMATS: [&str; 6] = [
     " %I:%M %p",
 ];
 
+/// The start of a text that names a total, for example `Total`, `Subtotal North` or `Gran total:`.
+const TOTAL: &str = r"(?i)^\s*(grand |gran |sub-?)?(total|totals|totales)\b";
+
+/// Tells if a text names a total. A null value gives `false`.
+pub(super) fn is_total(text: Expr) -> Expr {
+    text.str().contains(lit(TOTAL), true).fill_null(lit(false))
+}
+
+/// The text without the differences that are not a different category: case, accents and white space.
+pub(super) fn spelling(text: Expr) -> Expr {
+    let clean = text.str().to_lowercase().str().strip_chars(lit(NULL));
+    [
+        (r"\s+", " "),
+        ("[áàâä]", "a"),
+        ("[éèêë]", "e"),
+        ("[íìîï]", "i"),
+        ("[óòôö]", "o"),
+        ("[úùûü]", "u"),
+    ]
+    .into_iter()
+    .fold(clean, |text, (pattern, new)| {
+        text.str().replace_all(lit(pattern), lit(new), false)
+    })
+}
+
 /// Reads text as dates. A format with hours makes a `Datetime`. A value that does not fit is null.
 pub(super) fn parse_date(text: Expr, format: &str) -> Expr {
     let options = StrptimeOptions {
@@ -201,7 +226,7 @@ fn sure_number(
 /// Changes the text columns that hold dates or numbers to date and number columns. A column stays
 /// text if one value does not fit, or if the text has two readings: the day and the month can
 /// change places, or a separator can be for the thousands or for the decimals (spec 11.5).
-pub(super) fn convert_text(df: DataFrame, decimal_comma: bool) -> PolarsResult<DataFrame> {
+pub(crate) fn convert_text(df: DataFrame, decimal_comma: bool) -> PolarsResult<DataFrame> {
     let mut changes = Vec::new();
     for column in df.columns() {
         if column.dtype() != &DataType::String {

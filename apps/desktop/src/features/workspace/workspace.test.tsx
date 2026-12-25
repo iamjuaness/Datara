@@ -1,7 +1,7 @@
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { dataset, job, mockBackend, project } from "../../test/backend";
+import { dataset, job, layout, mockBackend, project } from "../../test/backend";
 import { renderApp } from "../../test/render-app";
 import { parseRows, rowsQuery } from "./paste";
 
@@ -42,6 +42,48 @@ describe("the import", () => {
     expect(calls.find((c) => c.cmd === "import_dataset")?.args.options?.sheetName).toBe("Sales");
   });
 
+  it("shows the tables of a file with titles and totals, and imports the selected tables", async () => {
+    const clean = { ...layout };
+    Object.assign(layout, {
+      rows: [["Report", null], [null, null], ["producto", "precio"], ["Café", "1,5"], ["Total", "1,5"]],
+      row_count: 5,
+      tables: [
+        { first_row: 3, last_row: 4, first_column: 1, last_column: null, header_rows: 1 },
+        { first_row: 1, last_row: 1, first_column: 1, last_column: 1, header_rows: 0 },
+      ],
+      clean: false,
+    });
+    const calls = mockBackend();
+    const lastArea = (cmd: string) => calls.filter((c) => c.cmd === cmd).pop()?.args.options?.area;
+    try {
+      renderApp(`/projects/${project.id}/data`);
+      fireEvent.click(await screen.findByRole("button", { name: "Get data" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Import file" }));
+      expect(await dialog.findByText(/Datara found 2 tables/)).toHaveTextContent("leaves out 3 rows");
+      await waitFor(() => expect(lastArea("import_preview")).toMatchObject({ first_row: 3, last_row: 4 }));
+
+      // The mouse and the fields change the limits.
+      const file = within(dialog.getByRole("region", { name: "Tables in the file" }));
+      const cell = file.getByRole("cell", { name: "Total" });
+      fireEvent.mouseDown(file.getByRole("cell", { name: "Café" }));
+      fireEvent.mouseEnter(cell);
+      fireEvent.mouseUp(cell);
+      await waitFor(() => expect(lastArea("import_preview")).toMatchObject({ first_row: 4, last_row: null, last_column: 1 }));
+      fireEvent.change(dialog.getByLabelText("First row"), { target: { value: "3" } });
+      fireEvent.change(dialog.getByLabelText("Last column"), { target: { value: "" } });
+
+      fireEvent.click(dialog.getByRole("checkbox", { name: "Import table 2" }));
+      await waitFor(() => expect(dialog.getByRole("button", { name: "Import 2 tables" })).toBeEnabled());
+      fireEvent.click(dialog.getByRole("button", { name: "Import 2 tables" }));
+      await waitFor(() => expect(calls.filter((c) => c.cmd === "import_dataset")).toHaveLength(2));
+      const areas = calls.filter((c) => c.cmd === "import_dataset").map((c) => c.args.options?.area);
+      expect(areas[0]).toEqual({ first_row: 3, last_row: null, first_column: 1, last_column: null, header_rows: 1 });
+      expect(areas[1]).toMatchObject({ first_row: 1, header_rows: 0 });
+    } finally {
+      Object.assign(layout, clean);
+    }
+  });
+
   it("selects a table of a SQLite database and offers the file types of the plugins", async () => {
     const calls = mockBackend("C:\\data\\shop.db");
     renderApp(`/projects/${project.id}/data`);
@@ -71,7 +113,7 @@ describe("the status bar", () => {
   it("shows a running job with its progress and cancels it", async () => {
     const running = { ...job, status: "running", progress: 0.4, message: "Converting to Parquet" };
     const calls = mockBackend(undefined, [dataset], [running]);
-    renderApp(`/projects/${project.id}`);
+    renderApp(`/projects/${project.id}/report`);
     fireEvent.click(await screen.findByRole("button", { name: "Import ventas.csv" }));
     const row = await screen.findByRole("listitem", { name: "Import ventas.csv" });
     expect(within(row).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");

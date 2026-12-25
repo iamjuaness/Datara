@@ -8,6 +8,32 @@ use serde::{Deserialize, Serialize};
 use crate::dataset::transform::Step;
 use crate::error::DomainError;
 
+/// The part of a sheet or of a text file that holds one table (spec 11.21). Rows and columns start
+/// at 1, like the row numbers of Excel. Without a last row or a last column, the table goes to the
+/// end of the file. Then a refresh also finds the new rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Area {
+    pub first_row: u32,
+    pub last_row: Option<u32>,
+    pub first_column: u32,
+    pub last_column: Option<u32>,
+    /// The rows at the top that hold the column names. 0 if the table has no names.
+    pub header_rows: u32,
+}
+
+/// The cells of a file before Datara reads them as a table, and the tables that Datara found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    /// The text of the first rows, from row 1 and column 1.
+    pub rows: Vec<Vec<Option<String>>>,
+    /// The number of rows that Datara examined.
+    pub row_count: u32,
+    /// The tables, the largest first.
+    pub tables: Vec<Area>,
+    /// `true` if the file is one table with names and no other cells.
+    pub clean: bool,
+}
+
 /// The options to read a delimited text file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CsvOptions {
@@ -18,6 +44,9 @@ pub struct CsvOptions {
     pub decimal_comma: bool,
     /// Text values to read as null in all columns. An empty field is always null.
     pub null_values: Vec<String>,
+    /// The table to read. `None` reads the whole file, and `has_header` tells if it has names.
+    #[serde(default)]
+    pub area: Option<Area>,
 }
 
 impl Default for CsvOptions {
@@ -27,6 +56,7 @@ impl Default for CsvOptions {
             has_header: true,
             decimal_comma: false,
             null_values: Vec::new(),
+            area: None,
         }
     }
 }
@@ -59,6 +89,9 @@ pub struct ImportSummary {
 pub struct ExcelOptions {
     pub sheet: String,
     pub has_header: bool,
+    /// The table to read. `None` reads all used cells, and `has_header` tells if they have names.
+    #[serde(default)]
+    pub area: Option<Area>,
 }
 
 /// The options for one file format. The source of a dataset keeps them, so a refresh reads the
@@ -104,6 +137,15 @@ pub trait TabularReader: Send + Sync {
         &self,
         path: &Path,
     ) -> impl Future<Output = Result<Option<u8>, DomainError>> + Send;
+
+    /// Reads the first `max_rows` rows of a sheet or of a text file as they are, and finds the
+    /// tables between the titles, the notes and the totals. Other formats have no layout.
+    fn layout(
+        &self,
+        path: &Path,
+        options: &ReadOptions,
+        max_rows: usize,
+    ) -> impl Future<Output = Result<Layout, DomainError>> + Send;
 
     /// Reads the first `max_rows` data rows of a file.
     fn preview(

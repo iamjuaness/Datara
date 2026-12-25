@@ -10,6 +10,13 @@ use datara_shared::ids::DatasetVersionId;
 use polars::prelude::*;
 
 use super::detect;
+use super::formula::Related;
+
+/// The temporary column with the position of each row.
+const ROW: &str = "__datara_row";
+/// The temporary columns of the step that gives one spelling to the values.
+const SPELLING: &str = "__datara_spelling";
+const COUNT: &str = "__datara_count";
 
 /// Adds the steps to the plan, in order. It checks each column name against the schema
 /// that the previous steps make.
@@ -18,6 +25,7 @@ pub(super) fn apply(
     steps: &[Step],
     inputs: &StepInputs,
 ) -> Result<LazyFrame, DomainError> {
+    let mut related: Vec<Related> = Vec::new();
     for (index, step) in steps.iter().enumerate() {
         let invalid = |message: String| {
             DomainError::new(
@@ -178,6 +186,7 @@ pub(super) fn apply(
                 for name in by {
                     dtype(name)?;
                 }
+                related.retain(|r| schema.contains(&r.key));
                 let mut names = by.clone();
                 let mut results = Vec::with_capacity(aggregations.len());
                 for aggregation in aggregations {
@@ -194,8 +203,15 @@ pub(super) fn apply(
                                 .find(|m| &m.name == measure)
                                 .map(|m| m.formula.as_str())
                                 .unwrap_or_default();
-                            super::formula::measure(formula, &schema, measures, by, &mut totals)
-                                .map_err(|e| invalid(format!("the measure `{measure}`: {e}")))?
+                            super::formula::measure(
+                                formula,
+                                &schema,
+                                &related,
+                                measures,
+                                by,
+                                &mut totals,
+                            )
+                            .map_err(|e| invalid(format!("the measure `{measure}`: {e}")))?
                         }
                         (function, Some(column)) => {
                             let column_type = dtype(column)?;
@@ -256,9 +272,10 @@ pub(super) fn apply(
                 how,
                 on,
                 prefix,
+                steps,
                 ..
             } => {
-                let mut other = input(*version_id, inputs)?;
+                let mut other = apply(input(*version_id, inputs)?, steps, &StepInputs::new())?;
                 let other_schema = other.collect_schema().map_err(|e| {
                     DomainError::new(
                         ErrorCode::StorageError,
@@ -295,6 +312,12 @@ pub(super) fn apply(
                         columns.push(col(name.clone()).alias(new_name));
                     }
                     other = other.select(columns);
+                }
+                if let ([key], Some(prefix)) = (on.as_slice(), prefix) {
+                    related.push(Related {
+                        prefix: prefix.clone(),
+                        key: format!("{prefix}{}", key.right),
+                    });
                 }
                 let left_on: Vec<Expr> = on.iter().map(|k| col(k.left.as_str())).collect();
                 let right_on: Vec<Expr> = on.iter().map(|k| col(k.right.as_str())).collect();
@@ -516,12 +539,70 @@ pub(super) fn apply(
             }
             Step::Limit { rows } => frame.limit(*rows),
             Step::Sample { rows } => {
-                const INDEX: &str = "__datara_row";
                 let distance = (len() + lit(*rows - 1)).floor_div(lit(*rows));
                 frame
-                    .with_row_index(INDEX, None)
-                    .filter((col(INDEX) % distance).eq(lit(0)))
-                    .drop(by_name([INDEX], true, false))
+                    .with_row_index(ROW, None)
+                    .filter((col(ROW) % distance).eq(lit(0)))
+                    .drop(by_name([ROW], true, false))
+            }
+            Step::RemoveRows { rows } => {
+                let positions: Vec<u32> = rows.iter().map(|r| r.saturating_sub(1)).collect();
+                let positions = lit(Series::new(PlSmallStr::EMPTY, positions)).implode(true);
+                frame
+                    .with_row_index(ROW, None)
+                    .filter(col(ROW).is_in(positions, false).not())
+                    .drop(by_name([ROW], true, false))
+            }
+            Step::SkipRows { first, last } => {
+                let row = || col(ROW).cast(DataType::Int64);
+                let end = len().cast(DataType::Int64) - lit(i64::from(*last));
+                frame
+                    .with_row_index(ROW, None)
+                    .filter(row().gt_eq(lit(i64::from(*first))).and(row().lt(end)))
+                    .drop(by_name([ROW], true, false))
+            }
+            Step::PromoteHeader => {
+                let read_error = |e: PolarsError| {
+                    invalid("the first row could not be read.".to_owned())
+                        .with_detail(e.to_string())
+                };
+                let first = frame.clone().limit(1).collect().map_err(read_error)?;
+                if first.height() == 0 {
+                    return Err(invalid("the table has no rows.".to_owned()));
+                }
+                let header = super::rows(&first).map_err(read_error)?;
+                let names = crate::layout::names(&header, first.width());
+                frame.slice(1, IdxSize::MAX).select(
+                    schema
+                        .iter_names()
+                        .zip(names)
+                        .map(|(old, new)| col(old.clone()).alias(new))
+                        .collect::<Vec<_>>(),
+                )
+            }
+            Step::Unify { column } => {
+                text(column)?;
+                let cell = || col(column.as_str());
+                let largest =
+                    SortMultipleOptions::default().with_order_descending_multi([true, false]);
+                let group = |value: Expr, by: Vec<Expr>| {
+                    value.over(by).map_err(|e| {
+                        invalid(format!("the column `{column}` could not be read."))
+                            .with_detail(e.to_string())
+                    })
+                };
+                let count = group(len(), vec![col(SPELLING), cell()])?;
+                let first = cell().sort_by([col(COUNT), cell()], largest).first();
+                let first = group(first, vec![col(SPELLING)])?;
+                frame
+                    .with_column(detect::spelling(cell()).alias(SPELLING))
+                    .with_column(count.alias(COUNT))
+                    .with_column(first.alias(column.as_str()))
+                    .drop(by_name([SPELLING, COUNT], true, false))
+            }
+            Step::RemoveTotals { column } => {
+                text(column)?;
+                frame.filter(detect::is_total(col(column.as_str())).not())
             }
             Step::Sql { query, tables } => {
                 let mut others = Vec::with_capacity(tables.len());
@@ -904,6 +985,47 @@ mod tests {
     }
 
     #[test]
+    fn cleaning_steps_unify_the_spelling_and_remove_totals() {
+        let df = df!(
+            "city" => [Some("cali"), Some("Cali "), Some("Cali "), Some("Total"), None, Some("Bogotá"), Some("Bogota")],
+            "n" => [1, 2, 3, 6, 5, 6, 7],
+        )
+        .unwrap();
+        let column = || "city".to_owned();
+        let steps = [
+            Step::Unify { column: column() },
+            Step::RemoveTotals { column: column() },
+        ];
+        let df = apply(df.lazy(), &steps, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap();
+        // The most frequent spelling stays. With equal counts, the first one in the order of the text.
+        let cities: Vec<_> = texts(&df, "city");
+        assert_eq!(
+            cities.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            [
+                Some("Cali "),
+                Some("Cali "),
+                Some("Cali "),
+                None,
+                Some("Bogota"),
+                Some("Bogota")
+            ]
+        );
+        assert_eq!(
+            texts(&df, "n")[0].as_deref(),
+            Some("1"),
+            "the rows keep their order"
+        );
+        assert_eq!(df.width(), 2);
+        let err = error(&[Step::Unify {
+            column: "quantity".into(),
+        }]);
+        assert_eq!(err.code(), ErrorCode::ValidationFailed);
+    }
+
+    #[test]
     fn shape_steps_change_the_table() {
         let df = run(&[
             Step::Split {
@@ -932,6 +1054,26 @@ mod tests {
         }]);
         assert_eq!(long.shape(), (10, 3));
         assert_eq!(long.get_column_names(), ["quantity", "field", "text"]);
+
+        let all = texts(&run(&[]), "product");
+        let removed = run(&[Step::RemoveRows {
+            rows: vec![2, 5, 90],
+        }]);
+        assert_eq!(
+            texts(&removed, "product"),
+            [all[0].clone(), all[2].clone(), all[3].clone()]
+        );
+        let middle = run(&[Step::SkipRows { first: 1, last: 2 }]);
+        assert_eq!(texts(&middle, "product"), all[1..3]);
+        assert_eq!(run(&[Step::SkipRows { first: 4, last: 4 }]).height(), 0);
+        let named = run(&[Step::SkipRows { first: 0, last: 3 }, Step::PromoteHeader]);
+        assert_eq!(named.height(), 1);
+        assert_eq!(
+            named.get_column_names()[0].as_str(),
+            all[0].clone().unwrap()
+        );
+        let err = error(&[Step::SkipRows { first: 9, last: 0 }, Step::PromoteHeader]);
+        assert_eq!(err.message(), "Step 2: the table has no rows.");
 
         assert_eq!(run(&[Step::Sample { rows: 2 }]).height(), 2);
         assert_eq!(run(&[Step::Sample { rows: 9 }]).height(), 5);
@@ -1144,6 +1286,7 @@ mod tests {
             version_id: Some(version),
             how,
             prefix: None,
+            steps: vec![],
             on: vec![datara_domain::dataset::transform::JoinKey {
                 left: "product".into(),
                 right: right.into(),
@@ -1204,6 +1347,91 @@ mod tests {
         );
     }
 
+    /// The join repeats the goal of a product for each sale. A measure must not add it again.
+    #[test]
+    fn a_measure_counts_each_row_of_a_related_table_one_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let goals = df!(
+            "product" => ["Coffee", "Tea", "Juice"],
+            "goal" => [10_i64, 20, 40],
+            "group" => ["Hot", "Hot", "Cold"],
+        )
+        .unwrap();
+        let (version, inputs) = input_file(&dir, goals);
+        let sales = df!(
+            "product" => ["Coffee", "Coffee", "Tea", "Tea", "Tea", "Cocoa"],
+            "quantity" => [1_i64, 2, 3, 4, 5, 6],
+        )
+        .unwrap()
+        .lazy();
+        let mut step = join(version, JoinKind::Left, "product");
+        if let Step::Join { prefix, .. } = &mut step {
+            *prefix = Some("Goals.".into());
+        }
+        let value = |formula: &str, by: &[&str]| {
+            let aggregate = Step::Aggregate {
+                by: by.iter().map(|b| (*b).to_owned()).collect(),
+                aggregations: vec![Aggregation {
+                    function: AggregateFunction::Measure,
+                    column: Some("M".into()),
+                }],
+                measures: vec![Measure {
+                    name: "M".into(),
+                    formula: formula.into(),
+                }],
+            };
+            let df = apply(sales.clone(), &[step.clone(), aggregate], &inputs)
+                .unwrap()
+                .collect()
+                .unwrap_or_else(|e| panic!("{formula}: {e}"));
+            // The join does not keep the order of the rows.
+            let mut rows: Vec<String> = (0..df.height())
+                .map(|i| {
+                    let cells = df.get_column_names();
+                    let cells = cells.iter().map(|c| texts(&df, c)[i].clone());
+                    cells
+                        .map(|c| c.unwrap_or("null".into()))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect();
+            rows.sort();
+            rows
+        };
+        for (formula, expected) in [
+            ("SUM(Goals[goal])", "30"),
+            ("SUM([quantity])", "21"),
+            ("DIVIDE(SUM([quantity]), SUM(Goals[goal]))", "0.7"),
+            ("AVERAGE(Goals[goal])", "15.0"),
+            ("COUNTROWS(Goals)", "2"),
+            ("COUNTROWS(Sales)", "6"),
+            ("COUNTROWS()", "6"),
+            ("SUMX(Goals, Goals[goal] * 2)", "60"),
+            // The table of the function is the base table, so each sale reads its goal.
+            ("SUMX(Sales, RELATED(Goals[goal]))", "80"),
+            ("SUMX(Sales, [quantity] * Goals[goal])", "270"),
+            ("CALCULATE(SUM(Goals[goal]), [quantity] = 4)", "20"),
+            ("SUMIF(Goals[group], \"Hot\", Goals[goal])", "30"),
+        ] {
+            assert_eq!(value(formula, &[]), [expected], "{formula}");
+        }
+        assert_eq!(
+            value("SUM(Goals[goal])", &["Goals.product"]),
+            ["Coffee 10", "Tea 20", "null 0"]
+        );
+        assert_eq!(
+            value("SUM(Goals[goal])", &["Goals.group"]),
+            ["Hot 30", "null 0"]
+        );
+        assert_eq!(
+            value(
+                "CALCULATE(SUM(Goals[goal]), ALL(Goals))",
+                &["Goals.product"]
+            ),
+            ["Coffee 30", "Tea 30", "null 30"]
+        );
+    }
+
     #[test]
     fn a_join_prefix_names_all_added_columns() {
         let dir = tempfile::tempdir().unwrap();
@@ -1226,6 +1454,21 @@ mod tests {
         );
         assert_eq!(texts(&df, "Prices.quantity")[0].as_deref(), Some("10"));
         assert_eq!(df.height(), 5);
+    }
+
+    #[test]
+    fn a_join_reads_the_other_dataset_after_its_steps() {
+        let dir = tempfile::tempdir().unwrap();
+        let prices = df!("name" => [" Coffee", "Tea"], "price" => [4.5, 2.25]).unwrap();
+        let (version, inputs) = input_file(&dir, prices);
+        let mut step = join(version, JoinKind::Inner, "name");
+        if let Step::Join { steps, .. } = &mut step {
+            *steps = vec![Step::Trim {
+                column: "name".into(),
+            }];
+        }
+        let df = apply(sales(), &[step], &inputs).unwrap().collect().unwrap();
+        assert_eq!(texts(&df, "product")[0].as_deref(), Some("Coffee"));
     }
 
     #[test]

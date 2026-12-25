@@ -1,5 +1,5 @@
 import { columnRef, type ModelDoc, type ModelMeasure, type Table } from "../model/doc";
-import { newId, type DatePart, type Field, type Page, type Visual, type VisualKind, type Well } from "./doc";
+import { newId, type DatePart, type Field, type Page, type ReportDoc, type Visual, type VisualKind, type Well } from "./doc";
 import { isKey, newVisual } from "./fields";
 import { AUTO, formatNumber } from "./format";
 import { isDateType, isNumberType, type Cell } from "./query";
@@ -25,6 +25,8 @@ export type Choice = {
 const ANSWERS = /churn|surviv|default|fraud|attrition|exited|outcome|target|converted|cancel|abandon/i;
 const AMOUNTS = [/sales|revenue|venta|ingreso/i, /amount|total|turnover|importe|monto|facturaci/i, /profit|income|gross|ganancia|utilidad/i, /quantity|units|count|cantidad|unidades/i];
 const MEANS = /(^|[^a-z])(age|edad|nota|temp|bmi)([^a-z]|$)|rate|score|rating|price|discount|percent|pct|temperature|average|index|ratio|height|weight|precio|descuento|tasa|promedio|porcentaje/i;
+/** A price is a number and not a class, also with a few different values. */
+const PRICES = /price|cost|amount|salary|precio|costo|valor|monto|importe|salario/i;
 const YEAR = /(^|[^a-z])(year|año|anio)([^a-z]|$)/i;
 
 /** The place of a name in the list of amounts. A smaller number is a better value to explain. */
@@ -60,7 +62,7 @@ export function datesOf(table: Table, facts: TableFacts): string[] {
 /** The columns with a few different values, the best groups first. */
 export function groupsOf(facts: TableFacts, value: Value): ColumnFacts[] {
   const fits = (c: ColumnFacts) =>
-    c.name !== value.column && !isDateType(c.type) && !isKey(c.name) && c.distinct >= 2 && c.distinct <= (/^U?Int/.test(c.type) ? 12 : 30) && !/^(Float|Decimal)/.test(c.type) && c.distinct * 2 <= facts.rows;
+    c.name !== value.column && !isDateType(c.type) && !isKey(c.name) && c.distinct >= 2 && c.distinct <= (/^U?Int/.test(c.type) ? 12 : 30) && !/^(Float|Decimal)/.test(c.type) && !(isNumberType(c.type) && PRICES.test(c.name)) && c.distinct * 2 <= facts.rows;
   const score = (c: ColumnFacts) => (c.distinct > 12 ? 2 : 0) + (c.distinct === 2 || isNumberType(c.type) ? 1 : 0);
   return facts.columns.filter(fits).sort((a, b) => score(a) - score(b));
 }
@@ -78,6 +80,10 @@ export function suggestGoal(results: number[], lowerIsBetter: boolean): number {
   const goal = (results.reduce((a, b) => a + b, 0) / results.length) * (lowerIsBetter ? 0.9 : 1.1);
   return Number(goal.toPrecision(2));
 }
+
+/** The key and the text of a value in a list. */
+export const valueKey = (value: Value) => (value.fn === "share" ? `share:${value.column}` : `value:${value.column ?? ""}`);
+export const valueText = (value: Value) => (value.fn === "count" ? "Count of rows" : value.fn === "share" ? `${valueName(value)} (percent of rows)` : value.column);
 
 /** The name of a value in the texts of the report. */
 export function valueName(value: Value): string {
@@ -116,13 +122,18 @@ function freeName(name: string, formula: string, table: Table, model: ModelDoc):
   return result;
 }
 
+/** The measure of a `share` with a name that is free in the model. */
+export function freeShare(value: Value, facts: TableFacts, table: Table, model: ModelDoc): ModelMeasure[] {
+  return shareMeasure(value, facts, table.id).map((m) => ({ ...m, name: freeName(m.name, m.formula, table, model) }));
+}
+
 /**
  * Makes a report with goals from some answers (spec 11.20). It gives normal pages and measures, so the
  * user can change all of them.
  */
 export function quickReport({ table, value, date, groups, goal, lowerIsBetter }: Choice, facts: TableFacts, model: ModelDoc): { pages: Page[]; measures: ModelMeasure[] } {
   const dataset = table.id;
-  const share = shareMeasure(value, facts, dataset).map((m) => ({ ...m, name: freeName(m.name, m.formula, table, model) }));
+  const share = freeShare(value, facts, table, model);
   const name = valueName(value);
   const format = value.fn === "share" ? { ...AUTO, style: "percent" as const } : AUTO;
   const main: Field = share.length > 0 ? { dataset, column: share[0].name, measure: true } : valueField(value, dataset);
@@ -227,6 +238,11 @@ export function quickReport({ table, value, date, groups, goal, lowerIsBetter }:
   for (const group of groups.slice(1)) details.push((box) => visual("insights", box, { values: [main], axis: [group] }, { title: `What the data says about ${group.column}` }));
   if (details.length > 0) pages.push(page("Details", details.slice(0, boxes.length).map((make, i) => make(boxes[i]))));
   return { pages, measures: [...share, goalMeasure, progressMeasure] };
+}
+
+/** Adds pages to a report. The first pages replace the empty page. */
+export function withPages(doc: ReportDoc, pages: Page[]): ReportDoc {
+  return { ...doc, pages: doc.pages.every((p) => p.visuals.length === 0) ? pages : [...doc.pages, ...pages] };
 }
 
 /** Adds measures to the model. A measure with the same name changes. */

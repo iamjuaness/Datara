@@ -20,6 +20,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `project_update` | `{ "projectId", "input": ProjectInput }` | `Project` |
 | `project_delete` | `{ "projectId" }` | `null` |
 | `import_list_sheets` | `{ "path" }` | `string[]`, sheet names of an XLSX or XLS file, or tables and views of a SQLite database |
+| `import_layout` | `{ "path", "options": ImportOptions }` | `Layout`: the first 100 rows of a sheet or of a text file as they are, and the tables that Datara found. Other formats give `VALIDATION_FAILED`. |
 | `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
 | `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Job`. The command checks the request, then the import runs in the job. The job `result_ref` is the dataset ID. |
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
@@ -55,6 +56,8 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `ai_set_key` | `{ "provider", "key" }` | `null`. Stores the API key of the provider in the credential store of the operating system. A key with spaces gives `VALIDATION_FAILED`. |
 | `ai_delete_key` | `{ "provider" }` | `null` |
 | `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "provider", "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. A provider that needs a key and has none gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
+| `ai_plan` | `{ "datasetIds": string[], "notes", "provider", "model", "goal" }` | `AiPlan`. Sends the goal, the notes and, for each table, the columns, the profile statistics and the issues. A maximum of 20 tables and 60 000 characters of notes. It never sends the rows. The frequent values are only values that occur two or more times. The errors are the same as for `ai_ask`. |
+| `ai_conclude` | `{ "provider", "model", "goal", "results" }` | `AiConclusions`. Sends the goal and `results`: the groups and the values of the charts as text, with a maximum of 60 000 characters. Empty results give `VALIDATION_FAILED`. |
 | `plugin_list` | none | `Plugin[]`, in id order |
 | `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
 | `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
@@ -62,9 +65,15 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
-`ImportOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[], "sheetName": string | null }`.
+`ImportOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[], "sheetName": string | null, "area": Area | null }`.
 The file extension selects the format: `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.sqlite`, `.sqlite3`, `.db` or a type of an installed plugin. The backend ignores the options of the other formats.
 `sheetName` is a sheet of a workbook or a table of a SQLite database. A `null` value reads the first one.
+
+`Area` is the part of a sheet or of a text file that holds one table: `{ "first_row", "last_row": number | null, "first_column", "last_column": number | null, "header_rows" }`. Rows and columns start at 1. A `null` last row or column goes to the end of the file, so a refresh also reads the new rows. `header_rows` is from 0 to 5. Two or more rows of names make one name, for example `2025 Sales`. With an `area`, the import does not use `hasHeader`.
+
+`Layout` is `{ "rows": (string | null)[][], "row_count", "tables": Area[], "clean" }`. The largest table is first. `clean` is `true` if the file is one table with names and no other cells. Datara cuts the cells at the empty rows and columns. Then it removes the titles above each table and the totals and notes below it. For a text file, it examines the first 32 MiB.
+
+The import of a sheet or of a text file leaves out the rows without values.
 `Plugin` is `{ "id", "name", "version", "extensions": string[], "content_hash" }`.
 A `null` delimiter lets the backend find the delimiter in the first lines. If no delimiter fits, it uses a comma for `.csv` and a tab for `.tsv`. The backend reads UTF-8, UTF-16 with a byte order mark, and Windows-1252. It finds the column types from all rows. A text column with dates in one clear format becomes a `Date` or `Datetime` column. A text column with numbers becomes a `Float64` column, for example `7.346,07`, `$1,234.50` or `45%`. A column stays text, and its profile has a hint, if the day and the month can change places or if a separator has two readings. For example, all values of `1,234` can be 1234 or 1.234. `decimal_comma` removes that second doubt. Codes such as `00123` stay text. A `null` sheet name reads the first sheet.
 In a workbook, empty cells and Excel errors are null. Date cells make a `Date` column, or a `Datetime` column if a cell has a time.
@@ -89,7 +98,7 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `sort` | `column`, `descending` | Sorts the rows. Nulls go last. Equal rows keep their order. |
 | `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
 | `aggregate` | `by: string[]`, `aggregations: [{ function, column }]`, `measures: [{ name, formula }]` | Makes one row for each group of the `by` columns, in the order of the first row of each group. An empty `by` makes one row for all rows. `function` is `count`, `distinct`, `sum`, `mean`, `median`, `min`, `max`, `std`, `q1`, `q3` or `measure`. With `measure`, `column` is the name of a formula in `measures`, and the result column has that name. `count` counts the rows and does not use `column`. The result columns are the `by` columns, then `count` or `<column>_<function>`, for example `price_sum`. `distinct`, `min` and `max` accept all types. The other functions need a number column. Nulls do not count. |
-| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]`, `prefix` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match) or `left` (all rows; no match gives nulls). The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. With a `prefix`, each added column gets the name `<prefix><column>`, and the key columns are added too. |
+| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]`, `prefix`, `steps` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match) or `left` (all rows; no match gives nulls). The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. With a `prefix`, each added column gets the name `<prefix><column>`, and the key columns are added too. The optional `steps` change the other dataset before the join. They cannot be `join`, `union` or `sql`. |
 | `fill_null` | `column`, `strategy`, `value` | Replaces the null cells of the column. `strategy` is `value` (the `value` field), `mean`, `median`, `mode` (the most frequent value), `forward` (the last value above) or `backward` (the first value below). `mean` and `median` need a number column. The column keeps its type: an integer column gets the mean rounded toward zero. |
 | `drop_nulls` | `columns: string[]` | Removes the rows with a null cell in one or more of the columns. An empty list checks all columns. |
 | `trim` | `column` | Removes the white space at the start and the end of each text value. A text column only. |
@@ -101,6 +110,11 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `add_index` | `name` | Adds the row number, from 1, as the first column. |
 | `limit` | `rows` | Keeps the first rows. |
 | `sample` | `rows` | Keeps at most `rows` rows with an equal distance between them. The result is always the same. |
+| `remove_rows` | `rows: number[]` | Removes the rows at these positions. The first row has the position 1. Maximum 10 000 positions. |
+| `skip_rows` | `first`, `last` | Removes the first `first` rows and the last `last` rows. |
+| `promote_header` | None | Uses the values of the first row as the column names and removes the row. The columns keep their types. |
+| `unify` | `column` | Gives one spelling to the text values that differ only in case, accents and white space. The most frequent spelling stays. A text column only. |
+| `remove_totals` | `column` | Removes the rows where the text starts with a word for a total, for example `Total` or `Subtotal`. A text column only. |
 | `sql` | `query`, `tables` | Runs one SELECT query with Polars SQL. The table `data` has the rows of the previous steps. `tables` is an optional list of `{ "name", "dataset_id", "version_id" }`: the query reads these datasets with their names. The query cannot use table functions such as `read_csv`. Maximum 20 000 characters. |
 | `union` | `dataset_id`, `version_id` | Adds the rows of another dataset of the same project. The two datasets must have the same column names. The result keeps the column order of this dataset. Different types become a common type. |
 
@@ -117,6 +131,8 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 - `name`, `data_type`.
 - `null_count`, and `distinct_count`: the number of different values that are not null.
 - `whitespace_count`: the number of text values that start or end with white space. 0 for other types.
+- `variant_count`: the number of different text values that differ from another value only in case, accents and white space. 0 for other types and for more than 1 000 different values.
+- `total_count`: the number of text values that start with a word for a total. 0 for other types.
 - `outlier_count`: the number of finite values below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. 0 for other types.
 - `min`, `max`: text, or `null` for a column with no values or no order. Numbers, dates, text and booleans have an order.
 - `numeric`: `{ "mean", "std", "q1", "median", "q3" }` for a number column, else `null`. NaN and infinity are not in these values. A field is `null` if there are no finite values. `std` is the sample standard deviation.
@@ -131,10 +147,21 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 | `nulls` | The column has null values. | `high` from 50 %, `medium` from 5 %, else `low` |
 | `text_date` | The text values are dates. | `high` |
 | `text_number` | The text values are numbers. | `high` |
+| `variants` | Some text values differ only in case, accents and white space. | `high` |
+| `totals` | Some rows start with a word for a total, for example `Total`. | `high` |
 | `duplicate_rows` | Some rows are equal to an earlier row. `column` is `null`. | `medium` |
 | `whitespace` | Some text values start or end with white space. | `medium` |
 | `constant` | All values that are not null are equal, and there are 2 or more rows. | `medium` |
 | `outliers` | Some values are outside the IQR fences. | `low` |
+
+`AiPlan` is `{ "summary", "cleaning": PlanStep[], "measures": PlanMeasure[], "pages": PlanPage[] }`. All fields are necessary, and an empty text means no value. The model writes the plan, so the frontend checks each item with the data before it uses it (spec 11.21).
+
+- `PlanStep` is `{ "table", "action", "column", "value", "reason" }`. `action` is `trim`, `unify`, `remove_totals`, `parse_date`, `parse_number`, `remove_duplicates`, `remove_column`, `rename_column`, `add_column`, `fill_blanks`, `remove_blank_rows`, `keep_rows`, `remove_rows` or `remove_outliers`.
+- `PlanMeasure` is `{ "name", "table", "formula", "percent": boolean, "reason" }`.
+- `PlanPage` is `{ "name", "filters": string[], "charts": PlanChart[] }`.
+- `PlanChart` is `{ "kind", "title", "table", "group", "period", "second_group", "value", "summary", "goal", "reason" }`.
+
+`AiConclusions` is `{ "findings": [{ "title", "text", "chart": number }], "next_steps": string[] }`. `chart` is the number of the chart in `results`.
 
 `DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.

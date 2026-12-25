@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ChartColumn, FlaskConical, Home, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints } from "lucide-react";
+import { ChartColumn, FlaskConical, Home, ListChecks, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -10,6 +10,8 @@ import { AnalyzeView } from "../analyze/AnalyzeView";
 import { DataView } from "../data/DataView";
 import { datasetQuery, useApplyRecipe, useDatasets, useRefreshDataset, type DatasetDetail, type Step } from "../datasets/api";
 import { ImportDialog } from "../datasets/ImportDialog";
+import { newWork } from "../ai/build";
+import { GuideView } from "../guide/GuideView";
 import { useJobEvents, useJobs } from "../jobs/api";
 import { detect } from "../model/detect";
 import { EMPTY_MODEL, modelSchema, type ModelDoc } from "../model/doc";
@@ -25,6 +27,7 @@ import { EnterDataDialog } from "./EnterDataDialog";
 import { useFiles } from "./getData";
 
 const VIEWS = [
+  { id: "guide", label: "Guide", icon: ListChecks, Component: GuideView },
   { id: "report", label: "Report", icon: ChartColumn, Component: ReportView },
   { id: "data", label: "Data", icon: Table2, Component: DataView },
   { id: "model", label: "Model", icon: Waypoints, Component: ModelView },
@@ -32,7 +35,7 @@ const VIEWS = [
   { id: "analyze", label: "Analyze", icon: FlaskConical, Component: AnalyzeView },
 ] as const;
 
-/** Loads a project, then shows its report, data, model, SQL and analysis views (spec 11.20). */
+/** Loads a project, then shows its guide, report, data, model, SQL and analysis views (spec 11.20). */
 export function Workspace() {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
@@ -90,7 +93,9 @@ function Loaded({
   model: WorkspaceState["model"];
   report: WorkspaceState["report"];
 }) {
-  const { view: viewId = "report" } = useParams();
+  // A project without charts opens the guide. The view stays when the user adds the first chart.
+  const [home] = useState(report.doc.pages.some((p) => p.visuals.length > 0) ? "report" : "guide");
+  const { view: viewId = home } = useParams();
   const view = VIEWS.find((v) => v.id === viewId) ?? VIEWS[0];
   const client = useQueryClient();
   const jobs = useJobs(project.id).data;
@@ -103,6 +108,9 @@ function Loaded({
   const [drafts, setDrafts] = useState<Record<string, Step[]>>({});
   const [applying, setApplying] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [aiWork, setAiWork] = useState(newWork);
+  /** The code that waits for each job. */
+  const waiting = useRef(new Map<string, (done: boolean) => void>());
   const apply = useApplyRecipe(project.id);
   const refresh = useRefreshDataset(project.id);
 
@@ -138,6 +146,8 @@ function Loaded({
       setApplying((all) => without(all, datasetId));
       if (job.status === "completed") setDrafts((all) => without(all, datasetId));
       else setNotice({ kind: "error", text: job.message ?? "The steps were not applied." });
+      waiting.current.get(jobId)?.(job.status === "completed");
+      waiting.current.delete(jobId);
     }
   }, [jobs, applying]);
 
@@ -175,14 +185,16 @@ function Loaded({
     selectTable: setSelected,
     drafts,
     setDraft,
-    applyDraft: (datasetId, baseVersionId) =>
-      apply.mutate(
-        { datasetId, baseVersionId, steps: drafts[datasetId] ?? [] },
-        {
-          onSuccess: (job) => setApplying((all) => ({ ...all, [datasetId]: job.id })),
-          onError: (error) => setNotice({ kind: "error", text: error.message }),
-        },
-      ),
+    applyDraft: async (datasetId, baseVersionId, steps = drafts[datasetId] ?? []) => {
+      try {
+        const job = await apply.mutateAsync({ datasetId, baseVersionId, steps });
+        setApplying((all) => ({ ...all, [datasetId]: job.id }));
+        return await new Promise<boolean>((resolve) => waiting.current.set(job.id, resolve));
+      } catch (error) {
+        setNotice({ kind: "error", text: (error as Error).message });
+        return false;
+      }
+    },
     applying: Object.keys(applying),
     getData: () => void files.select(),
     enterData: () => setEntering(true),
@@ -193,6 +205,8 @@ function Loaded({
       setNotice({ kind: "info", text: "Datara reads the files again." });
     },
     notify: setNotice,
+    aiWork,
+    setAiWork,
   };
   // Undo changes the document of the view.
   const history = view.id === "report" ? report : view.id === "model" ? model : null;

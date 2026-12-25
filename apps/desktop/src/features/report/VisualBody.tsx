@@ -616,7 +616,7 @@ function TextBox({ visual, filters, onChange }: BodyProps) {
     );
   }
   return (
-    <div className="h-full overflow-hidden p-1 font-medium whitespace-pre-wrap" style={{ ...style, lineHeight: 1.25 }} onDoubleClick={() => setEditing(true)}>
+    <div className={cn("h-full overflow-hidden p-1 whitespace-pre-wrap", style.fontSize >= 18 && "font-medium")} style={{ ...style, lineHeight: 1.25 }} onDoubleClick={() => setEditing(true)}>
       {text || (onChange && <span className="text-sm font-normal text-text-muted">Double-click to type a text.</span>)}
     </div>
   );

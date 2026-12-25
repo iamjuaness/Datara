@@ -1,16 +1,35 @@
 //! AI Data Analyst use cases (spec 11.16). The provider receives a summary of the dataset,
 //! never its rows.
 
-use datara_domain::ai::{self, AiAnalyst, AiAnswer, AiModel, Provider, SecretStore};
+use datara_domain::ai::{
+    self, AiAnalyst, AiAnswer, AiConclusions, AiModel, AiPlan, MAX_NOTES_CHARS, MAX_PLAN_TABLES,
+    Provider, SecretStore,
+};
 use datara_domain::dataset::PageRequest;
+use datara_domain::dataset::quality;
 use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{DatasetReader, DatasetRepository};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::datasets::DatasetService;
+
+/// The limits of the summary of one table in a plan. A small model reads a short text better.
+const PLAN_COLUMNS: usize = 80;
+const PLAN_VALUES: usize = 6;
+const PLAN_VALUE_CHARS: usize = 40;
+
+fn check_length(text: &str) -> Result<(), DomainError> {
+    if text.chars().count() > MAX_NOTES_CHARS {
+        return Err(DomainError::new(
+            ErrorCode::ValidationFailed,
+            "The project has too much text for one request. Remove some charts or tables.",
+        ));
+    }
+    Ok(())
+}
 
 /// Runs the AI use cases.
 #[derive(Debug, Clone)]
@@ -89,20 +108,129 @@ where
         question: &str,
     ) -> Result<AiAnswer, DomainError> {
         let question = ai::parse_question(model, question)?;
-        let key = if provider.needs_key() {
-            self.secrets.get(provider)?.ok_or_else(|| {
-                DomainError::new(
-                    ErrorCode::ValidationFailed,
-                    "Add an API key for this provider in the AI Analyst card first.",
-                )
-            })?
-        } else {
-            String::new()
-        };
+        let key = self.key(provider)?;
         let context = self.context(dataset_id, version, steps).await?;
         self.analyst
             .ask(provider, &key, model, &context, &question)
             .await
+    }
+
+    /// Makes a plan for the current versions of some tables: corrections, measures and a dashboard.
+    /// `notes` has the texts that the app adds, for example the relationships. It never has rows.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` without a key or for a bad goal, `DATASET_NOT_FOUND`,
+    /// `AI_PROVIDER_ERROR`, or a storage error code.
+    pub async fn plan(
+        &self,
+        dataset_ids: &[DatasetId],
+        notes: &str,
+        provider: Provider,
+        model: &str,
+        goal: &str,
+    ) -> Result<AiPlan, DomainError> {
+        let goal = ai::parse_question(model, goal)?;
+        if dataset_ids.is_empty() || dataset_ids.len() > MAX_PLAN_TABLES {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                format!("Select 1 to {MAX_PLAN_TABLES} tables."),
+            ));
+        }
+        check_length(notes)?;
+        let key = self.key(provider)?;
+        let mut tables = Vec::with_capacity(dataset_ids.len());
+        for &id in dataset_ids {
+            tables.push(self.table_summary(id).await?);
+        }
+        let context = json!({ "tables": tables, "notes": notes }).to_string();
+        self.analyst
+            .plan(provider, &key, model, &context, &goal)
+            .await
+    }
+
+    /// Writes what the results of a dashboard say. `results` has the groups and the values of the
+    /// charts. The user approves this, because the results go to the provider.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` without a key, without results or for a bad goal, or
+    /// `AI_PROVIDER_ERROR`.
+    pub async fn conclude(
+        &self,
+        provider: Provider,
+        model: &str,
+        goal: &str,
+        results: &str,
+    ) -> Result<AiConclusions, DomainError> {
+        let goal = ai::parse_question(model, goal)?;
+        if results.trim().is_empty() {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "The dashboard has no results.",
+            ));
+        }
+        check_length(results)?;
+        let key = self.key(provider)?;
+        self.analyst
+            .conclude(provider, &key, model, results, &goal)
+            .await
+    }
+
+    fn key(&self, provider: Provider) -> Result<String, DomainError> {
+        if !provider.needs_key() {
+            return Ok(String::new());
+        }
+        self.secrets.get(provider)?.ok_or_else(|| {
+            DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Add an API key for this provider first.",
+            )
+        })
+    }
+
+    /// The columns of a table with short statistics and the problems that the rules found.
+    async fn table_summary(&self, id: DatasetId) -> Result<Value, DomainError> {
+        let detail = self.datasets.get(id).await?;
+        let profile = self.datasets.profile(id, None).await?;
+        let statistics = |name: &str| {
+            let column = profile.as_ref()?.columns.iter().find(|c| c.name == name)?;
+            let bounds = column.data_type != "String";
+            let values: Vec<String> = column
+                .top_values
+                .iter()
+                // A value that occurs one time can be the name of a person. It does not help the plan.
+                .filter(|v| v.count > 1)
+                .take(PLAN_VALUES)
+                .map(|v| v.value.chars().take(PLAN_VALUE_CHARS).collect())
+                .collect();
+            Some(json!({
+                "blanks": column.null_count,
+                "different": column.distinct_count,
+                "min": column.min.as_ref().filter(|_| bounds),
+                "max": column.max.as_ref().filter(|_| bounds),
+                "mean": column.numeric.as_ref().and_then(|n| n.mean),
+                "median": column.numeric.as_ref().and_then(|n| n.median),
+                "frequent": values,
+            }))
+        };
+        let columns: Vec<_> = detail
+            .columns
+            .iter()
+            .take(PLAN_COLUMNS)
+            .map(|c| json!({ "name": c.name, "type": c.data_type, "statistics": statistics(&c.name) }))
+            .collect();
+        let issues: Vec<_> = profile
+            .iter()
+            .flat_map(quality::issues)
+            .map(|i| json!({ "kind": i.kind, "column": i.column, "message": i.message, "hint": i.hint }))
+            .collect();
+        Ok(json!({
+            "name": detail.dataset.name,
+            "rows": detail.version.row_count,
+            "columns": columns,
+            "issues": issues,
+        }))
     }
 
     /// The summary that goes to the provider: the columns after the recipe and the row count.

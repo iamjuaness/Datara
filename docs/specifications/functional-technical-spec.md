@@ -2164,6 +2164,7 @@ Objetivo: una persona abre Datara con un archivo CSV y termina con un dashboard 
 \- Cada operación tiene un camino con botones o con arrastrar y soltar. La fórmula y el SQL son otra forma de hacer lo mismo.\
 \- Datara no adivina el orden del día y del mes. Si los dos órdenes son posibles, el usuario elige. La misma regla vale para el separador de miles y el decimal.\
 \- Una división por cero da un nulo, para no cambiar una suma ni un gráfico.\
+\- Una medida de dos tablas cuenta una sola vez cada fila de la tabla relacionada, aunque muchas filas la usen.\
 \- Un error de fórmula dice qué parte está mal y cómo corregirla.
 
 \*\*Criterios de aceptación\*\*
@@ -2173,6 +2174,62 @@ Objetivo: una persona abre Datara con un archivo CSV y termina con un dashboard 
 3\. Construir una página con una meta, un gráfico, una tabla y un segmentador, solo con arrastrar y soltar.\
 4\. Exportar el reporte y abrirlo sin conexión.\
 5\. Hacer el análisis completo sin una clave de API.
+
+\## \*\*11.21. Etapa 12 — Flujo guiado y análisis con IA verificable\*\*
+
+Objetivo: una persona abre cualquier archivo de Excel o CSV, aunque tenga errores, y llega a un dashboard que responde su pregunta. Lo hace sola, con la ayuda de la app, o con una IA que propone el proceso completo.
+
+\*\*Base del flujo\*\*
+
+Los métodos de los analistas y de los ingenieros de datos tienen una parte común. Datara la usa como guía.
+
+\| Paso \| Google \| CRISP-DM \| Ingeniería de datos \| En Datara \|\
+\| --- \| --- \| --- \| --- \| --- \|\
+\| 1 \| Ask \| Comprensión del negocio \| Requisitos \| Preguntar: la decisión y la pregunta \|\
+\| 2 \| Prepare \| Comprensión de los datos \| Ingesta, capa bronce \| Obtener: archivos, hojas y tablas \|\
+\| 3 \| Process \| Preparación de los datos \| Transformación, capa plata \| Limpiar: correcciones con su razón \|\
+\| 4 \| Process \| Preparación de los datos \| Modelo, capa oro \| Conectar: relaciones entre tablas \|\
+\| 5 \| Analyze \| Modelado \| Servicio \| Explorar: gráficos recomendados \|\
+\| 6 \| Share \| Despliegue \| Servicio \| Reportar: dashboard, metas y hallazgos \|\
+\| 7 \| Act \| Evaluación \| Calidad y linaje \| Verificar: fuente, pasos, filas y cálculos \|
+
+\*\*Alcance\*\*
+
+\- Detección de tablas en hojas con títulos, notas, totales, gráficos y varias tablas.\
+\- Borrar filas a mano, y usar la primera fila como nombres.\
+\- Correcciones recomendadas con su razón: espacios, escrituras distintas, totales, tipos, duplicados y nulos.\
+\- Gráficos recomendados con la pregunta que responden y la razón.\
+\- Una vista guiada con los siete pasos y el estado de cada uno.\
+\- Un plan de análisis hecho por una IA: correcciones, columnas, medidas, páginas y metas.\
+\- Conclusiones escritas por la IA, con la verificación de cada número.
+
+\*\*Fuera de alcance\*\*
+
+\- Que la IA cambie los datos sin la aprobación del usuario.\
+\- Que la IA reciba las filas de una tabla.\
+\- Uniones y tablas nuevas en el plan de la IA. El usuario las hace en la vista de datos.
+
+\*\*Reglas\*\*
+
+\- El archivo original no cambia. Cada corrección es un paso que se puede deshacer.\
+\- Datara recomienda una corrección solo si es segura. El usuario decide sobre las otras.\
+\- La IA propone y Datara calcula. Ningún número del dashboard viene de la IA.\
+\- Datara ejecuta cada elemento del plan con los datos antes de mostrarlo. Un elemento con error no entra, y el usuario ve la razón.\
+\- El usuario puede pedir a la IA que corrija los errores de su plan.\
+\- Una conclusión entra en el reporte solo si Datara encuentra todos sus números en los resultados.\
+\- Un número redondeado debe estar en el gráfico que la conclusión cita. Un número de otro gráfico debe ser exacto.\
+\- El paso Conectar muestra las filas sin pareja y ofrece corregir la escritura de sus valores.\
+\- La pantalla dice qué datos recibe el proveedor antes de enviarlos.\
+\- El flujo completo funciona sin IA.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Importar un libro de Excel con títulos, notas, totales y dos tablas, y obtener las dos tablas correctas.\
+2\. Aplicar las correcciones recomendadas y obtener el número correcto de filas.\
+3\. Obtener gráficos recomendados, un dashboard con una meta y hallazgos, sin IA.\
+4\. Ver la fuente, el número de filas después de cada paso y el cálculo de cada gráfico.\
+5\. Obtener de una IA local un plan que Datara verifica, y crear el dashboard después de aprobarlo.\
+6\. Dejar fuera una conclusión con un número que no está en los resultados.
 
 \# \*\*12. Plan de ejecución detallado\*\*
 

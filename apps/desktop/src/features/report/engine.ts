@@ -5,7 +5,7 @@ import { pageSchema, type Step } from "../datasets/api";
 import { useWorkspace } from "../workspace/context";
 import { compile, MAX_ROWS, merge, QueryError, type Answer, type Model, type Query, type Question, type QueryResult } from "./query";
 
-function rowsQuery(datasetId: string, steps: Step[], limit = MAX_ROWS, versionId: string | null = null) {
+export function rowsQuery(datasetId: string, steps: Step[], limit = MAX_ROWS, versionId: string | null = null) {
   const page = { offset: 0, limit, sortColumn: null, sortDescending: false, search: null, versionId, steps };
   return {
     // The job events invalidate ["datasets"], so new data show in all visuals.
@@ -16,22 +16,35 @@ function rowsQuery(datasetId: string, steps: Step[], limit = MAX_ROWS, versionId
   };
 }
 
+/**
+ * The steps that change some tables before a query, on a version of each table. `added` has only the
+ * steps after the current version, because a join reads the current version of the other table.
+ */
+export type Recipes = Record<string, { versionId: string; steps: Step[]; added?: Step[] }>;
+
+/** The request for a query on the current versions, or on the results of `recipes`. */
+function queryRows({ dataset, steps }: Query, recipes: Recipes | undefined) {
+  const recipe = recipes?.[dataset];
+  const own = steps.map((s) => (s.op === "join" && recipes?.[s.dataset_id]?.added ? { ...s, steps: recipes[s.dataset_id].added } : s));
+  return rowsQuery(dataset, [...(recipe?.steps ?? []), ...own], MAX_ROWS, recipe?.versionId ?? null);
+}
+
 /** Runs steps on the current version of a table, outside of a component. */
 export function fetchRows(client: QueryClient, datasetId: string, steps: Step[], limit?: number): Promise<QueryResult> {
   return client.fetchQuery(rowsQuery(datasetId, steps, limit));
 }
 
 /** The answer to a question, outside of a component. */
-export async function fetchAnswer(client: QueryClient, question: Question, model: Model): Promise<Answer> {
+export async function fetchAnswer(client: QueryClient, question: Question, model: Model, recipes?: Recipes): Promise<Answer> {
   const queries = compile(question, model);
-  return merge(question, queries, await Promise.all(queries.map((q) => fetchRows(client, q.dataset, q.steps))));
+  return merge(question, queries, await Promise.all(queries.map((q) => client.fetchQuery(queryRows(q, recipes)))));
 }
 
 export type AnswerState = { answer: Answer | null; error: string | null; loading: boolean };
 
 /** The answer to the question of a visual. A `null` question has no answer. */
 export function useAnswer(question: Question | null): AnswerState {
-  const { tables, model } = useWorkspace();
+  const { tables, model, recipes } = useWorkspace();
   // The question is a new object on each render. Its text finds a real change.
   const key = JSON.stringify(question);
   const compiled = useMemo((): { queries: Query[]; error: string | null } => {
@@ -62,7 +75,7 @@ export function useAnswer(question: Question | null): AnswerState {
     [key, compiled],
   );
   return useQueries({
-    queries: compiled.queries.map((q) => ({ ...rowsQuery(q.dataset, q.steps), placeholderData: keepPreviousData })),
+    queries: compiled.queries.map((q) => ({ ...queryRows(q, recipes), placeholderData: keepPreviousData })),
     combine,
   });
 }

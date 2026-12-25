@@ -25,12 +25,19 @@ export function resized(box: Box, handle: Handle, dx: number, dy: number, page: 
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
-/** The first free place for a new visual: row by row, from the top left. */
-export function freePlace(page: Page, w: number, h: number): { x: number; y: number } {
+/** The first free place for a visual: row by row, from the top left. `null` if the page is full. */
+export function freeSpot(page: Page, w: number, h: number): { x: number; y: number } | null {
   const free = (x: number, y: number) => page.visuals.every((v) => x + w + GRID <= v.x || v.x + v.w + GRID <= x || y + h + GRID <= v.y || v.y + v.h + GRID <= y);
   for (let y = GRID * 2; y + h <= page.height - GRID; y += GRID) {
     for (let x = GRID * 2; x + w <= page.width - GRID; x += GRID) if (free(x, y)) return { x, y };
   }
+  return null;
+}
+
+/** The place for a new visual. */
+export function freePlace(page: Page, w: number, h: number): { x: number; y: number } {
+  const spot = freeSpot(page, w, h);
+  if (spot) return spot;
   // A full page puts the new visual over the others, a little lower for each visual.
   const step = (page.visuals.length % 10) * 20;
   return { x: 40 + step, y: 40 + step };

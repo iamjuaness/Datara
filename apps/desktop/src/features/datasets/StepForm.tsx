@@ -11,10 +11,13 @@ import {
   FILL_STRATEGIES,
   FUNCTIONS,
   JOIN_KINDS,
+  MAX_REMOVED_ROWS,
   TEXT_CASES,
   needsList,
   needsValue,
   outputName,
+  parseRowsText,
+  rowsText,
   sqlTables,
   type AggregateFunction,
   type Aggregation,
@@ -53,6 +56,11 @@ export const OPS: Record<Op, string> = {
   add_index: "Add the row number",
   limit: "Keep the first rows",
   sample: "Keep a sample of rows",
+  remove_rows: "Remove rows by number",
+  skip_rows: "Remove the first or last rows",
+  promote_header: "Use the first row as names",
+  unify: "Give one spelling to equal values",
+  remove_totals: "Remove rows with totals",
   sql: "SQL query",
 };
 
@@ -119,6 +127,10 @@ function fieldsOf(step: Step | undefined) {
     case "limit":
     case "sample":
       return { ...fields, text: String(step.rows) };
+    case "remove_rows":
+      return { ...fields, text: rowsText(step.rows) };
+    case "skip_rows":
+      return { ...fields, text: String(step.first), newText: String(step.last) };
     case "sql":
       return { ...fields, text: step.query };
     default:
@@ -204,6 +216,16 @@ export function StepForm({
       case "limit":
       case "sample":
         return Number(text) > 0 ? { op, rows: Math.floor(Number(text)) } : "Enter a number of rows.";
+      case "remove_rows": {
+        const rows = parseRowsText(text);
+        return rows ? { op, rows } : `Enter row numbers, for example 3-5, 9. One step removes a maximum of ${MAX_REMOVED_ROWS.toLocaleString("en")} rows.`;
+      }
+      case "skip_rows": {
+        const [first, last] = [text, newText].map((n) => Math.max(0, Math.floor(Number(n) || 0)));
+        return first + last > 0 ? { op, first, last } : "Enter a number of rows.";
+      }
+      case "promote_header":
+        return { op };
       case "dedupe":
         return { op, columns: columns.filter((c) => chosen.includes(c)) };
       case "aggregate":
@@ -233,6 +255,8 @@ export function StepForm({
       case "drop_nulls":
         return { op, columns: columns.filter((c) => chosen.includes(c)) };
       case "trim":
+      case "unify":
+      case "remove_totals":
       case "remove_outliers":
         return { op, column: selected };
       case "change_case":
@@ -383,6 +407,15 @@ export function StepForm({
         {(op === "limit" || op === "sample") && (
           <TextField label="Rows" type="number" min={1} value={text} onChange={(e) => setText(e.target.value)} className="w-32" />
         )}
+        {op === "remove_rows" && (
+          <TextField label="Row numbers" hint="For example 3-5, 9" value={text} onChange={(e) => setText(e.target.value)} className="w-64" />
+        )}
+        {op === "skip_rows" && (
+          <>
+            <TextField label="First rows" type="number" min={0} value={text} placeholder="0" onChange={(e) => setText(e.target.value)} className="w-28" />
+            <TextField label="Last rows" type="number" min={0} value={newText} placeholder="0" onChange={(e) => setNewText(e.target.value)} className="w-28" />
+          </>
+        )}
         {op === "sort" && (
           <>
             {columnSelect}
@@ -393,7 +426,7 @@ export function StepForm({
           </>
         )}
 
-        {(op === "trim" || op === "remove_outliers") && columnSelect}
+        {(op === "trim" || op === "unify" || op === "remove_totals" || op === "remove_outliers") && columnSelect}
         {op === "fill_null" && (
           <>
             {columnSelect}
