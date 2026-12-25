@@ -107,8 +107,8 @@ function CsvFields({ options, setOptions }: { options: ImportOptions; setOptions
           onChange={(e) => setOptions({ ...options, delimiter: e.target.value })}
         />
         <TextField
-          label="Null values"
-          hint="Comma-separated. Empty fields are always null."
+          label="Blank values"
+          hint="Comma-separated. Empty fields are always blank."
           value={nullText}
           onChange={(e) => setNullText(e.target.value)}
           onBlur={() =>
@@ -161,7 +161,7 @@ function PreviewTable({ preview }: { preview: Preview }) {
             <tr key={rowIndex} className="border-t border-border">
               {row.map((cell, cellIndex) => (
                 <td key={cellIndex} className="max-w-60 truncate px-3 py-1.5 whitespace-nowrap">
-                  {cell ?? <span className="text-text-muted italic">null</span>}
+                  {cell ?? <span className="text-text-muted italic">blank</span>}
                 </td>
               ))}
             </tr>

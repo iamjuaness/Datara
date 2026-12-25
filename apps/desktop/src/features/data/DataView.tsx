@@ -33,7 +33,7 @@ import { Button, cn, Dialog, DialogContent, Popover, type MenuItem } from "../..
 import { useApplyRecipe, useDatasetPage, useVersions, type DatasetDetail, type Step, type Version } from "../datasets/api";
 import { lineage, type Lineage } from "../datasets/lineage";
 import { OPS, StepForm, type Op } from "../datasets/StepForm";
-import { COLUMN_TYPES, describe, MAX_STEPS, TEXT_CASES, type TextCase } from "../datasets/steps";
+import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_STEPS, TEXT_CASES, type TextCase } from "../datasets/steps";
 import { FormulaInput } from "../formulas/FormulaInput";
 import { columnRef } from "../model/doc";
 import { MeasureBar, type MeasureDraft } from "../model/MeasureBar";
@@ -134,6 +134,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
     const step: Step = { op: "add_column", name: formula.name.trim(), formula: formula.formula.trim() };
     if (formula.index === undefined) add(step);
     else replaceStep(formula.index, step);
+    setColumn(step.name);
     setFormula(null);
   }
 
@@ -167,7 +168,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       { label: "Rename…", icon: Pencil, onSelect: () => ask("rename", name) },
       { label: "Change type", icon: Hash, items: types },
       { label: "Replace values…", icon: Replace, onSelect: () => ask("replace", name) },
-      { label: "Fill blanks…", icon: PaintBucket, onSelect: () => ask("fill_null", name) },
+      { label: "Fill blanks", icon: PaintBucket, items: fillItems(name, isNumberType(data_type)) },
       ...specific,
       "separator",
       { label: "Group by…", icon: Group, onSelect: () => ask("aggregate", name) },
@@ -188,6 +189,15 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       label: DATE_PARTS[part],
       onSelect: () => add({ op: "add_column", name: `${name} ${DATE_PARTS[part].toLowerCase()}`, formula: DATE_FORMULAS[part](columnRef(name)) }),
     }));
+  }
+  function fillItems(name: string, number: boolean): MenuItem[] {
+    const strategies = Object.entries(FILL_STRATEGIES) as [FillStrategy, string][];
+    return [
+      ...strategies
+        .filter(([s]) => s !== "value" && (number || (s !== "mean" && s !== "median")))
+        .map(([strategy, label]) => ({ label, onSelect: () => add({ op: "fill_null", column: name, strategy, value: null }) })),
+      { label: "A value…", onSelect: () => ask("fill_null", name) },
+    ];
   }
   function caseItems(name: string): MenuItem[] {
     return (Object.keys(TEXT_CASES) as TextCase[]).map((value) => ({

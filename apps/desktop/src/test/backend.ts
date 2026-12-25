@@ -87,7 +87,7 @@ const savedProfile = {
   duplicate_rows: 0,
   correlations: [],
   issues: [
-    { kind: "nulls", severity: "high", column: "precio", count: 1, message: "1 value is null (50.0%)." },
+    { kind: "nulls", severity: "high", column: "precio", count: 1, message: "1 value is blank (50.0%)." },
     { kind: "whitespace", severity: "medium", column: "producto", count: 1, message: "1 text value starts or ends with white space." },
   ],
   columns: [

@@ -153,15 +153,15 @@ describe("the Analyze view", () => {
     await waitFor(() =>
       expect(calls.find((c) => c.cmd === "dataset_profile_run")?.args).toEqual({ datasetId: dataset.id, versionId: null }),
     );
-    expect(await screen.findByText("Nulls 1 (50%) · Distinct 12")).toBeInTheDocument();
+    expect(await screen.findByText("Blanks 1 (50%) · Distinct 12")).toBeInTheDocument();
     expect(screen.getByText("2 rows · 2 columns")).toBeInTheDocument();
     const issues = within(screen.getByRole("region", { name: "Quality issues" }));
     expect(issues.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "highprecio: 1 value is null (50.0%).Add step",
+      "highprecio: 1 value is blank (50.0%).Add step",
       "mediumproducto: 1 text value starts or ends with white space.Add step",
     ]);
     // A suggestion adds a step to the recipe. It does not change the data (spec 11.12).
-    fireEvent.click(issues.getByRole("button", { name: "Add step: Fill the nulls of precio with the median" }));
+    fireEvent.click(issues.getByRole("button", { name: "Add step: Fill the blanks of precio with the median" }));
     fireEvent.click(issues.getByRole("button", { name: "Add step: Remove the white space at the start and end of producto" }));
     expect(screen.getByText(/Datara added the step/)).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Histogram of precio in 2 bins from 1.5 to 9" })).toBeInTheDocument();

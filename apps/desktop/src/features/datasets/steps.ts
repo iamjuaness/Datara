@@ -96,8 +96,8 @@ export const CONDITIONS: Record<Condition, string> = {
   ends_with: "ends with",
   in: "is one of",
   not_in: "is not one of",
-  is_null: "is null",
-  is_not_null: "is not null",
+  is_null: "is blank",
+  is_not_null: "is not blank",
 };
 
 /** The tables of the project that a query names. A SQL step sends only these tables. */
@@ -128,7 +128,7 @@ export function describe(step: Step, names?: Map<string, string>): string {
       return `Read ${step.column} as numbers${step.decimal_comma ? " with a decimal comma" : ""}`;
     case "filter":
       if (needsList(step.condition)) {
-        const values = (step.values ?? []).map((v) => v ?? "null");
+        const values = (step.values ?? []).map((v) => v ?? "blank");
         const list = values.length > 5 ? `${values.slice(0, 5).join(", ")} and ${values.length - 5} more` : values.join(", ");
         return `Keep the rows where ${step.column} ${CONDITIONS[step.condition]} ${list}`;
       }
@@ -150,18 +150,18 @@ export function describe(step: Step, names?: Map<string, string>): string {
       return `Add the rows of ${other(step.dataset_id)}`;
     case "fill_null":
       return step.strategy === "value"
-        ? `Fill the nulls of ${step.column} with "${step.value ?? ""}"`
-        : `Fill the nulls of ${step.column} with ${FILL_STRATEGIES[step.strategy].toLowerCase()}`;
+        ? `Fill the blanks of ${step.column} with "${step.value ?? ""}"`
+        : `Fill the blanks of ${step.column} with ${FILL_STRATEGIES[step.strategy].toLowerCase()}`;
     case "drop_nulls":
       return step.columns.length
-        ? `Remove the rows with nulls in ${step.columns.join(", ")}`
-        : "Remove the rows with nulls";
+        ? `Remove the rows with blanks in ${step.columns.join(", ")}`
+        : "Remove the rows with blanks";
     case "trim":
       return `Remove the white space at the start and end of ${step.column}`;
     case "change_case":
       return `Change ${step.column} to ${TEXT_CASES[step.case]}`;
     case "replace":
-      return `Replace "${step.from}" with ${step.to == null ? "null" : `"${step.to}"`} in ${step.column}`;
+      return `Replace "${step.from}" with ${step.to == null ? "blank" : `"${step.to}"`} in ${step.column}`;
     case "remove_outliers":
       return `Remove the rows with outliers in ${step.column}`;
     case "split":

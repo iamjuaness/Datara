@@ -1,4 +1,5 @@
 import { Binary, Calendar, ChevronDown, Hash, Type } from "lucide-react";
+import { useEffect, useRef } from "react";
 import { cn, Menu, type MenuItem } from "../../components/ui";
 import type { QueryResult } from "../report/query";
 import { isDateType, isNumberType } from "../report/query";
@@ -26,6 +27,16 @@ export function DataGrid({
   onSelect?: (column: string) => void;
   menu?: (column: { name: string; data_type: string }) => MenuItem[];
 }) {
+  // A new column can be out of the view.
+  const header = useRef<HTMLTableCellElement>(null);
+  const shown = page.columns.some((c) => c.name === selected);
+  useEffect(() => {
+    if (!shown) return;
+    // The widths of the columns are final in the next frame.
+    const frame = requestAnimationFrame(() => header.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [selected, shown]);
+
   return (
     <div className="min-h-0 flex-1 overflow-auto bg-surface">
       <table className="border-separate border-spacing-0 text-left text-xs">
@@ -38,6 +49,7 @@ export function DataGrid({
             {page.columns.map((column) => (
               <th
                 key={column.name}
+                ref={selected === column.name ? header : undefined}
                 scope="col"
                 className={cn(
                   "border-r border-b border-border bg-surface-raised p-0 font-medium whitespace-nowrap",
@@ -90,7 +102,7 @@ export function DataGrid({
                     selected === page.columns[c].name && "bg-accent-soft/60",
                   )}
                 >
-                  {cell ?? <span className="text-text-muted italic">null</span>}
+                  {cell ?? <span className="text-text-muted italic">blank</span>}
                 </td>
               ))}
             </tr>

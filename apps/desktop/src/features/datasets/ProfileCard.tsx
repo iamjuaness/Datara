@@ -189,7 +189,7 @@ function ColumnDetails({ column, rows }: { column: ColumnProfile; rows: number }
         <span className="min-w-0 truncate font-medium">{column.name}</span>
         <span className="font-mono text-xs text-text-muted">{column.data_type}</span>
         <span className="ml-auto text-xs text-text-muted">
-          Nulls {column.null_count.toLocaleString()} ({percent(column.null_count, rows)}) · Distinct{" "}
+          Blanks {column.null_count.toLocaleString()} ({percent(column.null_count, rows)}) · Distinct{" "}
           {column.distinct_count.toLocaleString()}
         </span>
       </summary>

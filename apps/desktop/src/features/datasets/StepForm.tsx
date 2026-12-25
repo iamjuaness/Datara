@@ -41,8 +41,8 @@ export const OPS: Record<Op, string> = {
   aggregate: "Group and summarize",
   join: "Merge with another table",
   union: "Append the rows of another table",
-  fill_null: "Fill nulls",
-  drop_nulls: "Remove rows with nulls",
+  fill_null: "Fill blanks",
+  drop_nulls: "Remove rows with blanks",
   trim: "Trim white space",
   change_case: "Change case",
   replace: "Replace a value",
@@ -418,7 +418,7 @@ export function StepForm({
             <TextField label="Value" value={text} onChange={(e) => setText(e.target.value)} className="w-36" />
             <TextField
               label="New value"
-              hint="Empty makes null"
+              hint="Empty makes a blank"
               value={newText}
               onChange={(e) => setNewText(e.target.value)}
               className="w-36"
