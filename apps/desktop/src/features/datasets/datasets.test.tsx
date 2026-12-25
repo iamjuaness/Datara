@@ -3,6 +3,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderApp } from "../../test/render-app";
+import { suggestSteps } from "./steps";
 
 // jsdom has no canvas. The fake chart shows its option as text.
 vi.mock("../charts/EChart", () => ({
@@ -845,5 +846,21 @@ describe("datasets", () => {
     await screen.findByRole("dialog", { name: "Import file" });
     const previewCall = calls.find((c) => c.cmd === "import_preview");
     expect(previewCall?.args.options?.delimiter).toBeNull();
+  });
+});
+
+describe("suggestSteps", () => {
+  const issue = { severity: "high", column: "day", count: 3, message: "" } as const;
+
+  it("gives the two orders of an ambiguous date as alternatives", () => {
+    const hint = { type: "date", format: "%d/%m/%Y", other: "%m/%d/%Y" } as const;
+    expect(suggestSteps({ ...issue, kind: "text_date", hint }, false)).toEqual([
+      { op: "parse_date", column: "day", format: "%d/%m/%Y" },
+      { op: "parse_date", column: "day", format: "%m/%d/%Y" },
+    ]);
+  });
+
+  it("removes a constant column by name, so that a refresh keeps new columns", () => {
+    expect(suggestSteps({ ...issue, kind: "constant" }, false)).toEqual([{ op: "drop", columns: ["day"] }]);
   });
 });

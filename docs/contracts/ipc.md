@@ -65,7 +65,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 The file extension selects the format: `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.sqlite`, `.sqlite3`, `.db` or a type of an installed plugin. The backend ignores the options of the other formats.
 `sheetName` is a sheet of a workbook or a table of a SQLite database. A `null` value reads the first one.
 `Plugin` is `{ "id", "name", "version", "extensions": string[], "content_hash" }`.
-A `null` delimiter uses a comma for `.csv` and a tab for `.tsv`. A `null` sheet name reads the first sheet.
+A `null` delimiter lets the backend find the delimiter in the first lines. If no delimiter fits, it uses a comma for `.csv` and a tab for `.tsv`. The backend reads UTF-8, UTF-16 with a byte order mark, and Windows-1252. It finds the column types from all rows. A text column with dates in one clear format becomes a `Date` or `Datetime` column. A column in which the day and the month can change places stays text, and its profile has a hint. A `null` sheet name reads the first sheet.
 In a workbook, empty cells and Excel errors are null. Date cells make a `Date` column, or a `Datetime` column if a cell has a time.
 `Preview` is `{ "columns": [{ "name", "data_type" }], "rows": (string | null)[][] }`. A `null` cell is a null value.
 `Dataset` is `{ "id", "project_id", "name", "row_count", "column_count", "created_at" }`.
@@ -78,19 +78,27 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `op` | Fields | Effect |
 | --- | --- | --- |
 | `select` | `columns: string[]` | Keeps these columns, in this order. |
+| `drop` | `columns: string[]` | Removes these columns. |
 | `rename` | `from`, `to` | Gives a column a new name. |
 | `cast` | `column`, `to`: `String`, `Int64`, `Float64`, `Boolean`, `Date` or `Datetime` | Changes the type. A value that does not convert becomes null. |
-| `filter` | `column`, `condition`, `value` | Keeps the rows that meet the condition. `condition` is `equals`, `not_equals`, `greater`, `greater_or_equal`, `less`, `less_or_equal`, `contains`, `is_null` or `is_not_null`. `is_null` and `is_not_null` do not use `value`. A null cell does not meet a comparison. `contains` ignores case. |
+| `parse_date` | `column`, `format` | Reads text as dates with a strftime format, for example `%d/%m/%Y`. A format with hours makes a `Datetime` column. A value that does not fit becomes null. |
+| `parse_number` | `column`, `decimal_comma` | Reads text as numbers. It ignores currency symbols, spaces and thousands separators. `45%` becomes 0.45 and `(12)` becomes -12. Other text becomes null. |
+| `filter` | `column`, `condition`, `value`, `values` | Keeps the rows that meet the condition. `condition` is `equals`, `not_equals`, `greater`, `greater_or_equal`, `less`, `less_or_equal`, `contains`, `not_contains`, `starts_with`, `ends_with`, `in`, `not_in`, `is_null` or `is_not_null`. `in` and `not_in` use the list `values`, with a maximum of 5 000 values. A `null` in the list matches the null cells. The other conditions use `value`, except `is_null` and `is_not_null`. A null cell does not meet a comparison. The text conditions ignore case. |
 | `sort` | `column`, `descending` | Sorts the rows. Nulls go last. Equal rows keep their order. |
 | `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
-| `aggregate` | `by: string[]`, `aggregations: [{ function, column }]` | Makes one row for each group of the `by` columns, in the order of the first row of each group. An empty `by` makes one row for all rows. `function` is `count`, `sum`, `mean`, `min` or `max`. `count` counts the rows and does not use `column`. The result columns are the `by` columns, then `count` or `<column>_<function>`, for example `price_sum`. `sum` and `mean` need a number column. Nulls do not count. |
-| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match) or `left` (all rows; no match gives nulls). The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. |
-| `fill_null` | `column`, `strategy`, `value` | Replaces the null cells of the column. `strategy` is `value` (the `value` field), `mean`, `median` or `mode` (the most frequent value). `mean` and `median` need a number column. The column keeps its type: an integer column gets the mean rounded toward zero. |
+| `aggregate` | `by: string[]`, `aggregations: [{ function, column }]` | Makes one row for each group of the `by` columns, in the order of the first row of each group. An empty `by` makes one row for all rows. `function` is `count`, `distinct`, `sum`, `mean`, `median`, `min`, `max`, `std`, `q1` or `q3`. `count` counts the rows and does not use `column`. The result columns are the `by` columns, then `count` or `<column>_<function>`, for example `price_sum`. `distinct`, `min` and `max` accept all types. The other functions need a number column. Nulls do not count. |
+| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]`, `prefix` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match) or `left` (all rows; no match gives nulls). The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. With a `prefix`, each added column gets the name `<prefix><column>`, and the key columns are added too. |
+| `fill_null` | `column`, `strategy`, `value` | Replaces the null cells of the column. `strategy` is `value` (the `value` field), `mean`, `median`, `mode` (the most frequent value), `forward` (the last value above) or `backward` (the first value below). `mean` and `median` need a number column. The column keeps its type: an integer column gets the mean rounded toward zero. |
 | `drop_nulls` | `columns: string[]` | Removes the rows with a null cell in one or more of the columns. An empty list checks all columns. |
 | `trim` | `column` | Removes the white space at the start and the end of each text value. A text column only. |
 | `change_case` | `column`, `case`: `lower` or `upper` | Changes each text value to lowercase or uppercase. A text column only. |
 | `replace` | `column`, `from`, `to` | Replaces the cells equal to `from` with `to`. A `null` `to` makes the cells null. The values must convert to the column type. |
 | `remove_outliers` | `column` | Removes the rows with a finite value below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Rows with null, NaN or infinity stay. A number column only. |
+| `split` | `column`, `separator`, `parts` | Splits the text at the separator into the new columns `<column>_1` to `<column>_<parts>`. `parts` is from 2 to 20. The last column holds the rest of the text. |
+| `unpivot` | `columns`, `name`, `value` | Makes one row for each cell of `columns`, with the column name in `name` and the cell in `value`. The other columns repeat. |
+| `add_index` | `name` | Adds the row number, from 1, as the first column. |
+| `limit` | `rows` | Keeps the first rows. |
+| `sample` | `rows` | Keeps at most `rows` rows with an equal distance between them. The result is always the same. |
 | `sql` | `query` | Runs one SELECT query with Polars SQL. The table `data` has the rows of the previous steps. The query cannot use table functions such as `read_csv`. Maximum 20 000 characters. |
 | `union` | `dataset_id`, `version_id` | Adds the rows of another dataset of the same project. The two datasets must have the same column names. The result keeps the column order of this dataset. Different types become a common type. |
 
@@ -110,12 +118,15 @@ A recipe has a maximum of 50 steps. A bad step gives `VALIDATION_FAILED` with th
 - `numeric`: `{ "mean", "std", "q1", "median", "q3" }` for a number column, else `null`. NaN and infinity are not in these values. A field is `null` if there are no finite values. `std` is the sample standard deviation.
 - `top_values`: `[{ "value", "count" }]`, the 10 most frequent values that are not null. Equal counts are in value order.
 - `histogram`: `[{ "start", "end", "count" }]`, 20 bins of equal width for a number column. A column with one value has one bin. Other columns have none.
+- `hint`: how to read the values of a text column that holds dates or numbers, or no field. `{ "type": "date", "format", "other" }` or `{ "type": "number", "decimal_comma" }`. `other` is the format with the day and the month in the other order, if that format also fits.
 
-`Issue` is `{ "kind", "severity", "column", "count", "message" }`. The backend finds the issues in the saved profile when it reads the profile. High severity is first.
+`Issue` is `{ "kind", "severity", "column", "count", "message", "hint" }`. `hint` is the hint of the column for the kinds `text_date` and `text_number`. The backend finds the issues in the saved profile when it reads the profile. High severity is first.
 
 | `kind` | Rule | `severity` |
 | --- | --- | --- |
 | `nulls` | The column has null values. | `high` from 50 %, `medium` from 5 %, else `low` |
+| `text_date` | The text values are dates. | `high` |
+| `text_number` | The text values are numbers. | `high` |
 | `duplicate_rows` | Some rows are equal to an earlier row. `column` is `null`. | `medium` |
 | `whitespace` | Some text values start or end with white space. | `medium` |
 | `constant` | All values that are not null are equal, and there are 2 or more rows. | `medium` |

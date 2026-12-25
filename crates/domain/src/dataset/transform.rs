@@ -19,17 +19,34 @@ pub const MAX_STEPS: usize = 50;
 pub enum Step {
     /// Keeps these columns, in this order.
     Select { columns: Vec<String> },
+    /// Removes these columns. A new column of the source stays after a refresh, unlike with `select`.
+    Drop { columns: Vec<String> },
     /// Gives a column a new name.
     Rename { from: String, to: String },
     /// Changes the type of a column. A value that does not convert becomes null.
     Cast { column: String, to: ColumnType },
+    /// Reads the text values of a column as dates with a strftime format, for example `%d/%m/%Y`.
+    /// A format with hours makes a `Datetime` column. A value that does not fit becomes null.
+    ParseDate { column: String, format: String },
+    /// Reads the text values of a column as numbers. It ignores currency symbols, spaces and
+    /// thousands separators. `45%` becomes 0.45 and `(12)` becomes -12. Other text becomes null.
+    ParseNumber {
+        column: String,
+        /// `true` reads `1.234,5` as 1234.5.
+        #[serde(default)]
+        decimal_comma: bool,
+    },
     /// Keeps the rows that meet the condition. A null cell does not meet a comparison.
     Filter {
         column: String,
         condition: Condition,
-        /// The value to compare with. The conditions `is_null` and `is_not_null` do not use it.
+        /// The value to compare with. The conditions `is_null`, `is_not_null`, `in` and `not_in`
+        /// do not use it.
         #[serde(default)]
         value: Option<String>,
+        /// The list of the conditions `in` and `not_in`. A `None` value matches the null cells.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        values: Vec<Option<String>>,
     },
     /// Sorts the rows on one column. Nulls go last. Rows with equal values keep their order.
     Sort { column: String, descending: bool },
@@ -57,6 +74,10 @@ pub enum Step {
         version_id: Option<DatasetVersionId>,
         how: JoinKind,
         on: Vec<JoinKey>,
+        /// With a prefix, each added column gets the name `<prefix><column>`, and the key columns
+        /// of the other dataset are added too.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix: Option<String>,
     },
     /// Adds the rows of another dataset of the project. The two datasets must have the same
     /// column names. The result keeps the column order of this dataset.
@@ -93,6 +114,26 @@ pub enum Step {
     /// Removes the rows with a finite value outside the IQR fences of a number column:
     /// below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Rows with null, NaN or infinity stay.
     RemoveOutliers { column: String },
+    /// Splits the text values of a column at a separator into the new columns `<column>_1`,
+    /// `<column>_2` and so on. The last column holds the rest of the text. The column stays.
+    Split {
+        column: String,
+        separator: String,
+        parts: u32,
+    },
+    /// Turns columns into rows: one row for each cell of `columns`, with the column name in `name`
+    /// and the cell in `value`. The other columns repeat.
+    Unpivot {
+        columns: Vec<String>,
+        name: String,
+        value: String,
+    },
+    /// Adds a column with the row number, from 1, before the other columns.
+    AddIndex { name: String },
+    /// Keeps the first rows.
+    Limit { rows: u32 },
+    /// Keeps at most `rows` rows with an equal distance between them. The result is always the same.
+    Sample { rows: u32 },
     /// Runs one SQL `SELECT` query on the rows (spec 11.14). The query reads the rows of the
     /// previous steps as the table `data`. The query cannot read files.
     Sql { query: String },
@@ -100,6 +141,12 @@ pub enum Step {
 
 /// The maximum number of characters in the query of a SQL step.
 pub const MAX_SQL_CHARS: usize = 20_000;
+
+/// The maximum number of columns that a split step makes.
+pub const MAX_SPLIT_PARTS: u32 = 20;
+
+/// The maximum number of values in the list of a filter.
+pub const MAX_FILTER_VALUES: usize = 5_000;
 
 /// How a fill step finds the new value of the null cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +160,10 @@ pub enum FillStrategy {
     Median,
     /// The most frequent value of the column.
     Mode,
+    /// The last value above the cell that is not null.
+    Forward,
+    /// The first value below the cell that is not null.
+    Backward,
 }
 
 /// The case of a change case step.
@@ -191,7 +242,7 @@ impl Aggregation {
     }
 }
 
-/// The function of an aggregation. Nulls do not count in `sum`, `mean`, `min` and `max`.
+/// The function of an aggregation. Nulls do not count, except in `count`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AggregateFunction {
@@ -201,6 +252,15 @@ pub enum AggregateFunction {
     Mean,
     Min,
     Max,
+    Median,
+    /// The sample standard deviation.
+    Std,
+    /// The first quartile.
+    Q1,
+    /// The third quartile.
+    Q3,
+    /// The number of different values.
+    Distinct,
 }
 
 impl AggregateFunction {
@@ -212,6 +272,11 @@ impl AggregateFunction {
             Self::Mean => "mean",
             Self::Min => "min",
             Self::Max => "max",
+            Self::Median => "median",
+            Self::Std => "std",
+            Self::Q1 => "q1",
+            Self::Q3 => "q3",
+            Self::Distinct => "distinct",
         }
     }
 }
@@ -239,15 +304,28 @@ pub enum Condition {
     LessOrEqual,
     /// The cell, as text, contains the value. Case is ignored.
     Contains,
+    /// The cell, as text, does not contain the value. A null cell meets this condition.
+    NotContains,
+    /// The cell, as text, starts with the value. Case is ignored.
+    StartsWith,
+    /// The cell, as text, ends with the value. Case is ignored.
+    EndsWith,
+    /// The cell is in the list of values.
+    In,
+    /// The cell is not in the list of values. A null cell meets it if the list has no null.
+    NotIn,
     IsNull,
     IsNotNull,
 }
 
 impl Condition {
-    /// Tells if the condition compares the cell with a value.
+    /// Tells if the condition compares the cell with one value.
     #[must_use]
     pub fn needs_value(self) -> bool {
-        !matches!(self, Self::IsNull | Self::IsNotNull)
+        !matches!(
+            self,
+            Self::IsNull | Self::IsNotNull | Self::In | Self::NotIn
+        )
     }
 }
 
@@ -265,6 +343,42 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
             Step::Select { columns } if columns.is_empty() => {
                 return Err(invalid(format!(
                     "Step {number}: select one or more columns."
+                )));
+            }
+            Step::Drop { columns } | Step::Unpivot { columns, .. } if columns.is_empty() => {
+                return Err(invalid(format!(
+                    "Step {number}: select one or more columns."
+                )));
+            }
+            Step::Unpivot { name, value, .. }
+                if name.trim().is_empty() || value.trim().is_empty() || name == value =>
+            {
+                return Err(invalid(format!(
+                    "Step {number}: enter two different names for the new columns."
+                )));
+            }
+            Step::ParseDate { format, .. } if !format.contains('%') => {
+                return Err(invalid(format!(
+                    "Step {number}: enter a date format, for example %d/%m/%Y."
+                )));
+            }
+            Step::Split { separator, .. } if separator.is_empty() => {
+                return Err(invalid(format!("Step {number}: enter a separator.")));
+            }
+            Step::Split { parts, .. } if !(2..=MAX_SPLIT_PARTS).contains(parts) => {
+                return Err(invalid(format!(
+                    "Step {number}: a split makes from 2 to {MAX_SPLIT_PARTS} columns."
+                )));
+            }
+            Step::AddIndex { name } if name.trim().is_empty() => {
+                return Err(invalid(format!("Step {number}: the new name is empty.")));
+            }
+            Step::Limit { rows: 0 } | Step::Sample { rows: 0 } => {
+                return Err(invalid(format!("Step {number}: keep one or more rows.")));
+            }
+            Step::Filter { values, .. } if values.len() > MAX_FILTER_VALUES => {
+                return Err(invalid(format!(
+                    "Step {number}: a filter list can have a maximum of {MAX_FILTER_VALUES} values."
                 )));
             }
             Step::Rename { to, .. } if to.trim().is_empty() => {
@@ -417,6 +531,7 @@ mod tests {
             version_id: None,
             how: JoinKind::Inner,
             on: vec![],
+            prefix: None,
         };
         let err = validate(&[no_keys]).unwrap_err();
         assert_eq!(err.message(), "Step 1: add one or more key columns.");
@@ -428,6 +543,7 @@ mod tests {
             column: "a".into(),
             condition: Condition::Equals,
             value: None,
+            values: vec![],
         };
         let err = validate(&[Step::Dedupe { columns: vec![] }, filter]).unwrap_err();
         assert_eq!(err.code(), ErrorCode::ValidationFailed);

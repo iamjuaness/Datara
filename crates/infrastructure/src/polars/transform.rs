@@ -8,6 +8,8 @@ use datara_domain::dataset::transform::{
 use datara_domain::error::{DomainError, ErrorCode};
 use polars::prelude::*;
 
+use super::detect;
+
 /// Adds the steps to the plan, in order. It checks each column name against the schema
 /// that the previous steps make.
 pub(super) fn apply(
@@ -32,6 +34,19 @@ pub(super) fn apply(
                 .cloned()
                 .ok_or_else(|| invalid(format!("the column `{name}` does not exist.")))
         };
+        let text = |name: &str| match dtype(name)? {
+            DataType::String => Ok(()),
+            _ => Err(invalid(format!(
+                "the column `{name}` is not a text column."
+            ))),
+        };
+        let free = |name: &str| {
+            if schema.contains(name) {
+                Err(invalid(format!("the column `{name}` already exists.")))
+            } else {
+                Ok(())
+            }
+        };
         frame = match step {
             Step::Select { columns } => {
                 for (i, name) in columns.iter().enumerate() {
@@ -41,6 +56,12 @@ pub(super) fn apply(
                     }
                 }
                 frame.select(columns.iter().map(|c| col(c.as_str())).collect::<Vec<_>>())
+            }
+            Step::Drop { columns } => {
+                for name in columns {
+                    dtype(name)?;
+                }
+                frame.drop(by_name(columns.iter().map(String::as_str), true, false))
             }
             Step::Rename { from, to } => {
                 dtype(from)?;
@@ -53,24 +74,58 @@ pub(super) fn apply(
                 dtype(column)?;
                 frame.with_column(col(column.as_str()).cast(data_type(*to)))
             }
+            Step::ParseDate { column, format } => {
+                text(column)?;
+                frame.with_column(detect::parse_date(col(column.as_str()), format))
+            }
+            Step::ParseNumber {
+                column,
+                decimal_comma,
+            } => {
+                text(column)?;
+                frame.with_column(
+                    detect::parse_number(col(column.as_str()), *decimal_comma)
+                        .alias(column.as_str()),
+                )
+            }
             Step::Filter {
                 column,
                 condition,
                 value,
+                values,
             } => {
                 let column_type = dtype(column)?;
                 let cell = col(column.as_str());
                 let value = value.clone().unwrap_or_default();
-                let predicate = match condition {
-                    Condition::IsNull => cell.is_null(),
-                    Condition::IsNotNull => cell.is_not_null(),
-                    Condition::Contains => cell
+                let lower = || {
+                    cell.clone()
                         .cast(DataType::String)
                         .str()
                         .to_lowercase()
                         .str()
-                        .contains_literal(lit(value.to_lowercase()))
-                        .fill_null(lit(false)),
+                };
+                let part = lit(value.to_lowercase());
+                let predicate = match condition {
+                    Condition::IsNull => cell.is_null(),
+                    Condition::IsNotNull => cell.is_not_null(),
+                    Condition::Contains => lower().contains_literal(part).fill_null(lit(false)),
+                    Condition::NotContains => {
+                        lower().contains_literal(part).not().fill_null(lit(true))
+                    }
+                    Condition::StartsWith => lower().starts_with(part).fill_null(lit(false)),
+                    Condition::EndsWith => lower().ends_with(part).fill_null(lit(false)),
+                    Condition::In | Condition::NotIn => {
+                        let found = is_one_of(&cell, values, &column_type).map_err(|value| {
+                            invalid(format!(
+                                "the value `{value}` is not a valid {column_type:?}."
+                            ))
+                        })?;
+                        if *condition == Condition::In {
+                            found
+                        } else {
+                            found.not()
+                        }
+                    }
                     compare => {
                         // A value that does not convert would compare as null and remove all rows.
                         let other = literal(&value, &column_type).ok_or_else(|| {
@@ -126,7 +181,12 @@ pub(super) fn apply(
                             let column_type = dtype(column)?;
                             let cell = col(column.as_str());
                             match function {
-                                AggregateFunction::Sum | AggregateFunction::Mean
+                                AggregateFunction::Sum
+                                | AggregateFunction::Mean
+                                | AggregateFunction::Median
+                                | AggregateFunction::Std
+                                | AggregateFunction::Q1
+                                | AggregateFunction::Q3
                                     if !column_type.is_primitive_numeric() =>
                                 {
                                     return Err(invalid(format!(
@@ -136,6 +196,17 @@ pub(super) fn apply(
                                 }
                                 AggregateFunction::Sum => cell.sum(),
                                 AggregateFunction::Mean => cell.mean(),
+                                AggregateFunction::Median => cell.median(),
+                                AggregateFunction::Std => cell.std(1),
+                                AggregateFunction::Q1 => {
+                                    cell.quantile(lit(0.25), QuantileMethod::Linear)
+                                }
+                                AggregateFunction::Q3 => {
+                                    cell.quantile(lit(0.75), QuantileMethod::Linear)
+                                }
+                                AggregateFunction::Distinct => {
+                                    cell.drop_nulls().n_unique().cast(DataType::Int64)
+                                }
                                 AggregateFunction::Min => cell.min(),
                                 _ => cell.max(),
                             }
@@ -157,7 +228,9 @@ pub(super) fn apply(
                     frame.group_by_stable(keys).agg(results)
                 }
             }
-            Step::Join { how, on, .. } => {
+            Step::Join {
+                how, on, prefix, ..
+            } => {
                 let mut other = input(step, inputs)?;
                 let other_schema = other.collect_schema().map_err(|e| {
                     DomainError::new(
@@ -180,6 +253,21 @@ pub(super) fn apply(
                             key.left, key.right
                         )));
                     }
+                }
+                if let Some(prefix) = prefix {
+                    // The key columns keep their names for the join, so the prefixed keys are copies.
+                    let mut columns: Vec<Expr> = on.iter().map(|k| col(k.right.as_str())).collect();
+                    for name in other_schema.iter_names() {
+                        let new_name = format!("{prefix}{name}");
+                        if on.iter().any(|k| k.right == new_name) {
+                            return Err(invalid(format!(
+                                "the column `{new_name}` already exists."
+                            )));
+                        }
+                        free(&new_name)?;
+                        columns.push(col(name.clone()).alias(new_name));
+                    }
+                    other = other.select(columns);
                 }
                 let left_on: Vec<Expr> = on.iter().map(|k| col(k.left.as_str())).collect();
                 let right_on: Vec<Expr> = on.iter().map(|k| col(k.right.as_str())).collect();
@@ -241,6 +329,15 @@ pub(super) fn apply(
                         )))
                     }
                 };
+                if let FillStrategy::Forward | FillStrategy::Backward = strategy {
+                    let near = if *strategy == FillStrategy::Forward {
+                        FillNullStrategy::Forward(None)
+                    } else {
+                        FillNullStrategy::Backward(None)
+                    };
+                    frame = frame.with_column(cell.fill_null_with_strategy(near));
+                    continue;
+                }
                 let fill = match strategy {
                     FillStrategy::Value => {
                         let value = value.clone().unwrap_or_default();
@@ -258,7 +355,7 @@ pub(super) fn apply(
                         numeric()?;
                         cell.clone().median()
                     }
-                    FillStrategy::Mode => cell.clone().drop_nulls().mode(true).first(),
+                    _ => cell.clone().drop_nulls().mode(true).first(),
                 };
                 frame.with_column(cell.fill_null(fill.cast(column_type)))
             }
@@ -281,11 +378,7 @@ pub(super) fn apply(
                 }
             }
             Step::Trim { column } | Step::ChangeCase { column, .. } => {
-                if dtype(column)? != DataType::String {
-                    return Err(invalid(format!(
-                        "the column `{column}` is not a text column."
-                    )));
-                }
+                text(column)?;
                 let text = col(column.as_str()).str();
                 let changed = match step {
                     Step::ChangeCase {
@@ -339,6 +432,70 @@ pub(super) fn apply(
                     .fill_null(lit(false));
                 frame.filter(outlier.not())
             }
+            Step::Split {
+                column,
+                separator,
+                parts,
+            } => {
+                text(column)?;
+                let pieces = col(column.as_str())
+                    .str()
+                    .splitn(lit(separator.as_str()), *parts as usize);
+                let mut columns = Vec::new();
+                for part in 0..*parts {
+                    let name = format!("{column}_{}", part + 1);
+                    free(&name)?;
+                    columns.push(
+                        pieces
+                            .clone()
+                            .struct_()
+                            .field_by_index(i64::from(part))
+                            .alias(name),
+                    );
+                }
+                frame.with_columns(columns)
+            }
+            Step::Unpivot {
+                columns,
+                name,
+                value,
+            } => {
+                for column in columns {
+                    dtype(column)?;
+                }
+                let index: Vec<PlSmallStr> = schema
+                    .iter_names()
+                    .filter(|n| !columns.iter().any(|c| c == n.as_str()))
+                    .cloned()
+                    .collect();
+                if let Some(taken) = [name, value]
+                    .into_iter()
+                    .find(|n| index.iter().any(|i| i.as_str() == n.as_str()))
+                {
+                    return Err(invalid(format!("the column `{taken}` already exists.")));
+                }
+                frame.unpivot(UnpivotArgsDSL {
+                    on: Some(by_name(columns.iter().map(String::as_str), true, false)),
+                    index: by_name(index, true, false),
+                    variable_name: Some(name.as_str().into()),
+                    value_name: Some(value.as_str().into()),
+                })
+            }
+            Step::AddIndex { name } => {
+                free(name)?;
+                frame
+                    .with_row_index(name.as_str(), Some(1))
+                    .with_column(col(name.as_str()).cast(DataType::Int64))
+            }
+            Step::Limit { rows } => frame.limit(*rows),
+            Step::Sample { rows } => {
+                const INDEX: &str = "__datara_row";
+                let distance = (len() + lit(*rows - 1)).floor_div(lit(*rows));
+                frame
+                    .with_row_index(INDEX, None)
+                    .filter((col(INDEX) % distance).eq(lit(0)))
+                    .drop(by_name([INDEX], true, false))
+            }
             Step::Sql { query } => sql(frame, query).map_err(invalid)?,
         };
     }
@@ -385,6 +542,41 @@ fn check_sql(query: &str) -> Result<(), String> {
         return Err("the SQL query can read only the table `data`.".to_owned());
     }
     Ok(())
+}
+
+/// Tells if a cell is one of the values. A `None` value matches a null cell. A value that does not
+/// convert to the type of the column is the error.
+fn is_one_of(
+    cell: &Expr,
+    values: &[Option<String>],
+    column_type: &DataType,
+) -> Result<Expr, String> {
+    let mut found = if values.contains(&None) {
+        cell.clone().is_null()
+    } else {
+        lit(false)
+    };
+    let texts: Vec<&str> = values.iter().flatten().map(String::as_str).collect();
+    if texts.is_empty() {
+        return Ok(found);
+    }
+    if column_type == &DataType::Boolean {
+        for value in texts {
+            let flag = literal(value, column_type).ok_or(value)?;
+            found = found.or(cell.clone().eq(flag).fill_null(lit(false)));
+        }
+        return Ok(found);
+    }
+    if let Some(bad) = texts.iter().find(|v| literal(v, column_type).is_none()) {
+        return Err((*bad).to_owned());
+    }
+    let list = Series::new(PlSmallStr::EMPTY, texts)
+        .strict_cast(column_type)
+        .map_err(|e| e.to_string())?;
+    Ok(found.or(cell
+        .clone()
+        .is_in(lit(list).implode(true), false)
+        .fill_null(lit(false))))
 }
 
 /// Converts the text of a filter value to the type of the column. Returns `None` if it does not
@@ -561,6 +753,7 @@ mod tests {
             column: column.into(),
             condition,
             value: value.map(Into::into),
+            values: vec![],
         }
     }
 
@@ -641,6 +834,120 @@ mod tests {
         // A null cell does not meet a comparison.
         let df = run(&[filter("quantity", Condition::NotEquals, Some("1"))]);
         assert_eq!(df.height(), 2);
+    }
+
+    #[test]
+    fn list_and_text_filters_keep_the_correct_rows() {
+        let list = |condition, values: &[Option<&str>]| Step::Filter {
+            column: "quantity".into(),
+            condition,
+            value: None,
+            values: values.iter().map(|v| v.map(Into::into)).collect(),
+        };
+        assert_eq!(
+            run(&[list(Condition::In, &[Some("3"), Some("5")])]).height(),
+            2
+        );
+        assert_eq!(run(&[list(Condition::In, &[Some("3"), None])]).height(), 2);
+        assert_eq!(run(&[list(Condition::NotIn, &[Some("1")])]).height(), 3);
+        assert_eq!(
+            run(&[list(Condition::NotIn, &[Some("1"), None])]).height(),
+            2
+        );
+        assert_eq!(run(&[list(Condition::In, &[])]).height(), 0);
+        let err = error(&[list(Condition::In, &[Some("x")])]);
+        assert_eq!(err.message(), "Step 1: the value `x` is not a valid Int64.");
+
+        for (condition, value, rows) in [
+            (Condition::StartsWith, "cof", 2),
+            (Condition::EndsWith, "EA", 2),
+            (Condition::NotContains, "tea", 3),
+        ] {
+            let df = run(&[filter("product", condition, Some(value))]);
+            assert_eq!(df.height(), rows, "{condition:?}");
+        }
+    }
+
+    #[test]
+    fn shape_steps_change_the_table() {
+        let df = run(&[
+            Step::Split {
+                column: "sold_on".into(),
+                separator: "-".into(),
+                parts: 2,
+            },
+            Step::Drop {
+                columns: vec!["sold_on".into()],
+            },
+            Step::AddIndex { name: "row".into() },
+            Step::Limit { rows: 3 },
+        ]);
+        assert_eq!(
+            df.get_column_names(),
+            ["row", "product", "quantity", "sold_on_1", "sold_on_2"]
+        );
+        assert_eq!(texts(&df, "row")[2].as_deref(), Some("3"));
+        assert_eq!(texts(&df, "sold_on_2")[0].as_deref(), Some("02-01"));
+        assert_eq!(texts(&df, "sold_on_2")[2], None, "`bad` has no second part");
+
+        let long = run(&[Step::Unpivot {
+            columns: vec!["product".into(), "sold_on".into()],
+            name: "field".into(),
+            value: "text".into(),
+        }]);
+        assert_eq!(long.shape(), (10, 3));
+        assert_eq!(long.get_column_names(), ["quantity", "field", "text"]);
+
+        assert_eq!(run(&[Step::Sample { rows: 2 }]).height(), 2);
+        assert_eq!(run(&[Step::Sample { rows: 9 }]).height(), 5);
+        let err = error(&[Step::AddIndex {
+            name: "product".into(),
+        }]);
+        assert_eq!(
+            err.message(),
+            "Step 1: the column `product` already exists."
+        );
+    }
+
+    #[test]
+    fn text_becomes_dates_and_numbers_and_fills_from_the_near_rows() {
+        let frame = df!(
+            "day" => ["31/01/2026", "bad"],
+            "price" => ["$1,000", "10%"],
+            "shop" => [Some("North"), None],
+        )
+        .unwrap()
+        .lazy();
+        let steps = [
+            Step::ParseDate {
+                column: "day".into(),
+                format: "%d/%m/%Y".into(),
+            },
+            Step::ParseNumber {
+                column: "price".into(),
+                decimal_comma: false,
+            },
+            Step::FillNull {
+                column: "shop".into(),
+                strategy: FillStrategy::Forward,
+                value: None,
+            },
+        ];
+        let df = apply(frame, &steps, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap();
+        assert_eq!(texts(&df, "day"), [Some("2026-01-31".into()), None]);
+        assert_eq!(df.column("price").unwrap().f64().unwrap().get(1), Some(0.1));
+        assert_eq!(texts(&df, "shop")[1].as_deref(), Some("North"));
+        let err = error(&[Step::ParseNumber {
+            column: "quantity".into(),
+            decimal_comma: false,
+        }]);
+        assert_eq!(
+            err.message(),
+            "Step 1: the column `quantity` is not a text column."
+        );
     }
 
     #[test]
@@ -770,6 +1077,7 @@ mod tests {
             dataset_id: datara_shared::ids::DatasetId::new(),
             version_id: Some(version),
             how,
+            prefix: None,
             on: vec![datara_domain::dataset::transform::JoinKey {
                 left: "product".into(),
                 right: right.into(),
@@ -828,6 +1136,30 @@ mod tests {
             err.message(),
             "Step 1: the column `id` does not exist in the other dataset."
         );
+    }
+
+    #[test]
+    fn a_join_prefix_names_all_added_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let prices = df!("product" => ["Coffee"], "quantity" => [10_i64]).unwrap();
+        let (version, inputs) = input_file(&dir, prices);
+        let mut step = join(version, JoinKind::Left, "product");
+        if let Step::Join { prefix, .. } = &mut step {
+            *prefix = Some("Prices.".into());
+        }
+        let df = apply(sales(), &[step], &inputs).unwrap().collect().unwrap();
+        assert_eq!(
+            df.get_column_names(),
+            [
+                "product",
+                "quantity",
+                "sold_on",
+                "Prices.product",
+                "Prices.quantity"
+            ]
+        );
+        assert_eq!(texts(&df, "Prices.quantity")[0].as_deref(), Some("10"));
+        assert_eq!(df.height(), 5);
     }
 
     #[test]
