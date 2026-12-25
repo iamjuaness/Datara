@@ -58,7 +58,7 @@ Datara can ask a model for a plan of the complete analysis. The model proposes, 
 7. Select **Create the dashboard**.
 
 Datara leaves out each item that does not work with your data, and it tells you why.
-Datara also looks for each number of the conclusions in the results of the charts. It leaves out a conclusion with a number that it does not find.
+Datara also looks for each number of the conclusions in the results of the charts. It leaves out a conclusion without a number, or with a number that it does not find.
 The check finds wrong numbers. It does not find a wrong interpretation, so read the text before you share it.
 
 ## Find your way from Power BI or Tableau

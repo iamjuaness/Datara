@@ -62,6 +62,9 @@ function numbersIn(text: string): { text: string; values: { value: number; unit:
   });
 }
 
+/** `false` for a text that has nothing to check. */
+export const hasNumber = (text: string) => numbersIn(text).length > 0;
+
 /**
  * The numbers of a text that are not in the results (spec 11.21). A number can be a rounded value or fact
  * of `source`, the chart of the text. A number of another chart must be exact, because between many values

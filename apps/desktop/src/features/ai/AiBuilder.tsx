@@ -78,7 +78,7 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
       onPhase("The dashboard is in the report. The model reads its results…");
       const results = await resultsOf(client, chartsOf(checked), after.tables, after.model);
       const { conclusions, nextSteps } = await conclusionsOf(ask, results);
-      const good = conclusions.filter((c) => c.missing.length === 0).map((c) => ({ title: c.title, text: c.source ? `${c.text}\nSource: ${c.source.title}` : c.text }));
+      const good = conclusions.filter((c) => !c.problem).map((c) => ({ title: c.title, text: c.source ? `${c.text}\nSource: ${c.source.title}` : c.text }));
       const next = nextSteps.length > 0 ? [{ title: "Next steps", text: nextSteps.map((s) => `• ${s}`).join("\n") }] : [];
       if (good.length + next.length > 0) report.change((doc) => withFindings(doc, [...good, ...next]));
       return { pages: names, conclusions, nextSteps, problem: null };
@@ -293,8 +293,8 @@ function Failure({ item }: { item: Checked<unknown> }) {
 }
 
 function Done({ result, onReport, onCheck }: { result: AiResult; onReport: () => void; onCheck: () => void }) {
-  const good = result.conclusions.filter((c) => c.missing.length === 0);
-  const bad = result.conclusions.filter((c) => c.missing.length > 0);
+  const good = result.conclusions.filter((c) => !c.problem);
+  const bad = result.conclusions.filter((c) => c.problem);
   return (
     <Card title="The dashboard is ready" description={`Datara made the pages ${result.pages.join(", ")}.`}>
       <div className="flex flex-col gap-4">
@@ -326,11 +326,11 @@ function Done({ result, onReport, onCheck }: { result: AiResult; onReport: () =>
         )}
         {bad.length > 0 && (
           <section aria-label="Conclusions left out">
-            <h3 className="font-medium">Left out: Datara did not find a number in the results</h3>
+            <h3 className="font-medium">Left out: Datara could not verify these conclusions</h3>
             <ul className="mt-2 flex flex-col gap-2 text-text-muted">
               {bad.map((c, i) => (
                 <li key={i}>
-                  {c.title}. {c.text} <span className="text-danger-text">Not found: {c.missing.join(", ")}</span>
+                  {c.title}. {c.text} <span className="text-danger-text">{c.problem}</span>
                 </li>
               ))}
             </ul>

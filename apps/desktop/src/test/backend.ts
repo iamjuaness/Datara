@@ -347,6 +347,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
           findings: [
             { title: "The two products are equal", text: "Each product has 1.5.", chart: 1 },
             { title: "A big change", text: "The sales grew 80%.", chart: 1 },
+            { title: "A good year", text: "The sales are very good.", chart: 1 },
           ],
           next_steps: ["Compare the products each month."],
         };

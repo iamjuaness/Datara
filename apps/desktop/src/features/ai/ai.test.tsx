@@ -228,7 +228,7 @@ describe("the AI view", () => {
     await waitFor(() => expect(calls.some((c) => c.cmd === "dataset_apply_recipe")).toBe(true));
     expect(await screen.findByText("The dashboard is ready")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Verified conclusions" })).toHaveTextContent("Each product has 1.5.");
-    expect(screen.getByRole("region", { name: "Conclusions left out" })).toHaveTextContent("Not found: 80%");
+    expect(screen.getByRole("region", { name: "Conclusions left out" })).toHaveTextContent(/Not found: 80%.*It has no number to check/);
     await waitFor(() => {
       const report = calls.filter((c) => c.cmd === "document_save" && c.args.kind === "report").pop();
       const text = JSON.stringify(report?.args.body);

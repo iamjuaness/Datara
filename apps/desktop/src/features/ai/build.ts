@@ -8,12 +8,13 @@ import type { Visual } from "../report/doc";
 import { fetchAnswer, rowsQuery, type Recipes } from "../report/engine";
 import { readFacts } from "../report/facts";
 import { autoTitle, fieldFormat, questionOf } from "../report/fields";
+import { formatNumber } from "../report/format";
 import { narrative } from "../report/narrative";
 import { compareCells } from "../report/query";
 import { isOrdered, shape } from "../report/shape";
 import { requestConclusions, requestPlan, type AiPlan, type Provider } from "./api";
 import { checkPlan, errorsOf, type CheckedPlan, type Engine, type Project } from "./plan";
-import { resultsText, unverified, type ChartResult } from "./verify";
+import { hasNumber, resultsText, unverified, type ChartResult } from "./verify";
 
 /** A request that the user can stop. */
 export type Ask = { provider: Provider; model: string; goal: string };
@@ -109,7 +110,7 @@ export async function resultsOf(client: QueryClient, visuals: Visual[], tables: 
       if (ordered) rows = [...rows].sort((a, b) => compareCells(a[0], b[0]));
       facts.push(...narrative(shape(answer, { ...visual, kind: "insights" }, question.groups, question.values), axis[0], values[0], fieldFormat(values[0], model), ordered));
       const { goal } = visual.options;
-      if (goal != null) facts.push(`The goal of each group is ${goal}. ${rows.filter((r) => Number(r[1]) >= goal).length} of ${rows.length} groups reach it.`);
+      if (goal != null) facts.push(`The goal of each group is ${formatNumber(goal, fieldFormat(values[0], model))}. ${rows.filter((r) => Number(r[1]) >= goal).length} of ${rows.length} groups reach it.`);
     }
     if (visual.kind === "kpi" && rows[0]) {
       const [value, goal] = [Number(rows[0][0]), Number(visual.options.goal ?? rows[0][1])];
@@ -121,7 +122,7 @@ export async function resultsOf(client: QueryClient, visuals: Visual[], tables: 
   return results;
 }
 
-export type Conclusion = { title: string; text: string; source: ChartResult | null; missing: string[] };
+export type Conclusion = { title: string; text: string; source: ChartResult | null; problem: string | null };
 
 export type AiResult = { pages: string[]; conclusions: Conclusion[]; nextSteps: string[]; problem: string | null };
 
@@ -146,7 +147,9 @@ export async function conclusionsOf(ask: Ask, results: ChartResult[]): Promise<{
   return {
     conclusions: findings.map(({ title, text, chart }) => {
       const source = results.find((r) => r.chart === chart);
-      return { title, text, source: source ?? null, missing: unverified(`${title}\n${text}`, results, source) };
+      const missing = unverified(`${title}\n${text}`, results, source);
+      const problem = missing.length > 0 ? `Not found: ${missing.join(", ")}` : hasNumber(text) ? null : "It has no number to check.";
+      return { title, text, source: source ?? null, problem };
     }),
     nextSteps: next_steps.filter((s) => unverified(s, results).length === 0),
   };
