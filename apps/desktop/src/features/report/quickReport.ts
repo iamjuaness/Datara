@@ -1,6 +1,6 @@
 import { columnRef, type ModelDoc, type ModelMeasure, type Table } from "../model/doc";
 import { newId, type DatePart, type Field, type Page, type Visual, type VisualKind, type Well } from "./doc";
-import { KEY, newVisual } from "./fields";
+import { isKey, newVisual } from "./fields";
 import { AUTO, formatNumber } from "./format";
 import { isDateType, isNumberType, type Cell } from "./query";
 
@@ -32,7 +32,7 @@ const rank = (c: ColumnFacts) => {
   const at = AMOUNTS.findIndex((pattern) => pattern.test(c.name));
   return at < 0 ? AMOUNTS.length : at;
 };
-const isNumber = (c: ColumnFacts) => isNumberType(c.type) && !KEY.test(c.name) && !YEAR.test(c.name) && c.distinct > 1;
+const isNumber = (c: ColumnFacts, rows: number) => isNumberType(c.type) && !isKey(c.name) && !YEAR.test(c.name) && c.distinct > 1 && !(/^U?Int/.test(c.type) && c.distinct === rows);
 /** `true` for two answers: 0 and 1, Yes and No, or true and false. */
 const isAnswer = (c: ColumnFacts) => c.distinct === 2 && (!isNumberType(c.type) || (Number(c.min) === 0 && Number(c.max) === 1));
 
@@ -40,7 +40,7 @@ const isAnswer = (c: ColumnFacts) => c.distinct === 2 && (!isNumberType(c.type) 
 export function valuesOf(table: Table, facts: TableFacts): Value[] {
   const own = facts.columns.filter((c) => c.dataset === table.id);
   const answers = own.filter(isAnswer);
-  const numbers = own.filter((c) => isNumber(c) && !isAnswer(c)).sort((a, b) => rank(a) - rank(b));
+  const numbers = own.filter((c) => isNumber(c, facts.rows) && !isAnswer(c)).sort((a, b) => rank(a) - rank(b));
   const list = [
     ...answers.filter((c) => ANSWERS.test(c.name)).map((c): Value => ({ fn: "share", column: c.name })),
     ...numbers.map((c): Value => ({ fn: MEANS.test(c.name) ? "mean" : "sum", column: c.name })),
@@ -60,7 +60,7 @@ export function datesOf(table: Table, facts: TableFacts): string[] {
 /** The columns with a few different values, the best groups first. */
 export function groupsOf(facts: TableFacts, value: Value): ColumnFacts[] {
   const fits = (c: ColumnFacts) =>
-    c.name !== value.column && !isDateType(c.type) && !KEY.test(c.name) && c.distinct >= 2 && c.distinct <= (/^U?Int/.test(c.type) ? 12 : 30) && !/^(Float|Decimal)/.test(c.type) && c.distinct * 2 <= facts.rows;
+    c.name !== value.column && !isDateType(c.type) && !isKey(c.name) && c.distinct >= 2 && c.distinct <= (/^U?Int/.test(c.type) ? 12 : 30) && !/^(Float|Decimal)/.test(c.type) && c.distinct * 2 <= facts.rows;
   const score = (c: ColumnFacts) => (c.distinct > 12 ? 2 : 0) + (c.distinct === 2 || isNumberType(c.type) ? 1 : 0);
   return facts.columns.filter(fits).sort((a, b) => score(a) - score(b));
 }
@@ -147,7 +147,8 @@ export function quickReport({ table, value, date, groups, goal, lowerIsBetter }:
   };
 
   const own = facts.columns.filter((c) => c.dataset === dataset);
-  const second = own.filter((c) => isNumber(c) && c.name !== value.column && !isAnswer(c)).sort((a, b) => rank(a) - rank(b))[0] as ColumnFacts | undefined;
+  // A number with many values gives a better distribution than a number of a class.
+  const second = own.filter((c) => isNumber(c, facts.rows) && c.name !== value.column && !isAnswer(c)).sort((a, b) => rank(a) - rank(b) || Number(b.distinct > 12) - Number(a.distinct > 12))[0] as ColumnFacts | undefined;
   const secondField: Field | null = second ? { dataset, column: second.name, fn: MEANS.test(second.name) ? "mean" : "sum" } : null;
   const numeric: Field | null = value.column !== null && value.fn !== "share" ? { dataset, column: value.column } : second ? { dataset, column: second.name } : null;
 
@@ -223,6 +224,7 @@ export function quickReport({ table, value, date, groups, goal, lowerIsBetter }:
   } else if (time && period !== "day") {
     details.push((box) => visual("heatmap", box, { axis: [{ ...time, part: "monthName" }], legend: [{ ...time, part: "weekday" }], values: [main] }));
   }
+  for (const group of groups.slice(1)) details.push((box) => visual("insights", box, { values: [main], axis: [group] }, { title: `What the data says about ${group.column}` }));
   if (details.length > 0) pages.push(page("Details", details.slice(0, boxes.length).map((make, i) => make(boxes[i]))));
   return { pages, measures: [...share, goalMeasure, progressMeasure] };
 }

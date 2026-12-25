@@ -387,7 +387,9 @@ function partChart(input: ChartInput): Chart {
     itemStyle: { color: !active(p.key) || p.name === OTHER ? c.quiet : colors[i], opacity: active(p.key) ? 1 : 0.5 },
   }));
   const settings = base(theme, visual, kind === "pie" || kind === "donut" ? data.length : 1);
-  const legend = settings.legend.show;
+  // One part keeps its name in the legend.
+  const legend = options.legend !== "none";
+  settings.legend.show = legend;
   const side = options.legend ?? "right";
   const common = {
     data,

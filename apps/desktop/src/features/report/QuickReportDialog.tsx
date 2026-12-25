@@ -118,13 +118,7 @@ function Answers({ table, facts, onClose, onCreate }: { table: Table; facts: Tab
           onChange={(key) => pick(values.find((v) => valueKey(v) === key) ?? values[0])}
           options={Object.fromEntries(values.map((v) => [valueKey(v), valueText(v)]))}
         />
-        <Select
-          label="Summary"
-          value={value.fn === "mean" ? "mean" : "sum"}
-          disabled={value.fn === "count" || value.fn === "share"}
-          onChange={(fn) => value.column !== null && pick({ fn, column: value.column })}
-          options={SUMMARIES}
-        />
+        {(value.fn === "sum" || value.fn === "mean") && <Select label="Summary" value={value.fn} onChange={(fn) => pick({ fn, column: value.column })} options={SUMMARIES} />}
         <Select
           label="Date"
           value={date}
