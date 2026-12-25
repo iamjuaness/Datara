@@ -555,7 +555,7 @@ mod tests {
         assert_eq!(options["area"]["first_row"], 3);
         let dataset = import(&app, project_id, &messy, options.clone());
         assert_eq!(dataset["row_count"], 2);
-        assert_eq!(dataset["columns"][0]["name"], "city");
+        assert_eq!(rows(&app, &dataset), json!([["Cali", "1"], ["Tunja", "2"]]));
         options["area"]["first_row"] = json!(0);
         let err = invoke(
             &app,
@@ -1719,12 +1719,13 @@ mod tests {
             &fixture("sales_dates.xlsx"),
             workbook_options("Dates"),
         );
-        assert_eq!(types(&app, &dates), ["Date", "Datetime", "String"]);
+        // The last column has dates in text. 15/02 shows that the day is first.
+        assert_eq!(types(&app, &dates), ["Date", "Datetime", "Date"]);
         assert_eq!(
             rows(&app, &dates),
             json!([
-                ["2026-02-01", "2026-02-01 09:00:00", "01/02/2026"],
-                ["2026-02-15", "2026-02-15 10:30:00", "15/02/2026"]
+                ["2026-02-01", "2026-02-01 09:00:00", "2026-02-01"],
+                ["2026-02-15", "2026-02-15 10:30:00", "2026-02-15"]
             ])
         );
 
