@@ -1,0 +1,167 @@
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { dataset, mockBackend, model, project } from "../../test/backend";
+import { renderApp } from "../../test/render-app";
+
+async function openTool(name: string) {
+  renderApp(`/projects/${project.id}/analyze`);
+  const tools = await screen.findByRole("navigation", { name: "Analysis tools" });
+  fireEvent.click(within(tools).getByRole("button", { name: new RegExp(name) }));
+}
+
+afterEach(() => clearMocks());
+
+describe("the Analyze view", () => {
+  it("runs a statistics test as a job and shows the saved result", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Statistics");
+    const form = within(await screen.findByRole("form", { name: "Run a test" }));
+    await waitFor(() => expect(form.getByLabelText("Value column")).toHaveValue("producto"));
+    fireEvent.change(form.getByLabelText("Group column"), { target: { value: "producto" } });
+    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Select a group column that is not the value column.");
+
+    fireEvent.change(form.getByLabelText("Value column"), { target: { value: "precio" } });
+    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "statistics_run")).toBe(true));
+    expect(calls.find((c) => c.cmd === "statistics_run")?.args).toEqual({
+      datasetId: dataset.id,
+      versionId: null,
+      steps: [],
+      test: { test: "t_test", column: "precio", group: "producto" },
+    });
+    const list = within(await screen.findByRole("list", { name: "Analyses" }));
+    expect(list.getByText("t-test of precio by producto")).toBeInTheDocument();
+    expect(list.getByText("0.01200")).toBeInTheDocument();
+    expect(list.getByText("n/a")).toBeInTheDocument();
+    expect(list.getByText(/the means of Café and Té are different/)).toBeInTheDocument();
+    fireEvent.click(list.getByRole("button", { name: "Delete t-test of precio by producto" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Analyses" })).not.toBeInTheDocument());
+  });
+
+  it("runs an opportunity discovery with dimensions", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Statistics");
+    const form = within(await screen.findByRole("form", { name: "Run a test" }));
+    await waitFor(() => expect(form.getByLabelText("Test")).toBeInTheDocument());
+    fireEvent.change(form.getByLabelText("Test"), { target: { value: "discover" } });
+    fireEvent.change(form.getByLabelText("Measure"), { target: { value: "precio" } });
+    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Select from 1 to 10 dimensions.");
+
+    fireEvent.click(form.getByLabelText("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "statistics_run")?.args).toEqual({
+        datasetId: dataset.id,
+        versionId: null,
+        steps: [],
+        test: { test: "discover", measure: "precio", dimensions: ["producto"], date: null },
+      }),
+    );
+  });
+
+  it("asks the AI Analyst and adds its SQL to the recipe", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Ask AI");
+    const keyForm = within(await screen.findByRole("form", { name: "Add an API key" }));
+    fireEvent.change(keyForm.getByLabelText("Anthropic API key"), { target: { value: "sk-ant-x" } });
+    fireEvent.click(keyForm.getByRole("button", { name: "Save key" }));
+    const form = within(await screen.findByRole("form", { name: "Ask the AI Analyst" }));
+    expect(calls.find((c) => c.cmd === "ai_set_key")?.args).toEqual({ key: "sk-ant-x" });
+    await waitFor(() => expect(form.getByLabelText("Model")).toHaveValue("claude-opus-5-5"));
+
+    fireEvent.change(form.getByLabelText("Question"), { target: { value: "Which product sells most?" } });
+    fireEvent.click(form.getByRole("button", { name: "Ask" }));
+    const answer = within(await screen.findByRole("region", { name: "Answer" }));
+    expect(answer.getByText("North sells most.")).toBeInTheDocument();
+    expect(calls.find((c) => c.cmd === "ai_ask")?.args).toEqual({
+      datasetId: dataset.id,
+      versionId: null,
+      steps: [],
+      model: "claude-opus-5-5",
+      question: "Which product sells most?",
+    });
+    fireEvent.click(answer.getByRole("button", { name: "Add to recipe" }));
+    fireEvent.click(screen.getByRole("link", { name: "Data" }));
+    expect(await screen.findByRole("button", { name: /^SQL: SELECT "producto"/ })).toBeInTheDocument();
+  });
+
+  it("trains a model, predicts with it and deletes it", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Prediction models");
+    const form = within(await screen.findByRole("form", { name: "Train a model" }));
+    await waitFor(() => expect(form.getByLabelText("Target")).toHaveValue("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Train model" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Enter a name.");
+
+    fireEvent.change(form.getByLabelText("Name"), { target: { value: " Price model " } });
+    fireEvent.change(form.getByLabelText("Target"), { target: { value: "precio" } });
+    fireEvent.click(form.getByLabelText("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Train model" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "model_train")).toBe(true));
+    expect(calls.find((c) => c.cmd === "model_train")?.args).toEqual({
+      datasetId: dataset.id,
+      versionId: null,
+      steps: [],
+      name: "Price model",
+      spec: { task: "regression", algorithm: "random_forest", target: "precio", features: ["producto"] },
+    });
+    const list = within(await screen.findByRole("list", { name: "Models" }));
+    expect(list.getByText("0.9123")).toBeInTheDocument();
+    expect(list.getByRole("table", { name: "Feature importance of Price model" })).toBeInTheDocument();
+
+    fireEvent.click(list.getByRole("button", { name: "Predict here" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "model_predict")?.args).toEqual({
+        modelId: model.id,
+        datasetId: dataset.id,
+        versionId: null,
+        steps: [],
+      }),
+    );
+    fireEvent.click(list.getByRole("button", { name: "Delete Price model" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Models" })).not.toBeInTheDocument());
+  });
+
+  it("computes the profile of a version as a job and shows it", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Profile and quality");
+    expect(await screen.findByText("This version has no profile yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Compute profile" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "dataset_profile_run")?.args).toEqual({ datasetId: dataset.id, versionId: null }),
+    );
+    expect(await screen.findByText("Nulls 1 (50%) · Distinct 12")).toBeInTheDocument();
+    expect(screen.getByText("2 rows · 2 columns")).toBeInTheDocument();
+    const issues = within(screen.getByRole("region", { name: "Quality issues" }));
+    expect(issues.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "highprecio: 1 value is null (50.0%).Add to recipe",
+      "mediumproducto: 1 text value starts or ends with white space.Add to recipe",
+    ]);
+    // A suggestion adds a step to the recipe. It does not change the data (spec 11.12).
+    fireEvent.click(issues.getByRole("button", { name: "Add to recipe: Fill the nulls of precio with the median" }));
+    fireEvent.click(issues.getByRole("button", { name: "Add to recipe: Remove the white space at the start and end of producto" }));
+    expect(screen.getByText(/Datara added the step/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Histogram of precio in 2 bins from 1.5 to 9" })).toBeInTheDocument();
+    // A column with few values shows its frequent values and no histogram.
+    expect(screen.queryByRole("img", { name: /Histogram of producto/ })).not.toBeInTheDocument();
+    // A column where each value occurs one time shows no frequent values.
+    expect(screen.getAllByText("Each value occurs one time.")).toHaveLength(2);
+    // Max "9.0" shows as "9", like the end of the histogram.
+    expect(screen.getAllByText("9")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Compute again" })).toBeEnabled();
+    // One number column has no correlation. The distribution counts the rows of each category.
+    expect(screen.getByText("A correlation needs two number columns.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.cmd === "dataset_preview" &&
+            JSON.stringify(c.args.page?.steps) === JSON.stringify([{ op: "aggregate", by: ["producto"], aggregations: [{ function: "count" }] }]),
+        ),
+      ).toBe(true),
+    );
+  });
+});

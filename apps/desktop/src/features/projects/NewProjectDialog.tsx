@@ -18,7 +18,7 @@ export function NewProjectDialog() {
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button>
+        <Button variant="secondary">
           <Plus size={16} aria-hidden />
           New project
         </Button>

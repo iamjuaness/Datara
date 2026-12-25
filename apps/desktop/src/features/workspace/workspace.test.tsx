@@ -1,0 +1,81 @@
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { dataset, job, mockBackend, project } from "../../test/backend";
+import { renderApp } from "../../test/render-app";
+import { parseRows, rowsQuery } from "./paste";
+
+const status = "2 rows · 2 columns";
+
+afterEach(() => clearMocks());
+
+describe("the import", () => {
+  it("shows the preview of the file and imports it as a table", async () => {
+    const calls = mockBackend();
+    renderApp(`/projects/${project.id}/data`);
+    fireEvent.click(await screen.findByRole("button", { name: "Get data" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import file" });
+    expect(await within(dialog).findByRole("columnheader", { name: "precio Float64" })).toBeInTheDocument();
+    const preview = calls.find((c) => c.cmd === "import_preview");
+    expect(preview?.args.options?.delimiter).toBeNull();
+
+    fireEvent.change(within(dialog).getByLabelText("Delimiter"), { target: { value: ";" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+    expect(await screen.findByText(status)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const imported = calls.find((c) => c.cmd === "import_dataset");
+    expect(imported?.args).toMatchObject({ path: "C:\\data\\ventas.csv", options: { delimiter: ";" } });
+  });
+
+  it("selects a sheet of a workbook", async () => {
+    const calls = mockBackend("C:\\data\\libro.xlsx");
+    renderApp(`/projects/${project.id}/data`);
+    fireEvent.click(await screen.findByRole("button", { name: "Get data" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import file" });
+    const sheet = await within(dialog).findByRole("combobox", { name: "Sheet" });
+    await waitFor(() => expect(sheet).toHaveValue("Notes"));
+    expect(within(dialog).queryByLabelText("Delimiter")).not.toBeInTheDocument();
+    fireEvent.change(sheet, { target: { value: "Sales" } });
+    await waitFor(() => expect(calls.some((c) => c.cmd === "import_preview" && c.args.options?.sheetName === "Sales")).toBe(true));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+    expect(await screen.findByText(status)).toBeInTheDocument();
+    expect(calls.find((c) => c.cmd === "import_dataset")?.args.options?.sheetName).toBe("Sales");
+  });
+
+  it("selects a table of a SQLite database and offers the file types of the plugins", async () => {
+    const calls = mockBackend("C:\\data\\shop.db");
+    renderApp(`/projects/${project.id}/data`);
+    await waitFor(() => expect(calls.some((c) => c.cmd === "plugin_list")).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Get data" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Import file" }));
+    const table = await dialog.findByLabelText("Table");
+    await waitFor(() => expect(table).toBeEnabled());
+    fireEvent.change(table, { target: { value: "Sales" } });
+    expect(dialog.queryByLabelText("Delimiter")).not.toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "import_preview").pop()?.args.options?.sheetName).toBe("Sales"));
+    const open = calls.find((c) => c.cmd === "plugin:dialog|open")?.args.options as unknown as { filters: { extensions: string[] }[] };
+    expect(open.filters[0].extensions).toEqual(expect.arrayContaining(["parquet", "db", "jsonl"]));
+  });
+
+  it("makes a typed table from a pasted text", () => {
+    const rows = parseRows("city\tsales\tday\nCali\t10\t2026-01-31\nD'Or\t\t\n");
+    expect(rows).toEqual([["city", "sales", "day"], ["Cali", "10", "2026-01-31"], ["D'Or", "", ""]]);
+    expect(rowsQuery(rows).split("\nUNION ALL ")).toEqual([
+      `SELECT 'Cali' AS "city", CAST(10 AS DOUBLE) AS "sales", CAST('2026-01-31' AS DATE) AS "day"`,
+      `SELECT 'D''Or' AS "city", CAST(NULL AS DOUBLE) AS "sales", CAST(NULL AS DATE) AS "day"`,
+    ]);
+  });
+});
+
+describe("the status bar", () => {
+  it("shows a running job with its progress and cancels it", async () => {
+    const running = { ...job, status: "running", progress: 0.4, message: "Converting to Parquet" };
+    const calls = mockBackend(undefined, [dataset], [running]);
+    renderApp(`/projects/${project.id}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Import ventas.csv" }));
+    const row = await screen.findByRole("listitem", { name: "Import ventas.csv" });
+    expect(within(row).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
+    fireEvent.click(within(row).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "job_cancel" && c.args.jobId === job.id)).toBe(true));
+  });
+});

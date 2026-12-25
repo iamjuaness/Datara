@@ -3,21 +3,42 @@
 /* Design tokens. Use these names in components (for example `bg-surface`, `text-text-muted`).
    Do not use raw colors in components. */
 @theme {
+  --color-bg: #f3f2f1;
+  --color-surface: #ffffff;
+  --color-surface-raised: #edebe9;
+  --color-border: #d8d5d2;
+  --color-text: #201f1e;
+  --color-text-muted: #605e5c;
+  --color-accent: #2563c4;
+  --color-accent-hover: #1d53a8;
+  --color-accent-soft: #e4edfa;
+  --color-danger: #c4314b;
+  --color-danger-text: #a4262c;
+  --color-success: #107c10;
+  --color-warning: #8a5a00;
+  --color-focus: #2563c4;
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+/* The dark theme changes the values of the tokens. `lib/theme.ts` sets the attribute. */
+[data-theme="dark"] {
   --color-bg: #0f1216;
   --color-surface: #161a20;
-  --color-surface-raised: #1d222a;
-  --color-border: #2a313b;
+  --color-surface-raised: #222831;
+  --color-border: #2f3742;
   --color-text: #e6e9ef;
   --color-text-muted: #9aa3b2;
   --color-accent: #2f6fd0;
   --color-accent-hover: #3b7ddd;
+  --color-accent-soft: #1c2f4d;
   --color-danger: #d1453d;
   --color-danger-text: #f0817a;
   --color-success: #3fb27f;
+  --color-warning: #e0b04c;
   --color-focus: #7aa7ff;
-
-  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color-scheme: dark;
 }
 
 @layer base {
@@ -32,6 +53,31 @@
   }
 
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-focus;
+    @apply outline-2 -outline-offset-1 outline-focus;
+  }
+}
+
+/* The pages of an export are behind a cover. On paper, only the pages show. */
+.export-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 40;
+}
+
+@media print {
+  html,
+  body {
+    height: auto;
+    print-color-adjust: exact;
+  }
+
+  #root,
+  .export-cover {
+    display: none;
+  }
+
+  .export-stage {
+    position: static;
   }
 }

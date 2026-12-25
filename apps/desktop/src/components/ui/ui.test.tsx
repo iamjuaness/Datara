@@ -1,7 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
-import { AppShell } from "../layout/AppShell";
 import { Button, Card, Dialog, DialogContent, DialogTrigger, TextField } from ".";
 
 describe("Button", () => {
@@ -50,18 +48,5 @@ describe("Dialog", () => {
     expect(screen.getByRole("dialog", { name: "New project" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-});
-
-describe("AppShell", () => {
-  it("renders the main navigation, content and status", () => {
-    render(
-      <MemoryRouter>
-        <AppShell status="ready">page</AppShell>
-      </MemoryRouter>,
-    );
-    expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
-    expect(screen.getByRole("main")).toHaveTextContent("page");
-    expect(screen.getByRole("contentinfo")).toHaveTextContent("ready");
   });
 });

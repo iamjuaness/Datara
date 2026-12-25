@@ -54,7 +54,7 @@ export function outputName(aggregation: Aggregation): string {
 export const COLUMN_TYPES: ColumnType[] = ["String", "Int64", "Float64", "Boolean", "Date", "Datetime"];
 
 /** The maximum number of steps in one recipe. */
-export const MAX_STEPS = 50;
+export const MAX_STEPS = 200;
 
 /** `false` for the conditions that do not compare with one value. */
 export function needsValue(condition: Condition): boolean {
@@ -99,6 +99,14 @@ export const CONDITIONS: Record<Condition, string> = {
   is_null: "is null",
   is_not_null: "is not null",
 };
+
+/** The tables of the project that a query names. A SQL step sends only these tables. */
+export function sqlTables(query: string, datasets: { id: string; name: string }[]): { name: string; dataset_id: string }[] {
+  const text = query.toLowerCase();
+  return datasets
+    .filter((d) => d.name.toLowerCase() !== "data" && text.includes(d.name.toLowerCase()))
+    .map((d) => ({ name: d.name, dataset_id: d.id }));
+}
 
 /** One line of text for a step. `names` gives the name of each dataset of the project by id. */
 export function describe(step: Step, names?: Map<string, string>): string {

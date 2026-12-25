@@ -18,11 +18,16 @@ export const MAX_ROWS = 5000;
 
 export type Cell = string | number | boolean | null;
 
+/** A field that makes groups. `bin` puts a number in intervals of equal width: the group is their index. */
+export type Group = Field & { bin?: { start: number; width: number } };
+
 /** What a visual asks for: one row for each combination of the groups, with the values. */
 export type Question = {
-  groups: Field[];
+  groups: Group[];
   values: Field[];
   filters: Filter[];
+  /** Reads a sample of this number of rows, with the groups as columns and without a summary. */
+  sample?: number;
   /** Sorts on a value in the engine, for a result with more than [`MAX_ROWS`] groups. */
   largestFirst?: boolean;
 };
@@ -40,7 +45,8 @@ export class QueryError extends Error {}
 
 type JoinPath = { from: string; fromColumn: string; to: string; toColumn: string }[];
 
-const DATE_FORMULAS: Record<DatePart, (column: string) => string> = {
+/** The formula of each part of a date. */
+export const DATE_FORMULAS: Record<DatePart, (column: string) => string> = {
   year: (c) => `YEAR(${c})`,
   quarter: (c) => `STARTOFQUARTER(${c})`,
   month: (c) => `STARTOFMONTH(${c})`,
@@ -126,14 +132,20 @@ class Compiler {
   }
 
   /** Makes the column of a field available and returns its name. */
-  column(field: Field): string {
+  column(field: Group): string {
     this.join(field.dataset);
     const ref = this.ref(field.dataset, field.column);
-    if (!field.part) return ref;
-    const name = `${ref} (${DATE_PARTS[field.part]})`;
+    if (field.bin) {
+      const { start, width } = field.bin;
+      return this.add(`${ref} (bin)`, `INT((${columnRef(ref)} - (${start})) / ${width})`);
+    }
+    return field.part ? this.add(`${ref} (${DATE_PARTS[field.part]})`, DATE_FORMULAS[field.part](columnRef(ref))) : ref;
+  }
+
+  private add(name: string, formula: string): string {
     if (!this.added.has(name)) {
       this.added.add(name);
-      this.steps.push({ op: "add_column", name, formula: DATE_FORMULAS[field.part](columnRef(ref)) });
+      this.steps.push({ op: "add_column", name, formula });
     }
     return name;
   }
@@ -145,8 +157,10 @@ class Compiler {
       this.steps.push({ op: "filter", column, condition: "in", values: filter.values });
       return;
     }
-    this.steps.push({ op: "filter", column, condition: filter.condition, value: filter.value });
-    if (filter.condition2) {
+    if (isRule(filter.condition, filter.value)) {
+      this.steps.push({ op: "filter", column, condition: filter.condition, value: filter.value });
+    }
+    if (filter.condition2 && isRule(filter.condition2, filter.value2)) {
       this.steps.push({ op: "filter", column, condition: filter.condition2, value: filter.value2 });
     }
   }
@@ -172,7 +186,12 @@ class Compiler {
 export function isEmptyFilter(filter: Filter): boolean {
   if (filter.mode === "list") return filter.values.length === 0;
   if (filter.mode === "top") return false;
-  return filter.value === "" && filter.condition !== "is_null" && filter.condition !== "is_not_null";
+  return !isRule(filter.condition, filter.value) && !(filter.condition2 && isRule(filter.condition2, filter.value2));
+}
+
+/** `true` if a rule compares with a value or does not need one. */
+function isRule(condition: Filter["condition"], value: string): boolean {
+  return value !== "" || condition === "is_null" || condition === "is_not_null";
 }
 
 function aggregation(field: Field, column: string): Aggregation {
@@ -206,6 +225,10 @@ export function compile(question: Question, model: Model): Query[] {
     // A filter on a table without a relationship does not change this base table.
     for (const filter of filters) if (paths.has(filter.field.dataset)) compiler.filter(filter);
     const by = groups.map((g) => compiler.column(g));
+    if (question.sample !== undefined) {
+      compiler.steps.push({ op: "select", columns: [...new Set(by)] }, { op: "sample", rows: question.sample });
+      return { dataset: base, steps: compiler.steps, values: [], columns: by };
+    }
     const fields = indexes.map((i) => values[i]);
     const measures = compiler.measures(fields.filter((f) => f.measure).map((f) => f.column));
     const all = fields.map((f) => aggregation(f, f.measure ? "" : f.column === "" ? "" : compiler.column(f)));
@@ -293,8 +316,9 @@ export function merge(question: Question, queries: Query[], results: QueryResult
     position.forEach((from, i) => {
       if (from >= 0) types[i < groups ? i : groups + query.values[i - groups]] = result.columns[from].data_type;
     });
-    for (const row of result.rows) {
-      const key = JSON.stringify(position.slice(0, groups).map((p) => row[p]));
+    for (const [index, row] of result.rows.entries()) {
+      // The rows of a sample stay apart, also with equal values.
+      const key = question.sample === undefined ? JSON.stringify(position.slice(0, groups).map((p) => row[p])) : String(index);
       let cells = found.get(key);
       if (!cells) {
         cells = Array<Cell>(width).fill(null);

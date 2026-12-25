@@ -1,8 +1,9 @@
 import { X } from "lucide-react";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Button, Card, TextField } from "../../components/ui";
-import { themeColors } from "../charts/chart";
-import { EChart } from "../charts/EChart";
+import { useTheme } from "../../lib/theme";
+import { EChart } from "../report/EChart";
+import { COLORS } from "../report/palette";
 import { forecastOption } from "./forecast";
 import type { Step } from "../datasets/api";
 import { useAnalyses, useDeleteAnalysis, useRunTest, useStatisticsStatus, type Analysis, type StatTest } from "./api";
@@ -233,6 +234,11 @@ export function StatisticsCard({
 
 function AnalysisResult({ analysis, onDelete }: { analysis: Analysis; onDelete: () => void }) {
   const { result } = analysis;
+  const theme = useTheme();
+  const forecast = useMemo(
+    () => (analysis.test.test === "forecast" && result.table ? forecastOption(result.table, { text: COLORS[theme].muted, accent: COLORS[theme].series[0] }) : null),
+    [analysis.test.test, result.table, theme],
+  );
   return (
     <li className="flex flex-col gap-2 rounded-md border border-border p-3">
       <div className="flex items-center gap-2">
@@ -251,8 +257,10 @@ function AnalysisResult({ analysis, onDelete }: { analysis: Analysis; onDelete: 
         ))}
       </dl>
       <p>{result.conclusion}</p>
-      {analysis.test.test === "forecast" && result.table && (
-        <EChart option={forecastOption(result.table, themeColors())} label={analysis.title} fileName={analysis.title} />
+      {forecast && (
+        <div className="h-80">
+          <EChart option={forecast} label={analysis.title} />
+        </div>
       )}
       {analysis.test.test !== "forecast" && result.table && (
         <div className="overflow-x-auto">
