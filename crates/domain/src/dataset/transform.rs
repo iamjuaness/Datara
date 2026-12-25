@@ -141,6 +141,17 @@ pub enum Step {
     Limit { rows: u32 },
     /// Keeps at most `rows` rows with an equal distance between them. The result is always the same.
     Sample { rows: u32 },
+    /// Removes the rows at these positions. The first row has the position 1.
+    RemoveRows { rows: Vec<u32> },
+    /// Removes some rows at the start and at the end, for example titles and totals.
+    SkipRows {
+        #[serde(default)]
+        first: u32,
+        #[serde(default)]
+        last: u32,
+    },
+    /// Uses the values of the first row as the column names and removes the row.
+    PromoteHeader,
     /// Runs one SQL `SELECT` query on the rows (spec 11.14). The query reads the rows of the
     /// previous steps as the table `data`, and other datasets of the project with the names in
     /// `tables`. The query cannot read files.
@@ -156,6 +167,9 @@ pub const MAX_SQL_CHARS: usize = 20_000;
 
 /// The maximum number of columns that a split step makes.
 pub const MAX_SPLIT_PARTS: u32 = 20;
+
+/// The maximum number of positions in a step that removes rows.
+pub const MAX_REMOVED_ROWS: usize = 10_000;
 
 /// The maximum number of values in the list of a filter.
 pub const MAX_FILTER_VALUES: usize = 5_000;
@@ -407,6 +421,19 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
             Step::Limit { rows: 0 } | Step::Sample { rows: 0 } => {
                 return Err(invalid(format!("Step {number}: keep one or more rows.")));
             }
+            Step::RemoveRows { rows } if rows.is_empty() || rows.contains(&0) => {
+                return Err(invalid(format!(
+                    "Step {number}: enter one or more row numbers, from 1."
+                )));
+            }
+            Step::RemoveRows { rows } if rows.len() > MAX_REMOVED_ROWS => {
+                return Err(invalid(format!(
+                    "Step {number}: one step can remove a maximum of {MAX_REMOVED_ROWS} rows. Use a filter."
+                )));
+            }
+            Step::SkipRows { first: 0, last: 0 } => {
+                return Err(invalid(format!("Step {number}: remove one or more rows.")));
+            }
             Step::Filter { values, .. } if values.len() > MAX_FILTER_VALUES => {
                 return Err(invalid(format!(
                     "Step {number}: a filter list can have a maximum of {MAX_FILTER_VALUES} values."
@@ -498,7 +525,9 @@ mod tests {
                 {"op": "cast", "column": "a", "to": "Int64"},
                 {"op": "filter", "column": "a", "condition": "greater_or_equal", "value": "3"},
                 {"op": "filter", "column": "b", "condition": "is_null"},
-                {"op": "dedupe"}
+                {"op": "dedupe"},
+                {"op": "skip_rows", "last": 1},
+                {"op": "promote_header"}
             ]"#,
         )
         .unwrap();
@@ -510,6 +539,8 @@ mod tests {
             }
         );
         assert_eq!(steps[4], Step::Dedupe { columns: vec![] });
+        assert_eq!(steps[5], Step::SkipRows { first: 0, last: 1 });
+        assert_eq!(steps[6], Step::PromoteHeader);
         assert!(validate(&steps).is_ok());
 
         let fill: Step =
@@ -609,6 +640,9 @@ mod tests {
         };
         assert!(validate(&[rename]).is_err());
         assert!(validate(&[Step::Select { columns: vec![] }]).is_err());
+        assert!(validate(&[Step::RemoveRows { rows: vec![] }]).is_err());
+        assert!(validate(&[Step::RemoveRows { rows: vec![2, 0] }]).is_err());
+        assert!(validate(&[Step::SkipRows { first: 0, last: 0 }]).is_err());
         let many = vec![Step::Dedupe { columns: vec![] }; MAX_STEPS + 1];
         assert!(validate(&many).is_err());
     }

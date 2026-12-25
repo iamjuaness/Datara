@@ -135,6 +135,9 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("unpivot"), columns: z.array(z.string()), name: z.string(), value: z.string() }),
   z.object({ op: z.literal("add_index"), name: z.string() }),
   z.object({ op: z.literal("limit"), rows: z.number() }),
+  z.object({ op: z.literal("remove_rows"), rows: z.array(z.number()) }),
+  z.object({ op: z.literal("skip_rows"), first: z.number(), last: z.number() }),
+  z.object({ op: z.literal("promote_header") }),
   z.object({ op: z.literal("sample"), rows: z.number() }),
   z.object({
     op: z.literal("sql"),

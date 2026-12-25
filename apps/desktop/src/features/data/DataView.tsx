@@ -12,6 +12,7 @@ import {
   FunctionSquare,
   Group,
   Hash,
+  Heading,
   History,
   ListPlus,
   Merge,
@@ -33,7 +34,7 @@ import { Button, cn, Dialog, DialogContent, Popover, type MenuItem } from "../..
 import { useApplyRecipe, useDatasetPage, useVersions, type DatasetDetail, type Step, type Version } from "../datasets/api";
 import { lineage, type Lineage } from "../datasets/lineage";
 import { OPS, StepForm, type Op } from "../datasets/StepForm";
-import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_STEPS, TEXT_CASES, TYPE_NAMES, type TextCase } from "../datasets/steps";
+import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_REMOVED_ROWS, MAX_STEPS, TEXT_CASES, TYPE_NAMES, type TextCase } from "../datasets/steps";
 import { FormulaInput } from "../formulas/FormulaInput";
 import { columnRef } from "../model/doc";
 import { MeasureBar, type MeasureDraft } from "../model/MeasureBar";
@@ -88,6 +89,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
   const [offset, setOffset] = useState(0);
   const [search, setSearch] = useState("");
   const [column, setColumn] = useState<string | null>(null);
+  const [rows, setRows] = useState<number[]>([]);
   const [dialog, setDialog] = useState<StepDialog | null>(null);
   const [values, setValues] = useState<string | null>(null);
   const [formula, setFormula] = useState<ColumnDraft | null>(null);
@@ -114,8 +116,16 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
 
   function change(next: Step[], show: number | null) {
     setDraft(dataset.id, JSON.stringify(next) === JSON.stringify(line.steps) ? null : next);
-    setShownStep(show);
+    showStep(show);
     setOffset(0);
+  }
+  /** The row numbers belong to the step that the grid shows. */
+  function showStep(index: number | null) {
+    setShownStep(index);
+    setRows([]);
+  }
+  function removeRows() {
+    if (rows.length > 0) add({ op: "remove_rows", rows: [...rows].sort((a, b) => a - b) });
   }
   /** Puts a step after the step that the grid shows. */
   function add(...added: Step[]) {
@@ -249,6 +259,9 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
               icon: Rows3,
               disabled: full,
               menu: [
+                { label: "Remove the first or last rows…", onSelect: () => ask("skip_rows") },
+                { label: "Remove rows by number…", onSelect: () => ask("remove_rows") },
+                "separator",
                 { label: "Filter rows…", onSelect: () => ask("filter") },
                 { label: "Keep the first rows…", onSelect: () => ask("limit") },
                 { label: "Keep a sample…", onSelect: () => ask("sample") },
@@ -257,6 +270,14 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
                 { label: "Remove rows with blanks", onSelect: () => add({ op: "drop_nulls", columns: [] }) },
               ],
             },
+            {
+              label: "Remove rows",
+              icon: Trash2,
+              disabled: full || rows.length === 0 || rows.length > MAX_REMOVED_ROWS,
+              onClick: removeRows,
+              hint: rows.length === 0 ? "Select rows with a click on their numbers" : `Remove ${rows.length} selected rows`,
+            },
+            { label: "First row as names", icon: Heading, disabled: full, onClick: () => add({ op: "promote_header" }), hint: "Use the values of the first row as the column names" },
             { label: "Group by", icon: Group, disabled: full, onClick: () => ask("aggregate") },
           ],
         },
@@ -396,6 +417,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
                 event.preventDefault();
                 setSearch(String(new FormData(event.currentTarget).get("search") ?? "").trim());
                 setOffset(0);
+                setRows([]);
               }}
             >
               <input
@@ -425,7 +447,14 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
               page={page.data}
               offset={offset}
               selected={chosen}
-              onSelect={(name) => setColumn(name === column ? null : name)}
+              onSelect={(name) => {
+                setColumn(name === column ? null : name);
+                setRows([]);
+              }}
+              rows={rows}
+              // The numbers of a search are not the positions in the table.
+              onRows={full || search ? undefined : setRows}
+              onDelete={full ? undefined : () => (rows.length > 0 ? removeRows() : chosen && add({ op: "drop", columns: [chosen] }))}
               menu={full ? undefined : columnMenu}
             />
           ) : (
@@ -453,17 +482,17 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
             <VersionHistory dataset={dataset} versions={versions} />
           </div>
           <ol aria-label="Applied steps" className="min-h-0 flex-1 overflow-y-auto px-1.5 text-xs">
-            <StepRow active={at === -1} label={line.base.opaque ? `Version ${line.base.version_number}` : "Source"} onShow={() => setShownStep(-1)} />
+            <StepRow active={at === -1} label={line.base.opaque ? `Version ${line.base.version_number}` : "Source"} onShow={() => showStep(-1)} />
             {steps.map((step, index) => (
               <StepRow
                 key={index}
                 active={index === at}
                 label={describe(step, tableNames)}
-                onShow={() => setShownStep(index === steps.length - 1 ? null : index)}
+                onShow={() => showStep(index === steps.length - 1 ? null : index)}
                 onEdit={() =>
                   step.op === "add_column"
-                    ? (setShownStep(index - 1), setFormula({ name: step.name, formula: step.formula, index }))
-                    : (setShownStep(index - 1), setDialog({ op: step.op, index }))
+                    ? (showStep(index - 1), setFormula({ name: step.name, formula: step.formula, index }))
+                    : (showStep(index - 1), setDialog({ op: step.op, index }))
                 }
                 onRemove={() =>
                   change(

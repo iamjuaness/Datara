@@ -108,6 +108,9 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `add_index` | `name` | Adds the row number, from 1, as the first column. |
 | `limit` | `rows` | Keeps the first rows. |
 | `sample` | `rows` | Keeps at most `rows` rows with an equal distance between them. The result is always the same. |
+| `remove_rows` | `rows: number[]` | Removes the rows at these positions. The first row has the position 1. Maximum 10 000 positions. |
+| `skip_rows` | `first`, `last` | Removes the first `first` rows and the last `last` rows. |
+| `promote_header` | None | Uses the values of the first row as the column names and removes the row. The columns keep their types. |
 | `sql` | `query`, `tables` | Runs one SELECT query with Polars SQL. The table `data` has the rows of the previous steps. `tables` is an optional list of `{ "name", "dataset_id", "version_id" }`: the query reads these datasets with their names. The query cannot use table functions such as `read_csv`. Maximum 20 000 characters. |
 | `union` | `dataset_id`, `version_id` | Adds the rows of another dataset of the same project. The two datasets must have the same column names. The result keeps the column order of this dataset. Different types become a common type. |
 

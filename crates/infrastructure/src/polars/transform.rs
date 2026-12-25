@@ -11,6 +11,9 @@ use polars::prelude::*;
 
 use super::detect;
 
+/// The temporary column with the position of each row.
+const ROW: &str = "__datara_row";
+
 /// Adds the steps to the plan, in order. It checks each column name against the schema
 /// that the previous steps make.
 pub(super) fn apply(
@@ -516,12 +519,46 @@ pub(super) fn apply(
             }
             Step::Limit { rows } => frame.limit(*rows),
             Step::Sample { rows } => {
-                const INDEX: &str = "__datara_row";
                 let distance = (len() + lit(*rows - 1)).floor_div(lit(*rows));
                 frame
-                    .with_row_index(INDEX, None)
-                    .filter((col(INDEX) % distance).eq(lit(0)))
-                    .drop(by_name([INDEX], true, false))
+                    .with_row_index(ROW, None)
+                    .filter((col(ROW) % distance).eq(lit(0)))
+                    .drop(by_name([ROW], true, false))
+            }
+            Step::RemoveRows { rows } => {
+                let positions: Vec<u32> = rows.iter().map(|r| r.saturating_sub(1)).collect();
+                let positions = lit(Series::new(PlSmallStr::EMPTY, positions)).implode(true);
+                frame
+                    .with_row_index(ROW, None)
+                    .filter(col(ROW).is_in(positions, false).not())
+                    .drop(by_name([ROW], true, false))
+            }
+            Step::SkipRows { first, last } => {
+                let row = || col(ROW).cast(DataType::Int64);
+                let end = len().cast(DataType::Int64) - lit(i64::from(*last));
+                frame
+                    .with_row_index(ROW, None)
+                    .filter(row().gt_eq(lit(i64::from(*first))).and(row().lt(end)))
+                    .drop(by_name([ROW], true, false))
+            }
+            Step::PromoteHeader => {
+                let read_error = |e: PolarsError| {
+                    invalid("the first row could not be read.".to_owned())
+                        .with_detail(e.to_string())
+                };
+                let first = frame.clone().limit(1).collect().map_err(read_error)?;
+                if first.height() == 0 {
+                    return Err(invalid("the table has no rows.".to_owned()));
+                }
+                let header = super::rows(&first).map_err(read_error)?;
+                let names = crate::layout::names(&header, first.width());
+                frame.slice(1, IdxSize::MAX).select(
+                    schema
+                        .iter_names()
+                        .zip(names)
+                        .map(|(old, new)| col(old.clone()).alias(new))
+                        .collect::<Vec<_>>(),
+                )
             }
             Step::Sql { query, tables } => {
                 let mut others = Vec::with_capacity(tables.len());
@@ -932,6 +969,26 @@ mod tests {
         }]);
         assert_eq!(long.shape(), (10, 3));
         assert_eq!(long.get_column_names(), ["quantity", "field", "text"]);
+
+        let all = texts(&run(&[]), "product");
+        let removed = run(&[Step::RemoveRows {
+            rows: vec![2, 5, 90],
+        }]);
+        assert_eq!(
+            texts(&removed, "product"),
+            [all[0].clone(), all[2].clone(), all[3].clone()]
+        );
+        let middle = run(&[Step::SkipRows { first: 1, last: 2 }]);
+        assert_eq!(texts(&middle, "product"), all[1..3]);
+        assert_eq!(run(&[Step::SkipRows { first: 4, last: 4 }]).height(), 0);
+        let named = run(&[Step::SkipRows { first: 0, last: 3 }, Step::PromoteHeader]);
+        assert_eq!(named.height(), 1);
+        assert_eq!(
+            named.get_column_names()[0].as_str(),
+            all[0].clone().unwrap()
+        );
+        let err = error(&[Step::SkipRows { first: 9, last: 0 }, Step::PromoteHeader]);
+        assert_eq!(err.message(), "Step 2: the table has no rows.");
 
         assert_eq!(run(&[Step::Sample { rows: 2 }]).height(), 2);
         assert_eq!(run(&[Step::Sample { rows: 9 }]).height(), 5);

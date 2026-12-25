@@ -78,6 +78,26 @@ describe("the Data view", () => {
     );
   });
 
+  it("removes selected rows and columns with the Delete key", async () => {
+    const { lastPage } = setup();
+    await screen.findByRole("list", { name: "Applied steps" });
+    fireEvent.click(await screen.findByRole("button", { name: "Select row 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select row 2" }), { ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Select row 2" }), { key: "Delete" });
+    const rows = { op: "remove_rows", rows: [1, 2] };
+    await waitFor(() => expect(lastPage()?.steps).toEqual([...saved, rows]));
+    expect(screen.getByRole("button", { name: "Remove the rows 1-2" })).toBeInTheDocument();
+    // The selection belongs to the rows before the step.
+    expect(screen.getByRole("button", { name: "Remove rows" })).toBeDisabled();
+
+    const header = screen.getByRole("button", { name: "producto" });
+    fireEvent.click(header);
+    fireEvent.keyDown(header, { key: "Delete" });
+    await waitFor(() => expect(lastPage()?.steps).toEqual([...saved, rows, { op: "drop", columns: ["producto"] }]));
+    fireEvent.click(screen.getByRole("button", { name: "First row as names" }));
+    await waitFor(() => expect(lastPage()?.steps?.pop()).toEqual({ op: "promote_header" }));
+  });
+
   it("adds a column with a formula", async () => {
     const { lastPage } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "New column" }));

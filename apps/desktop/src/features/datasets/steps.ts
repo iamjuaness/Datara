@@ -124,6 +124,34 @@ export function sqlTables(query: string, datasets: { id: string; name: string }[
     .map((d) => ({ name: d.name, dataset_id: d.id }));
 }
 
+/** Writes row numbers with ranges, for example `3-5, 9`. */
+export function rowsText(rows: number[]): string {
+  const parts: [number, number][] = [];
+  for (const row of [...rows].sort((a, b) => a - b)) {
+    const last = parts[parts.length - 1] as [number, number] | undefined;
+    if (last && row <= last[1] + 1) last[1] = row;
+    else parts.push([row, row]);
+  }
+  return parts.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(", ");
+}
+
+/** The maximum number of positions in one step. Keep in sync with crates/domain/src/dataset/transform.rs. */
+export const MAX_REMOVED_ROWS = 10_000;
+
+/** Reads row numbers with ranges. `null` if the text has another form or too many rows. */
+export function parseRowsText(text: string): number[] | null {
+  const rows = new Set<number>();
+  for (const part of text.split(",").map((p) => p.trim()).filter(Boolean)) {
+    const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(part);
+    const [from, to] = [Number(match?.[1]), Number(match?.[2] ?? match?.[1])];
+    if (!match || from < 1 || to < from || to - from >= MAX_REMOVED_ROWS) return null;
+    for (let row = from; row <= to; row++) rows.add(row);
+  }
+  return rows.size > 0 && rows.size <= MAX_REMOVED_ROWS ? [...rows].sort((a, b) => a - b) : null;
+}
+
+const countRows = (n: number) => (n === 1 ? "row" : `${n.toLocaleString("en")} rows`);
+
 /** One line of text for a step. `names` gives the name of each dataset of the project by id. */
 export function describe(step: Step, names?: Map<string, string>): string {
   const other = (id: string) => names?.get(id) ?? "another dataset";
@@ -188,6 +216,14 @@ export function describe(step: Step, names?: Map<string, string>): string {
       return `Add the row number as ${step.name}`;
     case "limit":
       return `Keep the first ${step.rows.toLocaleString("en")} rows`;
+    case "remove_rows": {
+      const text = rowsText(step.rows);
+      return `Remove ${step.rows.length === 1 ? "row" : "the rows"} ${text.length > 60 ? `${text.slice(0, 60)}… (${step.rows.length} rows)` : text}`;
+    }
+    case "skip_rows":
+      return `Remove ${[step.first > 0 && `the first ${countRows(step.first)}`, step.last > 0 && `the last ${countRows(step.last)}`].filter(Boolean).join(" and ")}`;
+    case "promote_header":
+      return "Use the first row as the column names";
     case "sample":
       return `Keep a sample of ${step.rows.toLocaleString("en")} rows`;
     case "sql":
