@@ -120,7 +120,14 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("add_index"), name: z.string() }),
   z.object({ op: z.literal("limit"), rows: z.number() }),
   z.object({ op: z.literal("sample"), rows: z.number() }),
-  z.object({ op: z.literal("sql"), query: z.string() }),
+  z.object({
+    op: z.literal("sql"),
+    query: z.string(),
+    /** The other tables that the query reads with their names. */
+    tables: z
+      .array(z.object({ name: z.string(), dataset_id: z.string(), version_id: z.string().nullable().optional() }))
+      .optional(),
+  }),
 ]);
 
 const versionSchema = z.object({
@@ -129,6 +136,8 @@ const versionSchema = z.object({
   row_count: z.number().nullable(),
   parent_version_id: z.string().nullable(),
   steps: z.array(stepSchema),
+  /** `true` if the steps cannot make this version again. */
+  opaque: z.boolean().default(false),
   content_hash: z.string(),
   created_at: z.string(),
 });
@@ -276,12 +285,36 @@ export function useRefreshDataset(projectId: string) {
   });
 }
 
-/** Starts a job that saves the result of a recipe as a new version. */
+/** Starts a job that makes a new table from another table and a recipe. */
+export function useDeriveDataset(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { datasetId: string; name: string; steps: Step[] }) =>
+      invokeCommand("dataset_derive", jobSchema, args),
+    onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
+  });
+}
+
+export function useRenameDataset(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { datasetId: string; name: string }) => invokeCommand("dataset_rename", z.null(), args),
+    onSuccess: async (_data, { datasetId }) => {
+      await client.invalidateQueries({ queryKey: datasetsKey(projectId) });
+      await client.invalidateQueries({ queryKey: ["datasets", datasetId] });
+    },
+  });
+}
+
+/**
+ * Starts a job that saves the result of a recipe as a new version. The recipe reads the version
+ * `baseVersionId`, or the current version.
+ */
 export function useApplyRecipe(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ datasetId, steps }: { datasetId: string; steps: Step[] }) =>
-      invokeCommand("dataset_apply_recipe", jobSchema, { datasetId, steps }),
+    mutationFn: (args: { datasetId: string; baseVersionId?: string; steps: Step[] }) =>
+      invokeCommand("dataset_apply_recipe", jobSchema, args),
     // The job events refresh the dataset when the job completes.
     onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });
