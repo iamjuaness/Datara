@@ -118,6 +118,10 @@ export const stepSchema = z.discriminatedUnion("op", [
     how: z.enum(["inner", "left"]),
     on: z.array(z.object({ left: z.string(), right: z.string() })),
     prefix: z.string().nullable().optional(),
+    /** The steps that change the other dataset before the join. */
+    get steps(): z.ZodOptional<z.ZodArray<typeof stepSchema>> {
+      return z.array(stepSchema).optional();
+    },
   }),
   z.object({ op: z.literal("union"), dataset_id: z.string(), version_id: z.string().nullable().optional() }),
   z.object({
@@ -295,14 +299,17 @@ export function useDatasetPage(datasetId: string, page: PageRequest) {
   });
 }
 
-/** The versions of a dataset, newest first. The first version is the current version. */
-export function useVersions(datasetId: string, enabled = true) {
-  return useQuery({
-    enabled,
+export function versionsQuery(datasetId: string) {
+  return {
     queryKey: ["datasets", datasetId, "versions"],
     queryFn: () => invokeCommand("dataset_versions", z.array(versionSchema), { datasetId }),
     retry: false,
-  });
+  };
+}
+
+/** The versions of a dataset, newest first. The first version is the current version. */
+export function useVersions(datasetId: string, enabled = true) {
+  return useQuery({ ...versionsQuery(datasetId), enabled });
 }
 
 /** Starts a job that reads the source file again and applies the recipe again (spec 11.18). */

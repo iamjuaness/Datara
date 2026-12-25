@@ -4,7 +4,7 @@ import {
   columnRef,
   findMeasure,
   measureClosure,
-  references,
+  namedTables,
   rewrite,
   tableRef,
   type ModelDoc,
@@ -79,11 +79,7 @@ function reach(model: Model, base: string): Map<string, JoinPath> {
 
 /** The tables that the formulas of some measures read. */
 function measureTables(model: Model, measures: ModelMeasure[]): string[] {
-  const names = new Map(model.tables.map((t) => [t.name.toLowerCase(), t.id]));
-  return measures.flatMap((m) => [
-    m.dataset,
-    ...references(m.formula).flatMap((r) => (r.table === null ? [] : (names.get(r.table.toLowerCase()) ?? []))),
-  ]);
+  return measures.flatMap((m) => [m.dataset, ...namedTables(m.formula, model.tables).map((t) => t.id)]);
 }
 
 /** The tables that a field reads. */

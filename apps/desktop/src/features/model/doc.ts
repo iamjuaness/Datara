@@ -98,15 +98,28 @@ export function findMeasure(model: ModelDoc, name: string): ModelMeasure | undef
   return model.measures.find((m) => same(m.name, name));
 }
 
-/** The table that a new measure belongs to: the first table of its formula, or `fallback`. */
+/** The tables that a formula names: `Table[Column]`, or a table as an argument, for example `COUNTROWS(Table)`. */
+export function namedTables(formula: string, tables: Table[]): Table[] {
+  const refs = references(formula).flatMap((r) => tables.filter((t) => same(r.table, t.name)));
+  const rest = formula.replace(TOKENS, " ");
+  const isArgument = ({ name }: Table) => {
+    const plain = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`[(,;]\\s*(?:'${plain.replace(/'/g, "''")}'|${plain})\\s*[,;)]`, "iu").test(rest);
+  };
+  return [...new Set([...refs, ...tables.filter(isArgument)])];
+}
+
+/**
+ * The table that a new measure belongs to: the table of its columns without a table name, else the first
+ * table that it names, else `fallback`.
+ */
 export function homeOf(formula: string, tables: Table[], fallback: string): string {
   const refs = references(formula);
   const has = (table: Table, name: string) => table.columns.some((c) => same(c.name, name));
-  const named = refs.flatMap((r) => tables.filter((t) => same(r.table, t.name)))[0];
-  if (named) return named.id;
   const own = tables.find((t) => t.id === fallback);
-  const column = refs.find((r) => tables.some((t) => has(t, r.name)));
-  if (!column || (own && has(own, column.name))) return fallback;
+  const column = refs.find((r) => r.table === null && tables.some((t) => has(t, r.name)));
+  if (!column) return namedTables(formula, tables)[0]?.id ?? fallback;
+  if (own && has(own, column.name)) return fallback;
   return tables.find((t) => has(t, column.name))?.id ?? fallback;
 }
 

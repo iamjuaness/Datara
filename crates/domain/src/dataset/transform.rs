@@ -85,6 +85,10 @@ pub enum Step {
         /// of the other dataset are added too.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prefix: Option<String>,
+        /// The steps that change the other dataset before the join. They cannot read a third
+        /// dataset. A preview uses them for corrections that are not saved yet.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<Self>,
     },
     /// Adds the rows of another dataset of the project. The two datasets must have the same
     /// column names. The result keeps the column order of this dataset.
@@ -465,6 +469,17 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
                     "Step {number}: add one or more key columns."
                 )));
             }
+            Step::Join { steps, .. } if !steps.is_empty() => {
+                if steps
+                    .iter()
+                    .any(|s| matches!(s, Step::Join { .. } | Step::Union { .. } | Step::Sql { .. }))
+                {
+                    return Err(invalid(format!(
+                        "Step {number}: the steps of the other dataset cannot read a third dataset."
+                    )));
+                }
+                validate(steps)?;
+            }
             Step::Sql { query, .. } if query.trim().is_empty() => {
                 return Err(invalid(format!("Step {number}: enter a SQL query.")));
             }
@@ -623,9 +638,27 @@ mod tests {
             how: JoinKind::Inner,
             on: vec![],
             prefix: None,
+            steps: vec![],
         };
         let err = validate(&[no_keys]).unwrap_err();
         assert_eq!(err.message(), "Step 1: add one or more key columns.");
+
+        let nested = Step::Join {
+            dataset_id: dataset,
+            version_id: None,
+            how: JoinKind::Inner,
+            on: vec![JoinKey {
+                left: "a".into(),
+                right: "a".into(),
+            }],
+            prefix: None,
+            steps: vec![union],
+        };
+        let err = validate(&[nested]).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "Step 1: the steps of the other dataset cannot read a third dataset."
+        );
     }
 
     #[test]

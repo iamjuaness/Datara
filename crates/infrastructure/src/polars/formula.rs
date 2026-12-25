@@ -12,11 +12,21 @@ const MAX_MEASURE_DEPTH: usize = 20;
 
 type Result<T> = std::result::Result<T, String>;
 
+/// A table that a join added to the rows of the base table.
+#[derive(Clone)]
+pub(super) struct Related {
+    /// The start of the names of its columns, for example `Goals.`.
+    pub prefix: String,
+    /// The column with a different value in each of its rows, for example `Goals.City`.
+    pub key: String,
+}
+
 /// Makes the expression of a calculated column.
 pub(super) fn column(text: &str, schema: &Schema) -> Result<Expr> {
     let node = formula::parse(text).map_err(|e| e.message().to_owned())?;
     let mut compiler = Compiler {
         schema,
+        related: &[],
         measures: &[],
         by: &[],
         totals: Vec::new(),
@@ -30,6 +40,7 @@ pub(super) fn column(text: &str, schema: &Schema) -> Result<Expr> {
 pub(super) fn measure(
     text: &str,
     schema: &Schema,
+    related: &[Related],
     measures: &[Measure],
     by: &[String],
     totals: &mut Vec<Expr>,
@@ -37,6 +48,7 @@ pub(super) fn measure(
     let node = formula::parse(text).map_err(|e| e.message().to_owned())?;
     let mut compiler = Compiler {
         schema,
+        related,
         measures,
         by,
         totals: std::mem::take(totals),
@@ -56,6 +68,8 @@ struct Scope {
     filter: Option<Expr>,
     /// The columns that still make groups after `ALL` or `ALLEXCEPT`. `None` keeps the groups.
     keep: Option<Vec<String>>,
+    /// The table whose rows the aggregation reads. `None` is the table of the columns.
+    table: Option<String>,
 }
 
 impl Scope {
@@ -84,6 +98,7 @@ impl Scope {
 
 struct Compiler<'a> {
     schema: &'a Schema,
+    related: &'a [Related],
     measures: &'a [Measure],
     by: &'a [String],
     totals: Vec<Expr>,
@@ -329,6 +344,55 @@ impl Compiler<'_> {
         text.fill_null(lit(""))
     }
 
+    /// The key of the related table whose rows an aggregation of `value` reads.
+    ///
+    /// shortcut: a row of a related table with no row in the base table is not in the result. Join
+    /// the results of two base tables if a total must have it.
+    fn key(&self, value: &Expr, scope: &Scope) -> Option<Expr> {
+        let find = |column: &str| {
+            self.related
+                .iter()
+                .filter(|r| column.starts_with(&r.prefix))
+                .max_by_key(|r| r.prefix.len())
+        };
+        let table = if let Some(table) = &scope.table {
+            let prefix = format!("{table}.");
+            self.related
+                .iter()
+                .find(|r| r.prefix.eq_ignore_ascii_case(&prefix))?
+        } else {
+            let mut tables = value.into_iter().filter_map(|e| match e {
+                Expr::Column(name) => Some(find(name).map(|r| &r.key)),
+                _ => None,
+            });
+            let first = tables.next()??;
+            if tables.any(|t| t != Some(first)) {
+                return None;
+            }
+            return Some(col(first.as_str()));
+        };
+        Some(col(table.key.as_str()))
+    }
+
+    /// The values of the rows of the scope. The join repeats a row of a related table for each
+    /// row of the base table that uses it. With its `key`, each row counts one time.
+    fn rows(value: Expr, filter: Option<&Expr>, key: Option<&Expr>) -> Expr {
+        let Some(key) = key else {
+            return match filter {
+                Some(filter) => value.filter(filter.clone()),
+                None => value,
+            };
+        };
+        let found = key.clone().is_not_null();
+        let filter = match filter {
+            Some(filter) => filter.clone().and(found),
+            None => found,
+        };
+        value
+            .filter(filter.clone())
+            .gather(key.clone().filter(filter).arg_unique(), false)
+    }
+
     /// Runs an aggregation on the rows of the scope. `make` gets the values of these rows.
     fn aggregate(
         &mut self,
@@ -336,11 +400,13 @@ impl Compiler<'_> {
         scope: &Scope,
         make: impl FnOnce(Expr) -> Expr,
     ) -> Result<Expr> {
-        let rows = match &scope.filter {
-            Some(filter) => value.filter(filter.clone()),
-            None => value,
-        };
-        let result = make(rows);
+        let key = self.key(&value, scope);
+        let result = make(Self::rows(value, scope.filter.as_ref(), key.as_ref()));
+        self.regroup(result, scope)
+    }
+
+    /// Gives a result to the groups that stay after `ALL` or `ALLEXCEPT`.
+    fn regroup(&mut self, result: Expr, scope: &Scope) -> Result<Expr> {
         let Some(keep) = &scope.keep else {
             return Ok(result);
         };
@@ -374,6 +440,21 @@ impl Compiler<'_> {
             ));
         }
         Ok(value)
+    }
+
+    /// The scope of an aggregation that names its table, for example `SUMX(Table, …)`.
+    fn table_rows(&mut self, node: Option<&Node>, scope: &Scope) -> Result<Scope> {
+        let mut table = node;
+        while let Some(Node::Call { args, .. }) = table {
+            table = args.first();
+        }
+        Ok(Scope {
+            table: match table {
+                Some(Node::Name(name)) => Some(name.clone()),
+                _ => None,
+            },
+            ..self.table(node, scope)?
+        })
     }
 
     /// The scope of the rows of a table argument: a table name, `FILTER` or `ALL`.
@@ -459,7 +540,7 @@ impl Compiler<'_> {
             "SUMX" | "AVERAGEX" | "MINX" | "MAXX" | "MEDIANX" | "STDEVX.S" | "STDEVX.P"
             | "COUNTX" => {
                 needs(2, 2)?;
-                let rows = self.table(args.first(), scope)?;
+                let rows = self.table_rows(args.first(), scope)?;
                 let value = self.argument(name, args, 1)?;
                 let plain = name.replacen('X', "", 1);
                 return self.aggregate(value, &rows, |x| statistic(&plain, x));
@@ -481,7 +562,7 @@ impl Compiler<'_> {
             }
             "COUNTROWS" => {
                 needs(0, 1)?;
-                let rows = self.table(args.first(), scope)?;
+                let rows = self.table_rows(args.first(), scope)?;
                 let Some(any) = self.schema.iter_names().next() else {
                     return Ok(lit(0_i64));
                 };
@@ -489,6 +570,11 @@ impl Compiler<'_> {
                     .is_null()
                     .or(lit(true))
                     .cast(DataType::Int64);
+                // Without a table name, the function counts the rows of the base table.
+                let rows = Scope {
+                    table: Some(rows.table.clone().unwrap_or_default()),
+                    ..rows
+                };
                 return self.aggregate(one, &rows, Expr::sum);
             }
             "DISTINCTCOUNT" | "DISTINCTCOUNTNOBLANK" => {
@@ -502,7 +588,7 @@ impl Compiler<'_> {
                 let first = usize::from(name == "PERCENTILEX.INC");
                 needs(2 + first, 2 + first)?;
                 let rows = if first == 1 {
-                    self.table(args.first(), scope)?
+                    self.table_rows(args.first(), scope)?
                 } else {
                     scope.clone()
                 };
@@ -523,12 +609,10 @@ impl Compiler<'_> {
                     Some(filter) => both.and(filter.clone()),
                     None => both,
                 };
-                let plain = Scope {
-                    filter: None,
-                    ..scope.clone()
-                };
-                let result = pearson_corr(x.filter(both.clone()), y.filter(both));
-                return self.aggregate(result, &plain, |x| x);
+                let key = self.key(&(x.clone() + y.clone()), scope);
+                let rows = |value| Self::rows(value, Some(&both), key.as_ref());
+                let result = pearson_corr(rows(x), rows(y));
+                return self.regroup(result, scope);
             }
             "SELECTEDVALUE" | "FIRSTNONBLANKVALUE" => {
                 needs(1, 2)?;
@@ -1286,7 +1370,7 @@ mod tests {
         let df = orders();
         let by: Vec<String> = by.iter().map(|b| (*b).to_owned()).collect();
         let mut totals = Vec::new();
-        let expr = measure(formula, df.schema(), measures, &by, &mut totals)
+        let expr = measure(formula, df.schema(), &[], measures, &by, &mut totals)
             .unwrap_or_else(|e| panic!("{formula}: {e}"));
         let frame = df.lazy().with_columns(totals);
         let keys: Vec<Expr> = by.iter().map(|b| col(b.as_str())).collect();
@@ -1463,7 +1547,7 @@ mod tests {
             ["100", "200"]
         );
         let df = orders();
-        let err = measure("[Loop]", df.schema(), &measures, &[], &mut vec![]).unwrap_err();
+        let err = measure("[Loop]", df.schema(), &[], &measures, &[], &mut vec![]).unwrap_err();
         assert_eq!(err, "the measure [Loop] refers to itself.");
     }
 
@@ -1500,7 +1584,7 @@ mod tests {
                 "{formula}"
             );
         }
-        let err = measure("[sales]", df.schema(), &[], &[], &mut vec![]).unwrap_err();
+        let err = measure("[sales]", df.schema(), &[], &[], &[], &mut vec![]).unwrap_err();
         assert_eq!(
             err,
             "a measure needs one value for many rows. Use a function, for example SUM([sales])."
