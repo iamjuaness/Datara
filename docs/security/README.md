@@ -6,7 +6,8 @@ This page tells what Datara protects, how it does it, and what it does not do.
 
 | Feature | Data | Destination |
 | --- | --- | --- |
-| AI Analyst | The question, the column names and types, the row count and the profile statistics. The statistics can include frequent values and the smallest and largest values. Never the rows. | Anthropic API, only when the user asks a question |
+| AI Analyst | The question, the column names and types, the row count and the profile statistics. The statistics can include frequent values and the smallest and largest values. Never the rows. | The provider that the user selects, only when the user asks a question: OpenRouter, the Anthropic API, or Ollama on the same computer |
+| AI Analyst, list of models | No user data | OpenRouter, only when the user selects it and has a key |
 | First run of the Python Worker | No user data. It downloads the locked packages. | PyPI |
 
 No other feature uses the network. Datara has no telemetry and no auto-update.
@@ -17,7 +18,7 @@ No other feature uses the network. Datara has no telemetry and no auto-update.
 | --- | --- | --- |
 | The web page runs strange code | The CSP permits only the scripts of the app. The window has only the core, open and save permissions. | `tauri.conf.json`, `capabilities/default.json` |
 | The web page writes any file | Each export command checks the full path and the extension. The chart and report commands also check the content. | IPC tests in `commands/visuals.rs` and `commands/imports.rs` |
-| The API key leaks | The key stays in the credential store of the operating system. No command returns it. | `the_ai_analyst_gets_a_summary_without_rows` |
+| An API key leaks | Each key stays in the credential store of the operating system. No command returns it. | `the_ai_analyst_gets_a_summary_without_rows` |
 | A plugin attacks the computer | WebAssembly with no imports, a memory limit and a fuel limit (ADR-014). | `a_plugin_cannot_use_the_computer_or_run_without_end` |
 | A plugin id leaves its folder | The id has only lowercase letters, digits and hyphens. | `a_manifest_with_unsafe_fields_is_refused` |
 | An import changes a database | SQLite databases open read-only. A table name must be in the schema. | `reads_tables_and_views_with_their_types` |

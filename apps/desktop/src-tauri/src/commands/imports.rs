@@ -286,6 +286,7 @@ mod tests {
                 crate::commands::plugins::plugin_install,
                 crate::commands::plugins::plugin_remove,
                 crate::commands::ai::ai_status,
+                crate::commands::ai::ai_models,
                 crate::commands::ai::ai_set_key,
                 crate::commands::ai::ai_delete_key,
                 crate::commands::ai::ai_ask
@@ -1263,43 +1264,54 @@ mod tests {
         let csv =
             json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
         let dataset = import(&app, &project_id, &path, csv);
-        let ask = |model: &str| {
+        let ask = |provider: &str, model: &str| {
             invoke(
                 &app,
                 "ai_ask",
-                json!({ "datasetId": dataset["id"], "versionId": null, "steps": [{ "op": "drop_nulls", "columns": [] }], "model": model, "question": " Total? " }),
+                json!({ "datasetId": dataset["id"], "versionId": null, "steps": [{ "op": "drop_nulls", "columns": [] }], "provider": provider, "model": model, "question": " Total? " }),
             )
         };
-        let status = invoke(&app, "ai_status", json!({})).unwrap();
-        assert_eq!(status["has_key"], false);
-        assert_eq!(status["models"][0], "claude-opus-5-5");
+        let set_key = |key: &str| {
+            invoke(
+                &app,
+                "ai_set_key",
+                json!({ "provider": "openrouter", "key": key }),
+            )
+        };
+        let status = || invoke(&app, "ai_status", json!({})).unwrap();
         assert_eq!(
-            ask("claude-opus-5-5").unwrap_err()["code"],
-            "VALIDATION_FAILED"
+            status(),
+            json!([
+                { "id": "openrouter", "needs_key": true, "has_key": false },
+                { "id": "ollama", "needs_key": false, "has_key": false },
+                { "id": "anthropic", "needs_key": true, "has_key": false },
+            ])
         );
         assert_eq!(
-            invoke(&app, "ai_set_key", json!({ "key": "bad key" })).unwrap_err()["code"],
+            ask("openrouter", "openrouter/free").unwrap_err()["code"],
             "VALIDATION_FAILED"
         );
+        assert_eq!(set_key("bad key").unwrap_err()["code"], "VALIDATION_FAILED");
+        // A provider on this computer needs no key.
+        ask("ollama", "qwen3.5:latest").unwrap();
 
-        invoke(&app, "ai_set_key", json!({ "key": " sk-ant-test " })).unwrap();
+        set_key(" sk-or-test ").unwrap();
+        assert_eq!(status()[0]["has_key"], true);
+        assert_eq!(status()[2]["has_key"], false);
         assert_eq!(
-            invoke(&app, "ai_status", json!({})).unwrap()["has_key"],
-            true
+            ask("openrouter", "two words").unwrap_err()["code"],
+            "VALIDATION_FAILED"
         );
-        assert_eq!(ask("gpt-5").unwrap_err()["code"], "VALIDATION_FAILED");
-        let answer = ask("claude-opus-5-5").unwrap();
+        let models = invoke(&app, "ai_models", json!({ "provider": "openrouter" })).unwrap();
+        let answer = ask("openrouter", models[0]["id"].as_str().unwrap()).unwrap();
         let context: Value = serde_json::from_str(answer["answer"].as_str().unwrap()).unwrap();
         assert_eq!(context["rows"], 2);
         assert_eq!(context["columns"][0]["name"], "client");
         assert!(!answer["answer"].as_str().unwrap().contains("Private"));
         assert!(answer["sql"].as_str().unwrap().starts_with("SELECT"));
 
-        invoke(&app, "ai_delete_key", json!({})).unwrap();
-        assert_eq!(
-            invoke(&app, "ai_status", json!({})).unwrap()["has_key"],
-            false
-        );
+        invoke(&app, "ai_delete_key", json!({ "provider": "openrouter" })).unwrap();
+        assert_eq!(status()[0]["has_key"], false);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 import { Bot, ChartScatter, ClipboardCheck, FlaskConical, type LucideIcon } from "lucide-react";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 import { cn, Select } from "../../components/ui";
 import { AiAnalystCard } from "../ai/AiAnalystCard";
 import { EmptyProject } from "../data/EmptyProject";
@@ -7,6 +8,7 @@ import { useVersions, type DatasetDetail, type Step } from "../datasets/api";
 import { lineage } from "../datasets/lineage";
 import { ProfileCard } from "../datasets/ProfileCard";
 import { ModelsCard } from "../models/ModelsCard";
+import { newId } from "../report/doc";
 import { StatisticsCard } from "../statistics/StatisticsCard";
 import { useWorkspace } from "../workspace/context";
 import { StatusBar } from "../workspace/StatusBar";
@@ -28,7 +30,8 @@ function useAppliedSteps(datasetId: string): Step[] {
 
 /** The analysis tools for one table (spec 11.20). */
 export function AnalyzeView() {
-  const { project, datasets, tableId, selectTable, drafts, setDraft, notify } = useWorkspace();
+  const { project, datasets, tableId, selectTable, drafts, setDraft, notify, model } = useWorkspace();
+  const navigate = useNavigate();
   const [toolId, setToolId] = useState("profile");
   const dataset = datasets.find((d) => d.id === tableId);
   if (!dataset) return <EmptyProject projectId={project.id} />;
@@ -37,6 +40,12 @@ export function AnalyzeView() {
   function addStep(target: DatasetDetail, steps: Step[], step: Step) {
     setDraft(target.id, [...(drafts[target.id] ?? steps), step]);
     notify({ kind: "info", text: "Datara added the step. Open the Data view to see the result and to apply it." });
+  }
+
+  /** Puts a query first, because the SQL view shows the first query. */
+  function openSql(sql: string) {
+    model.change((doc) => ({ ...doc, queries: [{ id: newId(), name: `Query ${doc.queries.length + 1}`, sql }, ...doc.queries] }));
+    void navigate(`/projects/${project.id}/sql`);
   }
 
   return (
@@ -68,7 +77,7 @@ export function AnalyzeView() {
         </nav>
         <div className="min-w-0 flex-1 overflow-y-auto p-6">
           <div className="mx-auto max-w-5xl">
-            <Tool key={`${dataset.id}-${dataset.version_number}`} id={toolId} dataset={dataset} onStep={addStep} />
+            <Tool key={`${dataset.id}-${dataset.version_number}`} id={toolId} dataset={dataset} onStep={addStep} onOpenSql={openSql} />
           </div>
         </div>
       </div>
@@ -85,10 +94,12 @@ function Tool({
   id,
   dataset,
   onStep,
+  onOpenSql,
 }: {
   id: string;
   dataset: DatasetDetail;
   onStep: (dataset: DatasetDetail, steps: Step[], step: Step) => void;
+  onOpenSql: (query: string) => void;
 }) {
   const applied = useAppliedSteps(dataset.id);
   const columns = dataset.columns.map((c) => c.name);
@@ -99,7 +110,7 @@ function Tool({
     case "models":
       return <ModelsCard {...props} />;
     case "ai":
-      return <AiAnalystCard datasetId={dataset.id} versionId={null} steps={NO_STEPS} onUseSql={(query) => onStep(dataset, applied, { op: "sql", query })} />;
+      return <AiAnalystCard datasetId={dataset.id} versionId={null} steps={NO_STEPS} onOpenSql={onOpenSql} />;
     default:
       return <ProfileCard dataset={dataset} version={null} onSuggest={(step) => onStep(dataset, applied, step)} />;
   }

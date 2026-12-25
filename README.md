@@ -12,7 +12,7 @@ Status: beta of version 1.0. All stages of `docs/specifications/functional-techn
 - Clean and transform data with a recipe. Each result is a new version.
 - Profile the data, make charts and dashboards, and export an HTML report.
 - Run statistics tests, forecasts, models and opportunity discovery.
-- Ask the AI Analyst with your own Anthropic API key.
+- Ask the AI Analyst. Use a free OpenRouter model, a local Ollama model, or your own Anthropic API key. The AI Analyst is optional.
 
 Statistics and models need `uv`. All data stays on your computer. Read `docs/security/README.md` for the one exception, the AI Analyst.
 

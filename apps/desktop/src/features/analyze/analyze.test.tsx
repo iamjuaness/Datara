@@ -62,15 +62,15 @@ describe("the Analyze view", () => {
     );
   });
 
-  it("asks the AI Analyst and adds its SQL to the recipe", async () => {
+  it("asks the AI Analyst, shows the result of its SQL and opens the query", async () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Ask AI");
     const keyForm = within(await screen.findByRole("form", { name: "Add an API key" }));
-    fireEvent.change(keyForm.getByLabelText("Anthropic API key"), { target: { value: "sk-ant-x" } });
+    fireEvent.change(keyForm.getByLabelText("OpenRouter API key"), { target: { value: "sk-or-x" } });
     fireEvent.click(keyForm.getByRole("button", { name: "Save key" }));
     const form = within(await screen.findByRole("form", { name: "Ask the AI Analyst" }));
-    expect(calls.find((c) => c.cmd === "ai_set_key")?.args).toEqual({ key: "sk-ant-x" });
-    await waitFor(() => expect(form.getByLabelText("Model")).toHaveValue("claude-opus-5-5"));
+    expect(calls.find((c) => c.cmd === "ai_set_key")?.args).toEqual({ provider: "openrouter", key: "sk-or-x" });
+    await waitFor(() => expect(form.getByLabelText("Model")).toHaveValue("openrouter/free"));
 
     fireEvent.change(form.getByLabelText("Question"), { target: { value: "Which product sells most?" } });
     fireEvent.click(form.getByRole("button", { name: "Ask" }));
@@ -80,12 +80,26 @@ describe("the Analyze view", () => {
       datasetId: dataset.id,
       versionId: null,
       steps: [],
-      model: "claude-opus-5-5",
+      provider: "openrouter",
+      model: "openrouter/free",
       question: "Which product sells most?",
     });
-    fireEvent.click(answer.getByRole("button", { name: "Add to recipe" }));
-    fireEvent.click(screen.getByRole("link", { name: "Data" }));
-    expect(await screen.findByRole("button", { name: /^SQL: SELECT "producto"/ })).toBeInTheDocument();
+    expect(await answer.findByRole("table", { name: "Result of the query" })).toBeInTheDocument();
+    fireEvent.click(answer.getByRole("button", { name: "Open in the SQL view" }));
+    expect((await screen.findByLabelText<HTMLTextAreaElement>("SQL query")).value).toMatch(/^SELECT "producto"/);
+  });
+
+  it("asks a model on this computer without a key", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Ask AI");
+    fireEvent.click(await screen.findByRole("radio", { name: "Ollama" }));
+    const form = within(await screen.findByRole("form", { name: "Ask the AI Analyst" }));
+    await waitFor(() => expect(form.getByLabelText("Model")).toHaveValue("qwen3.5:latest"));
+    fireEvent.change(form.getByLabelText("Question"), { target: { value: "How many rows?" } });
+    fireEvent.click(form.getByRole("button", { name: "Ask" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "ai_ask")?.args).toMatchObject({ provider: "ollama", model: "qwen3.5:latest" }),
+    );
   });
 
   it("trains a model, predicts with it and deletes it", async () => {

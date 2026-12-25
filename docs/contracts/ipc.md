@@ -50,10 +50,11 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `model_train` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "name", "spec": ModelSpec }` | `Job` with the operation `model.train`. On success, `result_ref` is the id of the saved model. |
 | `model_list` | `{ "projectId" }` | `Model[]`, newest first |
 | `model_delete` | `{ "modelId" }` | `null`. Also deletes the model file. |
-| `ai_status` | none | `{ "has_key", "models": string[] }`. It never returns the key. The first model is the default. |
-| `ai_set_key` | `{ "key" }` | `null`. Stores the Anthropic API key in the credential store of the operating system. A key with spaces gives `VALIDATION_FAILED`. |
-| `ai_delete_key` | none | `null` |
-| `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. Without a key, it gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
+| `ai_status` | none | `[{ "id": "openrouter" \| "ollama" \| "anthropic", "needs_key", "has_key" }]`. It never returns a key. |
+| `ai_models` | `{ "provider" }` | `[{ "id", "name", "free" }]`. The first model is the default. OpenRouter and Ollama give their own list. No connection gives `AI_PROVIDER_ERROR`. |
+| `ai_set_key` | `{ "provider", "key" }` | `null`. Stores the API key of the provider in the credential store of the operating system. A key with spaces gives `VALIDATION_FAILED`. |
+| `ai_delete_key` | `{ "provider" }` | `null` |
+| `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "provider", "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. A provider that needs a key and has none gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
 | `plugin_list` | none | `Plugin[]`, in id order |
 | `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
 | `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
