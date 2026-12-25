@@ -683,11 +683,8 @@ mod tests {
             csv(",", false, &[]),
         );
         assert_eq!(small["row_count"], 5);
-        // CSV dates stay text: the reader does not guess a date format (spec 11.5).
-        assert_eq!(
-            types(&app, &small),
-            ["String", "Int64", "Float64", "String"]
-        );
+        // Dates in one clear format become a date column (spec 11.20).
+        assert_eq!(types(&app, &small), ["String", "Int64", "Float64", "Date"]);
 
         let utf8 = import(
             &app,
