@@ -1,20 +1,23 @@
 # Datara
 
-Discover what data holds.
+Discover what data holds. Open a CSV file, analyze it and make a dashboard with goals.
 
-Datara is a local-first desktop app for data analysis. Stack: Tauri 2, Rust, React, TypeScript.
+Datara is a free, local-first desktop app for data analysis. Its views work like the views of Power BI and Tableau. Stack: Tauri 2, Rust, React, TypeScript.
 
 Status: beta of version 1.0. All stages of `docs/specifications/functional-technical-spec.md` are complete.
 
 ## Functions
 
 - Import CSV, TSV, Excel, Parquet and SQLite files. Plugins add more file types.
-- Clean and transform data with a recipe. Each result is a new version.
-- Profile the data, make charts and dashboards, and export an HTML report.
+- Clean and transform data with buttons, formulas or SQL. Each result is a new version.
+- Connect tables in a model. Write measures with DAX or Excel formulas.
+- Make a quick report with goals, or drag fields to a page. Export HTML, PDF or images.
 - Run statistics tests, forecasts, models and opportunity discovery.
 - Ask the AI Analyst. Use a free OpenRouter model, a local Ollama model, or your own Anthropic API key. The AI Analyst is optional.
 
 The installer includes `uv`, which prepares Python for the statistics and the models. The first test downloads Python and its packages one time. No part of Datara needs a paid service. All data stays on your computer. Read `docs/security/README.md` for the one exception, the AI Analyst.
+
+Read `docs/guide/README.md` to make your first dashboard.
 
 ## Development
 

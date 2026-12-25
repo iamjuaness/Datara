@@ -8,7 +8,7 @@ This page tells what Datara protects, how it does it, and what it does not do.
 | --- | --- | --- |
 | AI Analyst | The question, the column names and types, the row count and the profile statistics. The statistics can include frequent values and the smallest and largest values. Never the rows. | The provider that the user selects, only when the user asks a question: OpenRouter, the Anthropic API, or Ollama on the same computer |
 | AI Analyst, list of models | No user data | OpenRouter, only when the user selects it and has a key |
-| First run of the Python Worker | No user data. It downloads the locked packages. | PyPI |
+| First run of the Python Worker | No user data. It downloads Python, if the computer does not have it, and the locked packages. | GitHub and PyPI |
 
 No other feature uses the network. Datara has no telemetry and no auto-update.
 
