@@ -182,6 +182,10 @@ mod tests {
             unimplemented!()
         }
 
+        fn write_export(&self, _path: &Path, _contents: &[u8]) -> Result<(), DomainError> {
+            unimplemented!()
+        }
+
         fn calculate_hash(&self, _path: &Path) -> Result<String, DomainError> {
             unimplemented!()
         }

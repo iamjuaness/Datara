@@ -18,8 +18,9 @@ export function reportFile(title: string, pages: { name: string; html: string }[
 <style>${css.replace(/<\//g, "<\\/")}
 html, body { height: auto; }
 body { margin: 0; padding: 24px; background: #edebe9; }
-section { margin: 0 auto 32px; width: max-content; }
-h2 { margin: 0 0 8px; font-weight: 600; }
+/* Each visual is a section too, so these rules are only for the pages. */
+body > section { margin: 0 auto 32px; width: max-content; }
+body > section > h2 { margin: 0 0 8px; font-weight: 600; }
 .meta { width: max-content; margin: 0 auto; color: #605e5c; }
 </style>
 </head>

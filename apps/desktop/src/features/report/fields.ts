@@ -120,7 +120,10 @@ export function fieldFormat(field: Field, model: ModelDoc, options: Options = {}
   return options.format ? { ...base, short: options.format.short, decimals: options.format.decimals ?? base.decimals } : base;
 }
 
-const KEY = /(^|[\s_-])(id|code|key|zip|codigo|código)$/i;
+/** `true` for the name of a key, for example `order_id`, `Zip` or `PassengerId`. A sum of keys has no meaning. */
+export function isKey(name: string): boolean {
+  return /(^|[\s_-])(id|code|key|zip|codigo|código)$/i.test(name) || /[a-z](Id|ID|Code|Key)$/.test(name);
+}
 
 /** A column or a measure in the form that a well needs: with a summary, with a date part, or as it is. */
 export function fieldFor(spec: WellSpec, kind: VisualKind, field: Field, tables: Table[]): Field {
@@ -130,9 +133,9 @@ export function fieldFor(spec: WellSpec, kind: VisualKind, field: Field, tables:
   if (spec.value) {
     if (field.fn) return { ...base, fn: field.fn, label: field.label, calc: field.calc };
     // A table shows texts and dates as they are.
-    if (kind === "table" && (!isNumberType(type) || KEY.test(field.column))) return base;
+    if (kind === "table" && (!isNumberType(type) || isKey(field.column))) return base;
     if (kind === "scatter" && spec.well !== "size") return base;
-    return { ...base, fn: isNumberType(type) && !KEY.test(field.column) ? "sum" : "distinct" };
+    return { ...base, fn: isNumberType(type) && !isKey(field.column) ? "sum" : "distinct" };
   }
   const grouped = isDateType(type) && kind !== "slicer" && kind !== "histogram" && spec.well !== "field";
   return grouped ? { ...base, part: field.part ?? "month" } : base;
@@ -159,7 +162,7 @@ export function addField(visual: Visual, well: Well, field: Field, tables: Table
 /** The best well for a field that the user selects in the Data pane. */
 export function defaultWell(visual: Visual, field: Field, tables: Table[]): Well | null {
   const specs = VISUAL_WELLS[visual.kind];
-  const number = field.measure || (isNumberType(fieldType(field, tables)) && !KEY.test(field.column));
+  const number = field.measure || (isNumberType(fieldType(field, tables)) && !isKey(field.column));
   const fits = (s: WellSpec) => accepts(s, field) && (visual.wells[s.well]?.length ?? 0) < s.max;
   const best = specs.find((s) => fits(s) && (s.value === true) === number) ?? specs.find(fits) ?? specs.find((s) => accepts(s, field));
   return best?.well ?? null;
@@ -169,7 +172,7 @@ export function defaultWell(visual: Visual, field: Field, tables: Table[]): Well
 export function defaultKind(field: Field, tables: Table[]): VisualKind {
   if (field.measure) return "card";
   const type = fieldType(field, tables);
-  return isNumberType(type) && !KEY.test(field.column) ? "card" : isDateType(type) ? "line" : "table";
+  return isNumberType(type) && !isKey(field.column) ? "card" : isDateType(type) ? "line" : "table";
 }
 
 const SIZES: Partial<Record<VisualKind, [number, number]>> = {

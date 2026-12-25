@@ -125,7 +125,9 @@ function Loaded({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [tableKey],
   );
-  const tableId = datasets.some((d) => d.id === selected) ? selected : (datasets[0]?.id ?? null);
+  // The largest table has the facts. The small tables only describe them.
+  const largest = datasets.reduce<DatasetDetail | null>((best, d) => ((d.row_count ?? 0) > (best?.row_count ?? -1) ? d : best), null);
+  const tableId = datasets.some((d) => d.id === selected) ? selected : (largest?.id ?? null);
 
   useEffect(() => {
     if (!notice) return;

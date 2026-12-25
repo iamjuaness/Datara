@@ -58,11 +58,11 @@
 }
 
 /* The pages of an export are behind a cover. On paper, only the pages show. */
+/* The browser draws the stage at the left of the window, so it makes no scroll bars. */
 .export-stage {
   position: absolute;
   top: 0;
-  left: 0;
-  z-index: 40;
+  right: 100%;
 }
 
 @media print {

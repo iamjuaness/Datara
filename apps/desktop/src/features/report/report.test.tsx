@@ -121,5 +121,7 @@ it("writes one HTML file that cannot run scripts", () => {
   expect(html).toContain("<title>&#60;Sales&#62;</title>");
   expect(html).toContain("<h2>A &#38; B</h2><div>x</div>");
   expect(html).toContain("default-src 'none'");
+  // A visual is a section in its page. The rules of the file must not move it.
+  expect(html).not.toMatch(/^(section|h2) \{/m);
   expect(html.match(/<\/style>/g)).toHaveLength(1);
 });

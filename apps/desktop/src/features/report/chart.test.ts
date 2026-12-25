@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fillPeriods, makeChart, roundUp, trend } from "./chartOption";
+import { fillPeriods, intervals, makeChart, roundUp, trend, whiskers } from "./chartOption";
 import type { Field, Visual } from "./doc";
 import { addField, convert, defaultWell, newVisual, questionOf } from "./fields";
 import { AUTO, formatGroup, formatNumber } from "./format";
@@ -101,6 +101,9 @@ it("fills the months without rows", () => {
 it("finds a line and a round end of an axis", () => {
   expect(trend([[0, 1], [1, 3], [2, 5]])).toEqual({ slope: 2, start: 1 });
   expect([0.7, 101, 2600].map(roundUp)).toEqual([0.8, 120, 3000]);
+  expect(intervals(1.5, 9600, 20)).toEqual({ start: 0, width: 500, count: 20 });
+  expect(intervals(5, 5, 20)).toEqual({ start: 5, width: 1, count: 1 });
+  expect(whiskers([-900, 10, 15, 20, 24])).toEqual([-5, 10, 15, 20, 24]);
 });
 
 it("writes numbers and groups for a reader", () => {

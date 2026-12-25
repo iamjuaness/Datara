@@ -69,31 +69,21 @@ impl StorageProvider for LocalStorageProvider {
 
     fn write_atomic(&self, path: &Path, contents: &[u8]) -> Result<(), DomainError> {
         self.check_inside_root(path)?;
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| io_error(parent, &e))?;
+        }
+        replace_file(path, contents)
+    }
+
+    fn write_export(&self, path: &Path, contents: &[u8]) -> Result<(), DomainError> {
+        let has_parent = path.components().any(|c| c == Component::ParentDir);
+        if has_parent || !path.is_absolute() {
             return Err(DomainError::new(
                 ErrorCode::ValidationFailed,
-                "The file path is not valid.",
+                "Select a full file path.",
             ));
-        };
-        fs::create_dir_all(parent).map_err(|e| io_error(parent, &e))?;
-
-        // Write a temporary file in the same folder, then rename it. A rename on one volume is atomic.
-        let temp = parent.join(format!(
-            ".{}.{}.tmp",
-            name.to_string_lossy(),
-            uuid::Uuid::now_v7()
-        ));
-        let result = (|| {
-            let mut file = File::create(&temp)?;
-            file.write_all(contents)?;
-            file.sync_all()?;
-            fs::rename(&temp, path)
-        })();
-        result.map_err(|e| {
-            // Ignore a failed cleanup: the write error is the error to report.
-            let _ = fs::remove_file(&temp);
-            io_error(path, &e)
-        })
+        }
+        replace_file(path, contents)
     }
 
     fn calculate_hash(&self, path: &Path) -> Result<String, DomainError> {
@@ -114,6 +104,32 @@ impl StorageProvider for LocalStorageProvider {
             .collect();
         Ok(format!("sha256:{hex}"))
     }
+}
+
+/// Writes a temporary file in the same folder, then renames it. A rename on one volume is atomic.
+fn replace_file(path: &Path, contents: &[u8]) -> Result<(), DomainError> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(DomainError::new(
+            ErrorCode::ValidationFailed,
+            "The file path is not valid.",
+        ));
+    };
+    let temp = parent.join(format!(
+        ".{}.{}.tmp",
+        name.to_string_lossy(),
+        uuid::Uuid::now_v7()
+    ));
+    let result = (|| {
+        let mut file = File::create(&temp)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
+    })();
+    result.map_err(|e| {
+        // Ignore a failed cleanup: the write error is the error to report.
+        let _ = fs::remove_file(&temp);
+        io_error(path, &e)
+    })
 }
 
 fn io_error(path: &Path, err: &io::Error) -> DomainError {
@@ -173,6 +189,25 @@ mod tests {
             let err = storage.write_atomic(&path, b"x").unwrap_err();
             assert_eq!(err.code(), ErrorCode::ValidationFailed);
             let err = storage.delete_directory(&path).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::ValidationFailed);
+        }
+    }
+
+    #[test]
+    fn write_export_accepts_a_full_path_outside_the_root() {
+        let (_dir, storage) = provider();
+        let user = tempfile::tempdir().unwrap();
+        let path = user.path().join("report.html");
+        storage.write_export(&path, b"first").unwrap();
+        storage.write_export(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(fs::read_dir(user.path()).unwrap().count(), 1);
+
+        for path in [
+            PathBuf::from("report.html"),
+            user.path().join("..").join("x.html"),
+        ] {
+            let err = storage.write_export(&path, b"x").unwrap_err();
             assert_eq!(err.code(), ErrorCode::ValidationFailed);
         }
     }
