@@ -32,7 +32,7 @@ export const JOIN_KINDS: Record<JoinKind, string> = {
 };
 
 /** The text of each aggregate function. */
-export const FUNCTIONS: Record<AggregateFunction, string> = {
+export const FUNCTIONS: Record<Exclude<AggregateFunction, "measure">, string> = {
   count: "Count of rows",
   distinct: "Count of different values",
   sum: "Sum",
@@ -45,8 +45,9 @@ export const FUNCTIONS: Record<AggregateFunction, string> = {
   q3: "Third quartile",
 };
 
-/** The name of the result column, like the backend: `count` or `<column>_<function>`. */
+/** The name of the result column, like the backend: `count`, the name of the measure, or `<column>_<function>`. */
 export function outputName(aggregation: Aggregation): string {
+  if (aggregation.function === "measure") return aggregation.column ?? "";
   return aggregation.function === "count" ? "count" : `${aggregation.column ?? ""}_${aggregation.function}`;
 }
 
@@ -111,6 +112,8 @@ export function describe(step: Step, names?: Map<string, string>): string {
       return `Rename ${step.from} to ${step.to}`;
     case "cast":
       return `Change the type of ${step.column} to ${step.to}`;
+    case "add_column":
+      return `Calculate ${step.name} = ${step.formula.replace(/^\s*=/, "").replace(/\s+/g, " ").trim()}`;
     case "parse_date":
       return `Read ${step.column} as dates (${DATE_FORMATS[step.format] ?? step.format})`;
     case "parse_number":

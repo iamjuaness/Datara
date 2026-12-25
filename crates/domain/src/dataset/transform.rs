@@ -62,7 +62,14 @@ pub enum Step {
         #[serde(default)]
         by: Vec<String>,
         aggregations: Vec<Aggregation>,
+        /// The formulas that an aggregation with the function `measure` can use. A measure can
+        /// refer to the other measures of the list.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        measures: Vec<Measure>,
     },
+    /// Calculates a column with a formula, one row at a time (spec 11.20). A column with the same
+    /// name gets the new values and keeps its position.
+    AddColumn { name: String, formula: String },
     /// Adds the columns of another dataset of the project to the rows with equal key values.
     /// The key columns of the other dataset are not added. Other columns with a name that
     /// already exists get the suffix `_right`.
@@ -220,20 +227,29 @@ pub struct JoinKey {
     pub right: String,
 }
 
+/// A named formula that makes one value for a group of rows, for example `SUM([Sales])`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Measure {
+    pub name: String,
+    pub formula: String,
+}
+
 /// One result column of an aggregate step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Aggregation {
     pub function: AggregateFunction,
-    /// The column to aggregate. `count` does not use a column.
+    /// The column to aggregate, or the name of the measure. `count` does not use a column.
     #[serde(default)]
     pub column: Option<String>,
 }
 
 impl Aggregation {
-    /// The name of the result column: `count`, or the column and the function, for example `price_sum`.
+    /// The name of the result column: `count`, the name of the measure, or the column and the
+    /// function, for example `price_sum`.
     #[must_use]
     pub fn output_name(&self) -> String {
         match (&self.column, self.function) {
+            (Some(measure), AggregateFunction::Measure) => measure.clone(),
             (Some(column), function) if function != AggregateFunction::Count => {
                 format!("{column}_{}", function.as_str())
             }
@@ -261,6 +277,8 @@ pub enum AggregateFunction {
     Q3,
     /// The number of different values.
     Distinct,
+    /// The formula of a measure.
+    Measure,
 }
 
 impl AggregateFunction {
@@ -277,6 +295,7 @@ impl AggregateFunction {
             Self::Q1 => "q1",
             Self::Q3 => "q3",
             Self::Distinct => "distinct",
+            Self::Measure => "measure",
         }
     }
 }
@@ -414,8 +433,25 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
                     "Step {number}: add one or more aggregations."
                 )));
             }
-            Step::Aggregate { aggregations, .. } => {
+            Step::AddColumn { name, .. } if name.trim().is_empty() => {
+                return Err(invalid(format!("Step {number}: the new name is empty.")));
+            }
+            Step::Aggregate {
+                aggregations,
+                measures,
+                ..
+            } => {
                 for aggregation in aggregations {
+                    if aggregation.function == AggregateFunction::Measure
+                        && !measures
+                            .iter()
+                            .any(|m| Some(&m.name) == aggregation.column.as_ref())
+                    {
+                        let name = aggregation.column.as_deref().unwrap_or_default();
+                        return Err(invalid(format!(
+                            "Step {number}: the measure `{name}` does not exist."
+                        )));
+                    }
                     let is_count = aggregation.function == AggregateFunction::Count;
                     if is_count != aggregation.column.is_none() {
                         let function = aggregation.function.as_str();
@@ -493,6 +529,7 @@ mod tests {
                 function,
                 column: column.map(Into::into),
             }],
+            measures: vec![],
         };
         let err = validate(&[aggregate(AggregateFunction::Mean, None)]).unwrap_err();
         assert_eq!(err.message(), "Step 1: `mean` needs a column.");
@@ -501,8 +538,11 @@ mod tests {
         let empty = Step::Aggregate {
             by: vec!["a".into()],
             aggregations: vec![],
+            measures: vec![],
         };
         assert!(validate(&[empty]).is_err());
+        let err = validate(&[aggregate(AggregateFunction::Measure, Some("Total"))]).unwrap_err();
+        assert_eq!(err.message(), "Step 1: the measure `Total` does not exist.");
     }
 
     #[test]

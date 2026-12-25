@@ -163,7 +163,17 @@ pub(super) fn apply(
                     .then(|| columns.iter().map(|c| col(c.as_str())).collect());
                 frame.unique_stable_generic(subset, UniqueKeepStrategy::First)
             }
-            Step::Aggregate { by, aggregations } => {
+            Step::AddColumn { name, formula } => {
+                let value = super::formula::column(formula, &schema)
+                    .map_err(|e| invalid(format!("the column `{name}`: {e}")))?;
+                frame.with_columns([value.alias(name.as_str())])
+            }
+            Step::Aggregate {
+                by,
+                aggregations,
+                measures,
+            } => {
+                let mut totals = Vec::new();
                 for name in by {
                     dtype(name)?;
                 }
@@ -177,6 +187,15 @@ pub(super) fn apply(
                     let result = match (aggregation.function, &aggregation.column) {
                         // The row count is UInt32 in Polars. Int64 matches the other integer columns.
                         (AggregateFunction::Count, _) => len().cast(DataType::Int64),
+                        (AggregateFunction::Measure, Some(measure)) => {
+                            let formula = measures
+                                .iter()
+                                .find(|m| &m.name == measure)
+                                .map(|m| m.formula.as_str())
+                                .unwrap_or_default();
+                            super::formula::measure(formula, &schema, measures, by, &mut totals)
+                                .map_err(|e| invalid(format!("the measure `{measure}`: {e}")))?
+                        }
                         (function, Some(column)) => {
                             let column_type = dtype(column)?;
                             let cell = col(column.as_str());
@@ -220,6 +239,9 @@ pub(super) fn apply(
                     };
                     results.push(result.alias(name.as_str()));
                     names.push(name);
+                }
+                if !totals.is_empty() {
+                    frame = frame.with_columns(totals);
                 }
                 if by.is_empty() {
                     frame.select(results)
@@ -581,7 +603,7 @@ fn is_one_of(
 
 /// Converts the text of a filter value to the type of the column. Returns `None` if it does not
 /// convert: a null value would make the filter remove all rows.
-fn literal(value: &str, column_type: &DataType) -> Option<Expr> {
+pub(super) fn literal(value: &str, column_type: &DataType) -> Option<Expr> {
     if column_type == &DataType::Boolean {
         // Polars does not cast text to Boolean.
         return match value.trim().to_ascii_lowercase().as_str() {
@@ -624,7 +646,7 @@ fn data_type(column_type: ColumnType) -> DataType {
 
 #[cfg(test)]
 mod tests {
-    use datara_domain::dataset::transform::Aggregation;
+    use datara_domain::dataset::transform::{Aggregation, Measure};
 
     use super::*;
 
@@ -984,7 +1006,38 @@ mod tests {
                     column: column.map(Into::into),
                 })
                 .collect(),
+            measures: vec![],
         }
+    }
+
+    #[test]
+    fn formulas_add_columns_and_measures() {
+        let df = run(&[
+            Step::AddColumn {
+                name: "total".into(),
+                formula: "=[quantity] * 2".into(),
+            },
+            Step::Aggregate {
+                by: vec![],
+                aggregations: vec![Aggregation {
+                    function: AggregateFunction::Measure,
+                    column: Some("Average ticket".into()),
+                }],
+                measures: vec![Measure {
+                    name: "Average ticket".into(),
+                    formula: "DIVIDE(SUM([total]), COUNTROWS())".into(),
+                }],
+            },
+        ]);
+        assert_eq!(texts(&df, "Average ticket"), [Some("4.0".into())]);
+        let err = error(&[Step::AddColumn {
+            name: "x".into(),
+            formula: "[none] + 1".into(),
+        }]);
+        assert_eq!(
+            err.message(),
+            "Step 1: the column `x`: the column [none] does not exist."
+        );
     }
 
     #[test]

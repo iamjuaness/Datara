@@ -5,6 +5,7 @@
 mod detect;
 mod explorer;
 mod export;
+mod formula;
 mod profile;
 mod transform;
 

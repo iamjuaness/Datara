@@ -36,7 +36,7 @@ wasmi = "2"
 polars = { version = "0.55", default-features = false, features = ["abs", "concat_str", "cov", "csv", "cum_agg", "diff", "dtype-struct", "dtype-u128", "fmt", "is_in", "lazy", "log", "mode", "month_end", "month_start", "offset_by", "parquet", "pivot", "rank", "regex", "round_series", "semi_anti_join", "sql", "strings", "temporal"] }
 tempfile = "3"
 thiserror = "2"
-jiff = { version = "1", default-features = false, features = ["std"] }
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 tauri = "~2.13.1"

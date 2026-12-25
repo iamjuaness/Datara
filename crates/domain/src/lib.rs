@@ -5,6 +5,7 @@
 pub mod ai;
 pub mod dataset;
 pub mod error;
+pub mod formula;
 pub mod import;
 pub mod job;
 pub mod model;
