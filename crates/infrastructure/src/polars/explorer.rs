@@ -166,18 +166,6 @@ fn read_page(
         );
     }
 
-    let total = frame
-        .clone()
-        .select([len()])
-        .collect()
-        .map_err(|e| error(e.to_string()))?;
-    let total_rows = total
-        .columns()
-        .first()
-        .and_then(|c| c.get(0).ok())
-        .and_then(|v| v.extract::<u64>())
-        .unwrap_or(0);
-
     let shown: Vec<Expr> = names
         .iter()
         .take(max_columns)
@@ -185,6 +173,7 @@ fn read_page(
         .collect();
     let offset = i64::try_from(request.offset).unwrap_or(i64::MAX);
     let page = frame
+        .clone()
         .select(shown)
         .slice(
             offset,
@@ -192,11 +181,25 @@ fn read_page(
         )
         .collect()
         .map_err(|e| error(e.to_string()))?;
+    let shown_rows = page.height() as u64;
+    let last = shown_rows > 0 || request.offset == 0;
+    // A page that is not full is the last page, so its end is the number of rows.
+    let total_rows = if last && shown_rows < u64::from(request.limit) {
+        request.offset + shown_rows
+    } else {
+        count(frame).map_err(|e| error(e.to_string()))?
+    };
     Ok(TablePage {
         columns: columns(&page),
         rows: rows(&page).map_err(|e| error(e.to_string()))?,
         total_rows,
     })
+}
+
+fn count(frame: LazyFrame) -> PolarsResult<u64> {
+    let total = frame.select([len()]).collect()?;
+    let total = total.columns().first().and_then(|c| c.get(0).ok());
+    Ok(total.and_then(|v| v.extract::<u64>()).unwrap_or(0))
 }
 
 #[cfg(test)]
@@ -333,6 +336,7 @@ mod tests {
                 column: "flag".into(),
                 condition: datara_domain::dataset::transform::Condition::Equals,
                 value: Some("true".into()),
+                values: vec![],
             },
             Step::Select {
                 columns: vec!["name".into()],

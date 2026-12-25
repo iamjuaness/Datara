@@ -5,12 +5,14 @@ import { useApplyRecipe, useDataset, useDatasets, type Step } from "./api";
 import {
   COLUMN_TYPES,
   CONDITIONS,
+  DATE_FORMATS,
   FILL_STRATEGIES,
   FUNCTIONS,
   JOIN_KINDS,
   TEXT_CASES,
   MAX_STEPS,
   describe,
+  needsList,
   needsValue,
   outputName,
   type AggregateFunction,
@@ -27,8 +29,11 @@ type Op = Step["op"];
 const OPS: Record<Op, string> = {
   filter: "Filter rows",
   select: "Keep columns",
+  drop: "Remove columns",
   rename: "Rename a column",
   cast: "Change a type",
+  parse_date: "Read text as dates",
+  parse_number: "Read text as numbers",
   sort: "Sort rows",
   dedupe: "Remove duplicates",
   aggregate: "Group and summarize",
@@ -40,6 +45,11 @@ const OPS: Record<Op, string> = {
   change_case: "Change case",
   replace: "Replace a value",
   remove_outliers: "Remove outliers",
+  split: "Split a column",
+  unpivot: "Turn columns into rows",
+  add_index: "Add the row number",
+  limit: "Keep the first rows",
+  sample: "Keep a sample of rows",
   sql: "SQL query",
 };
 
@@ -151,6 +161,7 @@ function StepForm({
   const [strategy, setStrategy] = useState<FillStrategy>("value");
   const [textCase, setTextCase] = useState<TextCase>("lower");
   const [newText, setNewText] = useState("");
+  const [format, setFormat] = useState("%d/%m/%Y");
   const [error, setError] = useState<string | null>(null);
   // A column that a previous step removed or renamed falls back to the first column.
   const selected = columns.includes(column) ? column : (columns[0] ?? "");
@@ -163,6 +174,23 @@ function StepForm({
     switch (op) {
       case "select":
         return chosen.length ? { op, columns: columns.filter((c) => chosen.includes(c)) } : "Select one or more columns.";
+      case "drop":
+        return chosen.length ? { op, columns: columns.filter((c) => chosen.includes(c)) } : "Select one or more columns.";
+      case "unpivot":
+        return chosen.length
+          ? { op, columns: columns.filter((c) => chosen.includes(c)), name: "Attribute", value: "Value" }
+          : "Select one or more columns.";
+      case "parse_date":
+        return { op, column: selected, format };
+      case "parse_number":
+        return { op, column: selected, decimal_comma: descending };
+      case "split":
+        return text ? { op, column: selected, separator: text, parts: Number(newText) || 2 } : "Enter a separator.";
+      case "add_index":
+        return text.trim() ? { op, name: text.trim() } : "Enter the new name.";
+      case "limit":
+      case "sample":
+        return Number(text) > 0 ? { op, rows: Math.floor(Number(text)) } : "Enter a number of rows.";
       case "dedupe":
         return { op, columns: columns.filter((c) => chosen.includes(c)) };
       case "aggregate":
@@ -182,6 +210,10 @@ function StepForm({
       case "union":
         return other ? { op, dataset_id: other, version_id: null } : "Select a dataset.";
       case "filter":
+        if (needsList(condition)) {
+          const values = text.split(",").map((v) => v.trim()).filter(Boolean);
+          return values.length ? { op, column: selected, condition, values } : "Enter one or more values.";
+        }
         if (needsValue(condition) && text === "") return "Enter a value.";
         return { op, column: selected, condition, value: needsValue(condition) ? text : null };
       case "fill_null":
@@ -267,8 +299,8 @@ function StepForm({
                 </option>
               ))}
             </Select>
-            {needsValue(condition) && (
-              <TextField label="Value" value={text} onChange={(e) => setText(e.target.value)} className="w-40" />
+            {(needsValue(condition) || needsList(condition)) && (
+              <TextField label={needsList(condition) ? "Values, comma-separated" : "Value"} value={text} onChange={(e) => setText(e.target.value)} className="w-40" />
             )}
           </>
         )}
@@ -289,6 +321,49 @@ function StepForm({
               ))}
             </Select>
           </>
+        )}
+        {op === "parse_date" && (
+          <>
+            {columnSelect}
+            <Select label="Format" value={format} onChange={setFormat}>
+              {Object.entries(DATE_FORMATS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </>
+        )}
+        {op === "parse_number" && (
+          <>
+            {columnSelect}
+            <label className="flex h-9 items-center gap-2">
+              <input type="checkbox" checked={descending} onChange={(e) => setDescending(e.target.checked)} />
+              Decimal comma (1,5)
+            </label>
+          </>
+        )}
+        {op === "split" && (
+          <>
+            {columnSelect}
+            <TextField label="Separator" value={text} onChange={(e) => setText(e.target.value)} className="w-24" />
+            <TextField
+              label="Columns"
+              type="number"
+              min={2}
+              max={20}
+              value={newText}
+              placeholder="2"
+              onChange={(e) => setNewText(e.target.value)}
+              className="w-24"
+            />
+          </>
+        )}
+        {op === "add_index" && (
+          <TextField label="New name" value={text} onChange={(e) => setText(e.target.value)} className="w-48" />
+        )}
+        {(op === "limit" || op === "sample") && (
+          <TextField label="Rows" type="number" min={1} value={text} onChange={(e) => setText(e.target.value)} className="w-32" />
         )}
         {op === "sort" && (
           <>
@@ -438,11 +513,15 @@ function StepForm({
         </div>
       )}
 
-      {(op === "select" || op === "dedupe" || op === "aggregate" || op === "drop_nulls") && (
+      {(op === "select" || op === "drop" || op === "unpivot" || op === "dedupe" || op === "aggregate" || op === "drop_nulls") && (
         <fieldset className="flex flex-col gap-1.5">
           <legend className="mb-1.5 font-medium">
             {op === "select"
               ? "Columns to keep"
+              : op === "drop"
+                ? "Columns to remove"
+                : op === "unpivot"
+                  ? "Columns to turn into rows"
               : op === "dedupe"
                 ? "Compare these columns (none compares all columns)"
                 : op === "drop_nulls"

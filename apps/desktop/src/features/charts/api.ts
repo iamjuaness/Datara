@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { invokeCommand } from "../../lib/ipc";
-import { stepSchema } from "../datasets/api";
+import { conditionSchema, functionSchema, stepSchema } from "../datasets/api";
 
 // Keep in sync with crates/domain/src/visual.rs.
 const specSchema = z.object({
   kind: z.enum(["bar", "line", "scatter", "pie"]),
   x: z.string(),
   y: z.string().nullable(),
-  aggregation: z.enum(["count", "sum", "mean", "min", "max"]),
+  aggregation: functionSchema,
   steps: z.array(stepSchema),
 });
 
@@ -26,17 +26,7 @@ const chartSchema = z.object({
 const filterSchema = z.object({
   dataset_id: z.string(),
   column: z.string(),
-  condition: z.enum([
-    "equals",
-    "not_equals",
-    "greater",
-    "greater_or_equal",
-    "less",
-    "less_or_equal",
-    "contains",
-    "is_null",
-    "is_not_null",
-  ]),
+  condition: conditionSchema,
   value: z.string().nullable(),
 });
 

@@ -2132,6 +2132,45 @@ Objetivo: leer más orígenes de datos, permitir formatos de otras personas y pr
 4\. Compilar el plugin de ejemplo y ejecutarlo en la app.\
 5\. Publicar los hashes y el SBOM con cada release.
 
+\## \*\*11.20. Etapa 11 — Laboratorio de análisis completo\*\*
+
+Objetivo: una persona abre Datara con un archivo CSV y termina con un dashboard que explica sus metas. Una persona que conoce Power BI o Tableau no necesita un curso.
+
+\*\*Alcance\*\*
+
+\- Importación robusta: codificación, delimitador, tipos con todas las filas y fechas en texto.\
+\- Pasos de limpieza: fechas y números en texto, dividir, despivotar, rellenar, muestrear y listas de valores.\
+\- Fórmulas de DAX y de Excel en columnas calculadas y medidas.\
+\- Un modelo de datos con relaciones entre las tablas del proyecto.\
+\- Reportes con páginas, visuales con posición libre, filtros, segmentadores, metas y filtro cruzado.\
+\- Un espacio de trabajo con cinta, vistas y paneles, como Power BI.\
+\- Consultas SQL sobre todas las tablas del proyecto.\
+\- Un reporte rápido automático y hallazgos sin IA.\
+\- Un proveedor de IA local y gratuito, además del proveedor de pago.
+
+\*\*Fuera de alcance\*\*
+
+\- Edición de un mismo proyecto por varias personas.\
+\- Publicación de reportes en un servidor de Datara.\
+\- Compatibilidad con archivos \`.pbix\` o \`.twbx\`.\
+\- Contextos de evaluación completos de DAX, por ejemplo \`USERELATIONSHIP\` y la inteligencia de tiempo.
+
+\*\*Reglas\*\*
+
+\- Todas las funciones base son gratuitas y locales. Un servicio de pago es siempre opcional.\
+\- Cada operación tiene un camino con botones o con arrastrar y soltar. La fórmula y el SQL son otra forma de hacer lo mismo.\
+\- Datara no adivina el orden del día y del mes. Si los dos órdenes son posibles, el usuario elige.\
+\- Una división por cero da un nulo, para no cambiar una suma ni un gráfico.\
+\- Un error de fórmula dice qué parte está mal y cómo corregirla.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Importar un CSV con \`;\`, codificación Windows-1252 y fechas \`dd/mm/aaaa\`, sin cambiar opciones.\
+2\. Crear una columna y una medida con una fórmula de DAX y con una fórmula de Excel.\
+3\. Construir una página con una meta, un gráfico, una tabla y un segmentador, solo con arrastrar y soltar.\
+4\. Exportar el reporte y abrirlo sin conexión.\
+5\. Hacer el análisis completo sin una clave de API.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.

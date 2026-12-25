@@ -5,7 +5,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { Button, Card, TextField } from "../../components/ui";
 import { useDatasets } from "../datasets/api";
-import { CONDITIONS, needsValue, type Condition } from "../datasets/steps";
+import { CONDITIONS, needsList, needsValue, type Condition } from "../datasets/steps";
 import {
   useCharts,
   useDashboards,
@@ -250,7 +250,7 @@ function FilterForm({
       <label className="flex flex-col gap-1.5 font-medium">
         Condition
         <select className={SELECT} value={condition} onChange={(e) => setCondition(e.target.value as Condition)}>
-          {Object.entries(CONDITIONS).map(([key, label]) => (
+          {Object.entries(CONDITIONS).filter(([c]) => !needsList(c as Condition)).map(([key, label]) => (
             <option key={key} value={key}>
               {label}
             </option>

@@ -370,6 +370,14 @@ mod tests {
         .unwrap();
         assert_eq!(preview["columns"][1]["data_type"], "Float64");
         assert_eq!(preview["rows"][1], json!(["Té", null]));
+        // Without a delimiter, the backend finds it in the text.
+        let preview = invoke(
+            &app,
+            "import_preview",
+            json!({ "path": csv, "options": { "delimiter": null, "hasHeader": true, "decimalComma": true, "nullValues": ["NA"] } }),
+        )
+        .unwrap();
+        assert_eq!(preview["columns"][1]["data_type"], "Float64");
 
         let created = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&created);
@@ -675,11 +683,8 @@ mod tests {
             csv(",", false, &[]),
         );
         assert_eq!(small["row_count"], 5);
-        // CSV dates stay text: the reader does not guess a date format (spec 11.5).
-        assert_eq!(
-            types(&app, &small),
-            ["String", "Int64", "Float64", "String"]
-        );
+        // Dates in one clear format become a date column (spec 11.20).
+        assert_eq!(types(&app, &small), ["String", "Int64", "Float64", "Date"]);
 
         let utf8 = import(
             &app,

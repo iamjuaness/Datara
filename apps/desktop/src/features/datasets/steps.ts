@@ -15,6 +15,8 @@ export const FILL_STRATEGIES: Record<FillStrategy, string> = {
   mean: "The mean",
   median: "The median",
   mode: "The most frequent value",
+  forward: "The value above",
+  backward: "The value below",
 };
 
 /** The text of each text case. */
@@ -32,10 +34,15 @@ export const JOIN_KINDS: Record<JoinKind, string> = {
 /** The text of each aggregate function. */
 export const FUNCTIONS: Record<AggregateFunction, string> = {
   count: "Count of rows",
+  distinct: "Count of different values",
   sum: "Sum",
   mean: "Mean",
+  median: "Median",
   min: "Minimum",
   max: "Maximum",
+  std: "Standard deviation",
+  q1: "First quartile",
+  q3: "Third quartile",
 };
 
 /** The name of the result column, like the backend: `count` or `<column>_<function>`. */
@@ -48,10 +55,31 @@ export const COLUMN_TYPES: ColumnType[] = ["String", "Int64", "Float64", "Boolea
 /** The maximum number of steps in one recipe. */
 export const MAX_STEPS = 50;
 
-/** `false` for the conditions that do not compare with a value. */
+/** `false` for the conditions that do not compare with one value. */
 export function needsValue(condition: Condition): boolean {
-  return condition !== "is_null" && condition !== "is_not_null";
+  return !["is_null", "is_not_null", "in", "not_in"].includes(condition);
 }
+
+/** `true` for the conditions that compare with a list of values. */
+export function needsList(condition: Condition): boolean {
+  return condition === "in" || condition === "not_in";
+}
+
+/** The date formats of the date step. The names use the letters of Excel and Power BI. */
+export const DATE_FORMATS: Record<string, string> = {
+  "%Y-%m-%d": "yyyy-MM-dd",
+  "%d/%m/%Y": "dd/MM/yyyy",
+  "%m/%d/%Y": "MM/dd/yyyy",
+  "%Y/%m/%d": "yyyy/MM/dd",
+  "%d-%m-%Y": "dd-MM-yyyy",
+  "%m-%d-%Y": "MM-dd-yyyy",
+  "%d.%m.%Y": "dd.MM.yyyy",
+  "%d %b %Y": "dd MMM yyyy",
+  "%B %d, %Y": "MMMM dd, yyyy",
+  "%d/%m/%Y %H:%M": "dd/MM/yyyy HH:mm",
+  "%m/%d/%Y %H:%M": "MM/dd/yyyy HH:mm",
+  "%Y-%m-%d %H:%M:%S": "yyyy-MM-dd HH:mm:ss",
+};
 
 /** The text of each filter condition. */
 export const CONDITIONS: Record<Condition, string> = {
@@ -62,6 +90,11 @@ export const CONDITIONS: Record<Condition, string> = {
   less: "is less than",
   less_or_equal: "is less than or equal to",
   contains: "contains",
+  not_contains: "does not contain",
+  starts_with: "starts with",
+  ends_with: "ends with",
+  in: "is one of",
+  not_in: "is not one of",
   is_null: "is null",
   is_not_null: "is not null",
 };
@@ -72,11 +105,22 @@ export function describe(step: Step, names?: Map<string, string>): string {
   switch (step.op) {
     case "select":
       return `Keep the columns ${step.columns.join(", ")}`;
+    case "drop":
+      return `Remove the columns ${step.columns.join(", ")}`;
     case "rename":
       return `Rename ${step.from} to ${step.to}`;
     case "cast":
       return `Change the type of ${step.column} to ${step.to}`;
+    case "parse_date":
+      return `Read ${step.column} as dates (${DATE_FORMATS[step.format] ?? step.format})`;
+    case "parse_number":
+      return `Read ${step.column} as numbers${step.decimal_comma ? " with a decimal comma" : ""}`;
     case "filter":
+      if (needsList(step.condition)) {
+        const values = (step.values ?? []).map((v) => v ?? "null");
+        const list = values.length > 5 ? `${values.slice(0, 5).join(", ")} and ${values.length - 5} more` : values.join(", ");
+        return `Keep the rows where ${step.column} ${CONDITIONS[step.condition]} ${list}`;
+      }
       if (!needsValue(step.condition)) return `Keep the rows where ${step.column} ${CONDITIONS[step.condition]}`;
       return `Keep the rows where ${step.column} ${CONDITIONS[step.condition]} "${step.value ?? ""}"`;
     case "sort":
@@ -109,27 +153,46 @@ export function describe(step: Step, names?: Map<string, string>): string {
       return `Replace "${step.from}" with ${step.to == null ? "null" : `"${step.to}"`} in ${step.column}`;
     case "remove_outliers":
       return `Remove the rows with outliers in ${step.column}`;
+    case "split":
+      return `Split ${step.column} at "${step.separator}" into ${step.parts} columns`;
+    case "unpivot":
+      return `Turn the columns ${step.columns.join(", ")} into rows`;
+    case "add_index":
+      return `Add the row number as ${step.name}`;
+    case "limit":
+      return `Keep the first ${step.rows.toLocaleString("en")} rows`;
+    case "sample":
+      return `Keep a sample of ${step.rows.toLocaleString("en")} rows`;
     case "sql":
       return `SQL: ${step.query.replace(/\s+/g, " ").trim()}`;
   }
 }
 
 /**
- * The recipe step that fixes a quality issue (spec 11.12). `columns` are the columns of the version.
- * A null column is numeric when `numeric` is true. The function returns null when no step fixes the issue.
+ * The recipe steps that fix a quality issue (spec 11.12). Two steps are two alternatives: the user selects one.
+ * A null column is numeric when `numeric` is true. The list is empty when no step fixes the issue.
  */
-export function suggestStep(issue: QualityIssue, columns: string[], numeric: boolean): Step | null {
+export function suggestSteps(issue: QualityIssue, numeric: boolean): Step[] {
+  if (issue.kind === "duplicate_rows") return [{ op: "dedupe", columns: [] }];
   const column = issue.column;
+  if (column === null) return [];
   switch (issue.kind) {
-    case "duplicate_rows":
-      return { op: "dedupe", columns: [] };
     case "nulls":
-      return column === null ? null : { op: "fill_null", column, strategy: numeric ? "median" : "mode" };
+      return [{ op: "fill_null", column, strategy: numeric ? "median" : "mode" }];
     case "whitespace":
-      return column === null ? null : { op: "trim", column };
+      return [{ op: "trim", column }];
     case "constant":
-      return column === null ? null : { op: "select", columns: columns.filter((name) => name !== column) };
+      return [{ op: "drop", columns: [column] }];
     case "outliers":
-      return column === null ? null : { op: "remove_outliers", column };
+      return [{ op: "remove_outliers", column }];
+    case "text_date":
+      if (issue.hint?.type !== "date") return [];
+      return [issue.hint.format, issue.hint.other].flatMap((format) =>
+        format ? [{ op: "parse_date" as const, column, format }] : [],
+      );
+    case "text_number":
+      return issue.hint?.type === "number"
+        ? [{ op: "parse_number", column, decimal_comma: issue.hint.decimal_comma }]
+        : [];
   }
 }

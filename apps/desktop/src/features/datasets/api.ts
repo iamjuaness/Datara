@@ -40,30 +40,43 @@ const pageSchema = z.object({
   total_rows: z.number(),
 });
 
+export const conditionSchema = z.enum([
+  "equals",
+  "not_equals",
+  "greater",
+  "greater_or_equal",
+  "less",
+  "less_or_equal",
+  "contains",
+  "not_contains",
+  "starts_with",
+  "ends_with",
+  "in",
+  "not_in",
+  "is_null",
+  "is_not_null",
+]);
+
+export const functionSchema = z.enum(["count", "distinct", "sum", "mean", "median", "min", "max", "std", "q1", "q3"]);
+
 // Keep in sync with crates/domain/src/dataset/transform.rs.
 export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("select"), columns: z.array(z.string()) }),
+  z.object({ op: z.literal("drop"), columns: z.array(z.string()) }),
   z.object({ op: z.literal("rename"), from: z.string(), to: z.string() }),
   z.object({
     op: z.literal("cast"),
     column: z.string(),
     to: z.enum(["String", "Int64", "Float64", "Boolean", "Date", "Datetime"]),
   }),
+  z.object({ op: z.literal("parse_date"), column: z.string(), format: z.string() }),
+  z.object({ op: z.literal("parse_number"), column: z.string(), decimal_comma: z.boolean() }),
   z.object({
     op: z.literal("filter"),
     column: z.string(),
-    condition: z.enum([
-      "equals",
-      "not_equals",
-      "greater",
-      "greater_or_equal",
-      "less",
-      "less_or_equal",
-      "contains",
-      "is_null",
-      "is_not_null",
-    ]),
+    condition: conditionSchema,
     value: z.string().nullable().optional(),
+    values: z.array(z.string().nullable()).optional(),
   }),
   z.object({ op: z.literal("sort"), column: z.string(), descending: z.boolean() }),
   z.object({ op: z.literal("dedupe"), columns: z.array(z.string()) }),
@@ -72,7 +85,7 @@ export const stepSchema = z.discriminatedUnion("op", [
     by: z.array(z.string()),
     aggregations: z.array(
       z.object({
-        function: z.enum(["count", "sum", "mean", "min", "max"]),
+        function: functionSchema,
         column: z.string().nullable().optional(),
       }),
     ),
@@ -83,12 +96,13 @@ export const stepSchema = z.discriminatedUnion("op", [
     version_id: z.string().nullable().optional(),
     how: z.enum(["inner", "left"]),
     on: z.array(z.object({ left: z.string(), right: z.string() })),
+    prefix: z.string().nullable().optional(),
   }),
   z.object({ op: z.literal("union"), dataset_id: z.string(), version_id: z.string().nullable().optional() }),
   z.object({
     op: z.literal("fill_null"),
     column: z.string(),
-    strategy: z.enum(["value", "mean", "median", "mode"]),
+    strategy: z.enum(["value", "mean", "median", "mode", "forward", "backward"]),
     value: z.string().nullable().optional(),
   }),
   z.object({ op: z.literal("drop_nulls"), columns: z.array(z.string()) }),
@@ -96,6 +110,11 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("change_case"), column: z.string(), case: z.enum(["lower", "upper"]) }),
   z.object({ op: z.literal("replace"), column: z.string(), from: z.string(), to: z.string().nullable().optional() }),
   z.object({ op: z.literal("remove_outliers"), column: z.string() }),
+  z.object({ op: z.literal("split"), column: z.string(), separator: z.string(), parts: z.number() }),
+  z.object({ op: z.literal("unpivot"), columns: z.array(z.string()), name: z.string(), value: z.string() }),
+  z.object({ op: z.literal("add_index"), name: z.string() }),
+  z.object({ op: z.literal("limit"), rows: z.number() }),
+  z.object({ op: z.literal("sample"), rows: z.number() }),
   z.object({ op: z.literal("sql"), query: z.string() }),
 ]);
 
@@ -108,6 +127,12 @@ const versionSchema = z.object({
   content_hash: z.string(),
   created_at: z.string(),
 });
+
+/** How to read the text values of a column that holds dates or numbers. */
+const hintSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("date"), format: z.string(), other: z.string().nullish() }),
+  z.object({ type: z.literal("number"), decimal_comma: z.boolean() }),
+]);
 
 // Keep in sync with crates/domain/src/dataset/profile.rs.
 const columnProfileSchema = z.object({
@@ -130,15 +155,17 @@ const columnProfileSchema = z.object({
     .nullable(),
   top_values: z.array(z.object({ value: z.string(), count: z.number() })),
   histogram: z.array(z.object({ start: z.number(), end: z.number(), count: z.number() })),
+  hint: hintSchema.nullish(),
 });
 
 // Keep in sync with crates/domain/src/dataset/quality.rs.
 const issueSchema = z.object({
-  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers"]),
+  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers", "text_date", "text_number"]),
   severity: z.enum(["low", "medium", "high"]),
   column: z.string().nullable(),
   count: z.number(),
   message: z.string(),
+  hint: hintSchema.nullish(),
 });
 
 const profileSchema = z.object({

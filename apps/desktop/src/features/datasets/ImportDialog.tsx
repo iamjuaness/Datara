@@ -2,11 +2,14 @@ import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
 import { isDatabase, isText, isWorkbook, useImportDataset, usePreview, useSheets, type ImportOptions, type Preview } from "./api";
 
+/** The texts that mean "no value" in most public datasets. */
+const NULL_VALUES = ["NA", "N/A", "NaN", "nan", "null", "NULL", "None", "#N/A"];
+
 const defaultOptions: ImportOptions = {
   delimiter: "",
   hasHeader: true,
   decimalComma: false,
-  nullValues: [],
+  nullValues: NULL_VALUES,
   sheetName: null,
 };
 
@@ -92,20 +95,20 @@ function ImportForm({ projectId, path, onDone }: { projectId: string; path: stri
 }
 
 function CsvFields({ options, setOptions }: { options: ImportOptions; setOptions: (options: ImportOptions) => void }) {
-  const [nullText, setNullText] = useState("");
+  const [nullText, setNullText] = useState(options.nullValues.join(", "));
   return (
     <>
       <div className="grid grid-cols-2 gap-4">
         <TextField
           label="Delimiter"
-          hint="Empty: comma for CSV, tab for TSV."
+          hint="Empty: Datara finds it."
           value={options.delimiter}
           maxLength={1}
           onChange={(e) => setOptions({ ...options, delimiter: e.target.value })}
         />
         <TextField
           label="Null values"
-          hint="Comma-separated, for example NA, null. Empty fields are always null."
+          hint="Comma-separated. Empty fields are always null."
           value={nullText}
           onChange={(e) => setNullText(e.target.value)}
           onBlur={() =>

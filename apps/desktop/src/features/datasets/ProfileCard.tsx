@@ -10,7 +10,7 @@ import {
   type Step,
 } from "./api";
 import { Correlations, Distribution } from "./Eda";
-import { describe, suggestStep } from "./steps";
+import { DATE_FORMATS, describe, suggestSteps } from "./steps";
 
 /** The number of frequent values in a profile. A column with this many values or fewer shows no histogram. */
 const TOP_VALUES = 10;
@@ -73,7 +73,6 @@ export function ProfileCard({
           <Issues
             issues={profile.data.issues}
             columns={profile.data.columns}
-            allColumns={dataset.columns.map((c) => c.name)}
             onSuggest={onSuggest}
           />
           <h3 className="mt-4 text-sm font-semibold">Correlations</h3>
@@ -104,12 +103,10 @@ const SEVERITY_STYLE = {
 function Issues({
   issues,
   columns,
-  allColumns,
   onSuggest,
 }: {
   issues: QualityIssue[];
   columns: ColumnProfile[];
-  allColumns: string[];
   onSuggest?: (step: Step) => void;
 }) {
   return (
@@ -121,7 +118,7 @@ function Issues({
         <ul className="mt-2 flex flex-col gap-1.5">
           {issues.map((issue) => {
             const numeric = columns.find((c) => c.name === issue.column)?.numeric != null;
-            const step = onSuggest && suggestStep(issue, allColumns, numeric);
+            const steps = onSuggest ? suggestSteps(issue, numeric) : [];
             return (
             <li key={`${issue.kind}-${issue.column ?? ""}`} className="flex items-baseline gap-3">
               <span className={`w-16 shrink-0 rounded px-1.5 py-0.5 text-center text-xs capitalize ${SEVERITY_STYLE[issue.severity]}`}>
@@ -131,18 +128,21 @@ function Issues({
                 <span className="font-medium">{issue.column ?? "All rows"}</span>
                 <span className="text-text-muted">: {issue.message}</span>
               </span>
-              {step && (
+              {steps.map((step, index) => (
                 <Button
+                  key={index}
                   variant="secondary"
                   size="sm"
-                  className="ml-auto shrink-0"
+                  className="shrink-0 first-of-type:ml-auto"
                   title={describe(step)}
                   aria-label={`Add to recipe: ${describe(step)}`}
                   onClick={() => onSuggest?.(step)}
                 >
-                  Add to recipe
+                  {steps.length > 1 && step.op === "parse_date"
+                    ? `Use ${DATE_FORMATS[step.format] ?? step.format}`
+                    : "Add to recipe"}
                 </Button>
-              )}
+              ))}
             </li>
             );
           })}

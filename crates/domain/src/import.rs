@@ -92,6 +92,12 @@ pub trait TabularReader: Send + Sync {
         extension: &str,
     ) -> impl Future<Output = Result<Option<String>, DomainError>> + Send;
 
+    /// Finds the delimiter of a text file from its first lines. `None` if no delimiter fits.
+    fn detect_delimiter(
+        &self,
+        path: &Path,
+    ) -> impl Future<Output = Result<Option<u8>, DomainError>> + Send;
+
     /// Reads the first `max_rows` data rows of a file.
     fn preview(
         &self,

@@ -2,6 +2,7 @@
 //! readers, workbooks through `crate::excel`, databases through `crate::sqlite` and other files
 //! through a plugin of [`crate::plugins`].
 
+mod detect;
 mod explorer;
 mod export;
 mod profile;
@@ -9,8 +10,10 @@ mod transform;
 
 pub use explorer::PolarsDatasetReader;
 
+use std::borrow::Cow;
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::io::{Cursor, Read};
+use std::path::Path;
 
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::{
@@ -75,6 +78,15 @@ impl TabularReader for PolarsTabularReader {
             .map(|p| p.manifest)
             .find(|m| m.extensions.iter().any(|e| e == extension))
             .map(|m| m.id))
+    }
+
+    async fn detect_delimiter(&self, path: &Path) -> Result<Option<u8>, DomainError> {
+        let path = path.to_path_buf();
+        run_blocking(move || {
+            let bytes = read_start(&path, DETECT_BYTES)?;
+            Ok(detect_delimiter(&utf8(&bytes)))
+        })
+        .await
     }
 
     async fn preview(
@@ -167,13 +179,26 @@ pub(crate) async fn run_blocking<T: Send + 'static>(
     })?
 }
 
+/// The bytes that the delimiter check reads.
+const DETECT_BYTES: usize = 64 * 1024;
+
+/// The bytes that a preview reads. 100 rows of a normal file need much less.
+const PREVIEW_BYTES: usize = 8 * 1024 * 1024;
+
 fn read_csv(
     path: &Path,
     options: &CsvOptions,
     n_rows: Option<usize>,
 ) -> Result<DataFrame, DomainError> {
-    // Open the file first, so that a missing or locked file gives a clear error.
-    File::open(path).map_err(|e| open_error(path, &e))?;
+    let bytes = match n_rows {
+        Some(_) => read_start(path, PREVIEW_BYTES)?,
+        None => fs::read(path).map_err(|e| open_error(path, &e))?,
+    };
+    // Files of Excel and old systems are often not UTF-8.
+    let bytes = match utf8(&bytes) {
+        Cow::Borrowed(_) => bytes,
+        Cow::Owned(text) => text.into_bytes(),
+    };
     let null_values = (!options.null_values.is_empty()).then(|| {
         NullValues::AllColumns(
             options
@@ -190,10 +215,100 @@ fn read_csv(
     CsvReadOptions::default()
         .with_has_header(options.has_header)
         .with_n_rows(n_rows)
+        // All rows decide the type: a column can have its first decimal or text after many rows.
+        .with_infer_schema_length(n_rows)
         .with_parse_options(parse_options)
-        .try_into_reader_with_file_path(Some(PathBuf::from(path)))
-        .and_then(SerReader::finish)
+        .into_reader_with_file_handle(Cursor::new(bytes))
+        .finish()
+        .and_then(clean_names)
+        .and_then(detect::convert_dates)
         .map_err(|e| read_error(path, &e))
+}
+
+/// The first bytes of a file, up to the end of the last full line.
+fn read_start(path: &Path, limit: usize) -> Result<Vec<u8>, DomainError> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(limit as u64).read_to_end(&mut bytes))
+        .map_err(|e| open_error(path, &e))?;
+    if bytes.len() == limit
+        && let Some(end) = bytes.iter().rposition(|b| *b == b'\n')
+    {
+        bytes.truncate(end + 1);
+    }
+    Ok(bytes)
+}
+
+/// The text of a file. A byte order mark selects UTF-16. Other bytes that are not UTF-8 are
+/// Windows-1252, the usual encoding of Excel in Europe and America.
+fn utf8(bytes: &[u8]) -> Cow<'_, str> {
+    let marked = encoding_rs::Encoding::for_bom(bytes).map(|(encoding, _)| encoding);
+    let encoding = marked.unwrap_or_else(|| {
+        if std::str::from_utf8(bytes).is_ok() {
+            encoding_rs::UTF_8
+        } else {
+            encoding_rs::WINDOWS_1252
+        }
+    });
+    encoding.decode(bytes).0
+}
+
+/// The delimiter that splits each of the first lines into the same number of fields.
+/// `None` if no line has a delimiter.
+fn detect_delimiter(text: &str) -> Option<u8> {
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(20)
+        .collect();
+    let score = |delimiter: u8| {
+        let counts: Vec<usize> = lines.iter().map(|line| fields(line, delimiter)).collect();
+        let first = counts.first().copied().unwrap_or(0);
+        let same = counts.iter().filter(|c| **c == first).count();
+        // A delimiter that is only in some lines is part of the text.
+        (first > 0).then_some((same, first))
+    };
+    // With an equal score, the last delimiter of the list wins.
+    b"|\t;,"
+        .iter()
+        .copied()
+        .filter_map(|d| score(d).map(|s| (s, d)))
+        .max_by_key(|(s, _)| *s)
+        .map(|(_, d)| d)
+}
+
+/// The number of delimiters in a line that are not in quotes.
+fn fields(line: &str, delimiter: u8) -> usize {
+    let mut quoted = false;
+    line.bytes()
+        .filter(|b| {
+            quoted ^= *b == b'"';
+            *b == delimiter && !quoted
+        })
+        .count()
+}
+
+/// Removes the white space around the column names and gives a name to a column without one,
+/// for example the index column that pandas writes.
+fn clean_names(mut df: DataFrame) -> PolarsResult<DataFrame> {
+    let mut names: Vec<String> = Vec::with_capacity(df.width());
+    for (index, name) in df.get_column_names().iter().enumerate() {
+        let trimmed = name.trim();
+        let base = if trimmed.is_empty() {
+            format!("column_{}", index + 1)
+        } else {
+            trimmed.to_owned()
+        };
+        let mut unique = base.clone();
+        let mut number = 2;
+        while names.contains(&unique) {
+            unique = format!("{base}_{number}");
+            number += 1;
+        }
+        names.push(unique);
+    }
+    df.set_column_names(&names)?;
+    Ok(df)
 }
 
 /// The error for a file that cannot be opened.
@@ -230,7 +345,7 @@ fn write_parquet(df: &mut DataFrame, target: &Path) -> Result<(), DomainError> {
 fn read_error(path: &Path, err: &PolarsError) -> DomainError {
     DomainError::new(
         ErrorCode::ImportFailed,
-        "The file could not be read as CSV. Check the delimiter, the header and that the file is UTF-8.",
+        "The file could not be read as CSV. Check the delimiter and the header.",
     )
     .with_detail(format!("{}: {err}", path.display()))
 }
@@ -298,6 +413,8 @@ fn schema_hash(columns: &[ColumnInfo]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn csv(options: CsvOptions) -> ReadOptions {
@@ -402,7 +519,78 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dates_stay_text() {
+    async fn a_late_decimal_or_text_changes_the_type_of_the_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut text = "price,code\n".to_owned();
+        for i in 0..500 {
+            text.push_str(&format!("{i},{i}\n"));
+        }
+        text.push_str("1.5,A7\n");
+        let source = write(&dir, "late.csv", &text);
+        let summary = PolarsTabularReader::default()
+            .to_parquet(
+                &source,
+                &csv(CsvOptions::default()),
+                &dir.path().join("v1.parquet"),
+            )
+            .await
+            .unwrap();
+        let types: Vec<_> = summary.columns.iter().map(|c| &c.data_type).collect();
+        assert_eq!(types, ["Float64", "String"]);
+    }
+
+    #[tokio::test]
+    async fn files_that_are_not_utf8_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let latin = dir.path().join("latin.csv");
+        fs::write(&latin, b" city ,\nBogot\xe1,1\n").unwrap();
+        let utf16 = dir.path().join("utf16.csv");
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend(
+            "city,\nBogotá,1\n"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        fs::write(&utf16, bytes).unwrap();
+        for path in [latin, utf16] {
+            let preview = PolarsTabularReader::default()
+                .preview(&path, &csv(CsvOptions::default()), 10)
+                .await
+                .unwrap();
+            assert_eq!(preview.rows[0][0].as_deref(), Some("Bogotá"), "{path:?}");
+            // The names have no white space, and a column without a name gets one.
+            let names: Vec<_> = preview.columns.iter().map(|c| c.name.as_str()).collect();
+            assert_eq!(names, ["city", "column_2"]);
+        }
+    }
+
+    #[test]
+    fn the_delimiter_comes_from_the_first_lines() {
+        assert_eq!(detect_delimiter("a;b;c\n1,5;2;3\n"), Some(b';'));
+        assert_eq!(detect_delimiter("a,b\n\"x;y\",2\n"), Some(b','));
+        assert_eq!(detect_delimiter("a\tb\n1\t2\n"), Some(b'\t'));
+        assert_eq!(detect_delimiter("a|b\n1|2\n"), Some(b'|'));
+        assert_eq!(detect_delimiter("name\nAna\n"), None);
+    }
+
+    #[tokio::test]
+    async fn clear_dates_become_dates_on_import() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "a.csv",
+            "d,m\n2026-02-01,10/31/2016\n2026-02-02,1/2/2016\n",
+        );
+        let preview = PolarsTabularReader::default()
+            .preview(&path, &csv(CsvOptions::default()), 10)
+            .await
+            .unwrap();
+        assert_eq!(preview.columns[0].data_type, "Date");
+        assert_eq!(preview.rows[0][1].as_deref(), Some("2016-10-31"));
+    }
+
+    #[tokio::test]
+    async fn dates_with_two_meanings_stay_text() {
         // Spec 11.5: do not guess the meaning of 01/02/2026.
         let dir = tempfile::tempdir().unwrap();
         let path = write(&dir, "a.csv", "d\n01/02/2026\n");

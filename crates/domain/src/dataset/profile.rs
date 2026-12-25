@@ -59,6 +59,25 @@ pub struct ColumnProfile {
     pub top_values: Vec<ValueCount>,
     /// The histogram of a numeric column. Empty for other types and for columns with no values.
     pub histogram: Vec<HistogramBin>,
+    /// The type that the text values of a text column have. `None` for other columns and for a
+    /// profile of an older version of Datara.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<TextHint>,
+}
+
+/// How to read the text values of a column that holds dates or numbers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TextHint {
+    /// Dates in a strftime format.
+    Date {
+        format: String,
+        /// The format that also fits when the day and the month can change places.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        other: Option<String>,
+    },
+    /// Numbers with currency symbols, separators or a percent sign.
+    Number { decimal_comma: bool },
 }
 
 /// The statistics of the finite values of a numeric column. A field is `None` if there are no finite values.
