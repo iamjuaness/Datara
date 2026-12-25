@@ -120,7 +120,7 @@ export function fieldFormat(field: Field, model: ModelDoc, options: Options = {}
   return options.format ? { ...base, short: options.format.short, decimals: options.format.decimals ?? base.decimals } : base;
 }
 
-const KEY = /(^|[\s_-])(id|code|key|zip|codigo|código)$/i;
+export const KEY = /(^|[\s_-])(id|code|key|zip|codigo|código)$/i;
 
 /** A column or a measure in the form that a well needs: with a summary, with a date part, or as it is. */
 export function fieldFor(spec: WellSpec, kind: VisualKind, field: Field, tables: Table[]): Field {

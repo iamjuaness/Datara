@@ -22,6 +22,7 @@ import {
   Table2,
   Target,
   Type,
+  WandSparkles,
   Waypoints,
   Zap,
 } from "lucide-react";
@@ -52,6 +53,8 @@ import { addPage, duplicatePage, PageTabs } from "./PageTabs";
 import { COLORS } from "./palette";
 import { Pane } from "./Pane";
 import { isNumberType } from "./query";
+import { withMeasures } from "./quickReport";
+import { QuickReportDialog } from "./QuickReportDialog";
 import { shape } from "./shape";
 import { VisualBody } from "./VisualBody";
 import { VisualFrame, type FrameActions } from "./VisualFrame";
@@ -84,6 +87,7 @@ export function ReportView() {
   const [focus, setFocus] = useState<string | null>(null);
   const [asTables, setAsTables] = useState<string[]>([]);
   const [presenting, setPresenting] = useState(false);
+  const [quickOpen, setQuickOpen] = useState(false);
   const [exporting, setExporting] = useState<"html" | "print" | null>(null);
 
   const page = doc.pages.find((p) => p.id === pageId) ?? doc.pages[0];
@@ -308,6 +312,7 @@ export function ReportView() {
         {
           name: "Insert",
           items: [
+            { label: "Quick report", icon: WandSparkles, onClick: () => setQuickOpen(true), hint: "Make pages with charts, filters and goals from your data" },
             { label: "New visual", icon: VISUAL_ICONS.column, menu: kinds(VISUAL_KINDS.filter((k) => k !== "text")) },
             { label: "Goal", icon: Target, onClick: () => insert("kpi"), hint: "A KPI compares a value with its goal" },
             { label: "Slicer", icon: ListFilter, onClick: () => insert("slicer") },
@@ -508,6 +513,10 @@ export function ReportView() {
                   <div className="flex max-w-md flex-col items-center gap-2 text-center">
                     <h2 className="text-lg font-semibold">Build visuals with your data</h2>
                     <p className="text-text-muted">Drag fields from the Data pane to this page, or select a visual in the Visualizations pane.</p>
+                    <Button className="pointer-events-auto mt-2" onClick={() => setQuickOpen(true)}>
+                      <WandSparkles size={16} aria-hidden />
+                      Make a quick report
+                    </Button>
                   </div>
                 </div>
               )}
@@ -541,6 +550,18 @@ export function ReportView() {
           </button>
         )}
       </StatusBar>
+      {quickOpen && (
+        <QuickReportDialog
+          onClose={() => setQuickOpen(false)}
+          onCreate={(pages, measures) => {
+            model.change((d) => withMeasures(d, measures));
+            // The first report replaces the empty page.
+            change((d) => ({ ...d, pages: d.pages.every((p) => p.visuals.length === 0) ? pages : [...d.pages, ...pages] }));
+            openPage(pages[0].id);
+            setQuickOpen(false);
+          }}
+        />
+      )}
       {exporting && <ExportStage mode={exporting} onDone={endExport} />}
     </DragArea>
   );
