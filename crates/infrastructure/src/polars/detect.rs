@@ -161,9 +161,47 @@ fn eval(values: &Series, expr: Expr) -> PolarsResult<Series> {
     Ok(out.column("y")?.as_materialized_series().clone())
 }
 
-/// Changes the text columns that hold dates to date columns. A column stays text if one value is
-/// not a date, or if the day and the month can change places (spec 11.5).
-pub(super) fn convert_dates(df: DataFrame) -> PolarsResult<DataFrame> {
+/// Tells if a text column certainly has numbers, and if they use a decimal comma. The result is
+/// `None` for codes (`00123`), for digits without a separator or a symbol, and if `1,234` can be
+/// 1234 or 1.234. A user that selects the decimal comma removes that doubt.
+fn sure_number(
+    values: &Series,
+    sample: &Series,
+    decimal_comma: bool,
+) -> PolarsResult<Option<bool>> {
+    let fits = |comma| -> PolarsResult<bool> {
+        Ok(number_shape(sample, comma)? && number_shape(values, comma)?)
+    };
+    let (point, comma) = (fits(false)?, fits(true)?);
+    if !point && !comma {
+        return Ok(None);
+    }
+    let matching = |pattern: &str| -> PolarsResult<usize> {
+        let found = eval(values, col("x").str().contains(lit(pattern), true).sum())?;
+        Ok(found.u32()?.get(0).unwrap_or(0) as usize)
+    };
+    if matching(r"^\s*0\d")? > 0 || matching(r"^\d+$")? == values.len() {
+        return Ok(None);
+    }
+    if point != comma {
+        return Ok(Some(comma));
+    }
+    // Both readings fit, so each separator has three digits after it.
+    let (commas, points) = (matching(",")?, matching(r"\.")?);
+    Ok(if decimal_comma {
+        Some(true)
+    } else if commas + points < values.len() {
+        // A small number has no separator, so the separator is for the thousands.
+        Some(points > 0)
+    } else {
+        None
+    })
+}
+
+/// Changes the text columns that hold dates or numbers to date and number columns. A column stays
+/// text if one value does not fit, or if the text has two readings: the day and the month can
+/// change places, or a separator can be for the thousands or for the decimals (spec 11.5).
+pub(super) fn convert_text(df: DataFrame, decimal_comma: bool) -> PolarsResult<DataFrame> {
     let mut changes = Vec::new();
     for column in df.columns() {
         if column.dtype() != &DataType::String {
@@ -174,14 +212,16 @@ pub(super) fn convert_dates(df: DataFrame) -> PolarsResult<DataFrame> {
             continue;
         }
         let sample = values.head(Some(SAMPLE));
-        if let Some(TextHint::Date {
-            format,
-            other: None,
-        }) = date_format(&values, &sample)?
-        {
-            changes
-                .push(parse_date(col(column.name().clone()), &format).alias(column.name().clone()));
-        }
+        let text = col(column.name().clone());
+        let change = match date_format(&values, &sample)? {
+            Some(TextHint::Date { format, other }) => {
+                other.is_none().then(|| parse_date(text, &format))
+            }
+            _ => {
+                sure_number(&values, &sample, decimal_comma)?.map(|comma| parse_number(text, comma))
+            }
+        };
+        changes.extend(change.map(|c| c.alias(column.name().clone())));
     }
     if changes.is_empty() {
         return Ok(df);
@@ -231,6 +271,24 @@ mod tests {
         assert_eq!(guess(&[Some("2026-02-01"), Some("bad")]), None);
         assert_eq!(guess(&[Some("Coffee")]), None);
         assert_eq!(guess(&[None]), None);
+    }
+
+    #[test]
+    fn a_text_column_becomes_numbers_only_without_a_doubt() {
+        let sure = |values: &[&str], decimal_comma| {
+            let series = Series::new("x".into(), values);
+            sure_number(&series, &series, decimal_comma).unwrap()
+        };
+        assert_eq!(sure(&["7.346,07", "850,5"], false), Some(true));
+        assert_eq!(sure(&["$1,234.50", "$2"], false), Some(false));
+        // 950 has no separator, so 1,234 is not a decimal number.
+        assert_eq!(sure(&["1,234", "950"], false), Some(false));
+        assert_eq!(sure(&["$ 12.500", "$ 850"], false), Some(true));
+        assert_eq!(sure(&["1,234", "2,345"], false), None);
+        assert_eq!(sure(&["12.500", "13.750"], true), Some(true));
+        assert_eq!(sure(&["00123", "1,234"], false), None);
+        assert_eq!(sure(&["123", "4567"], false), None);
+        assert_eq!(sure(&["A-1", "2"], false), None);
     }
 
     #[test]
