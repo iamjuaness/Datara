@@ -90,6 +90,13 @@ export function trend(points: [number, number][]): { slope: number; start: numbe
   return { slope, start: my - slope * mx };
 }
 
+/** Intervals with round ends for a histogram. */
+export function intervals(min: number, max: number, count: number): { start: number; width: number; count: number } {
+  const width = roundUp((max - min) / count) || 1;
+  const start = Math.floor(min / width) * width;
+  return { start, width, count: Math.floor((max - start) / width + 1e-9) + 1 };
+}
+
 /** A round number that is not smaller than the value, for the end of an axis. */
 export function roundUp(value: number): number {
   if (value <= 0) return 0;
@@ -137,6 +144,8 @@ function valueAxis(theme: Theme, format: Format) {
   return {
     type: "value",
     axisLabel: { color: c.muted, fontSize: 11, formatter: (v: number) => formatTick(v, format) },
+    axisLine: { show: false },
+    axisTick: { show: false },
     splitLine: { lineStyle: { color: c.grid } },
   };
 }
@@ -146,7 +155,7 @@ function groupAxis(theme: Theme, labels: string[], wide = false) {
   return {
     type: "category",
     data: labels,
-    axisLabel: { color: c.muted, fontSize: 11, hideOverlap: true, width: wide ? 130 : 90, overflow: "truncate" },
+    axisLabel: { color: c.muted, fontSize: 11, hideOverlap: true, ...(wide ? { interval: 0 } : {}), width: wide ? 130 : 90, overflow: "truncate" },
     axisLine: { lineStyle: { color: c.axis } },
     axisTick: { show: false },
   };
@@ -165,6 +174,8 @@ function goalLine(theme: Theme, visual: Visual, format: Format, horizontal: bool
       position: horizontal ? "end" : "insideEndTop",
       color: c.text,
       fontSize: 11,
+      backgroundColor: c.surface,
+      padding: [1, 3],
       formatter: () => `${goalLabel || "Goal"} ${formatNumber(goal, format)}`,
     },
     data: [horizontal ? { xAxis: goal } : { yAxis: goal }],
@@ -256,7 +267,9 @@ function axisChart(input: ChartInput): Chart {
   const drawn = series.map((s, i) => {
     const isLine = lineLike || (kind === "combo" && i >= columns);
     const end = stack === "none" || i === last;
-    const radius = horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0];
+    // A thin bar with a large radius looks like a pill.
+    const r = categories.length * series.length > 24 ? 2 : 4;
+    const radius = horizontal ? [0, r, r, 0] : [r, r, 0, 0];
     return {
       name: s.name,
       type: isLine ? "line" : "bar",
@@ -390,6 +403,8 @@ function partChart(input: ChartInput): Chart {
           roam: false,
           nodeClick: false,
           breadcrumb: { show: false },
+          left: 0,
+          top: 0,
           width: "100%",
           height: "100%",
           itemStyle: { borderColor: c.surface, gapWidth: 2, borderWidth: 0 },
@@ -401,11 +416,12 @@ function partChart(input: ChartInput): Chart {
             type: "funnel",
             sort: options.sort === "name" ? "none" : "descending",
             left: 10,
-            right: 10,
+            width: "55%",
             top: 10,
             bottom: 10,
             gap: 2,
-            label: { show: shown, position: "inside", color: "#ffffff", formatter: ({ name, value }: { name: string; value: number }) => `${name}: ${formatNumber(value, { ...formats[0], short: true })}` },
+            labelLine: { length: 12, lineStyle: { color: c.axis } },
+            label: { show: shown, position: "right", color: c.text, formatter: ({ name, value }: { name: string; value: number }) => `${name}: ${formatNumber(value, { ...formats[0], short: true })}` },
           }
         : {
             ...common,
@@ -509,6 +525,12 @@ function scatterChart(input: ChartInput): Chart {
   };
 }
 
+/** The five numbers of a box. The lines stop at 1.5 times the height of the box, so one far value does not flatten it. */
+export function whiskers([min, q1, median, q3, max]: number[]): number[] {
+  const reach = 1.5 * (q3 - q1);
+  return [Math.max(min, q1 - reach), q1, median, q3, Math.min(max, q3 + reach)];
+}
+
 function boxChart({ visual, rows, groups, formats, theme, selected }: ChartInput): Chart {
   const c = COLORS[theme];
   const at = groups.length;
@@ -525,15 +547,15 @@ function boxChart({ visual, rows, groups, formats, theme, selected }: ChartInput
         {
           type: "boxplot",
           boxWidth: [8, 48],
-          dimensions: ["group", "Minimum", "First quartile", "Median", "Third quartile", "Maximum"],
+          dimensions: ["group", "Low end", "First quartile", "Median", "Third quartile", "High end"],
           data: rows.map((r) => ({
-            value: r.slice(at, at + 5),
+            value: whiskers(r.slice(at, at + 5).map(Number)),
             itemStyle: { color: `${color}33`, borderColor: selected && selected[0] !== r[0] ? c.quiet : color, borderWidth: 1.5 },
           })),
         },
       ],
     },
-    note: rows.length > 60 ? "Use Top N in the filters to show fewer groups." : null,
+    note: rows.length > 60 ? "Use Top N in the filters to show fewer groups." : "The lines end at 1.5 × the height of the box. Values farther away do not show.",
     pick: (_, d) => (groups.length && rows[d] ? [rows[d][0]] : null),
   };
 }
@@ -546,7 +568,8 @@ function heatChart({ visual, rows, groups, values, formats, theme }: ChartInput)
   const cells = rows.map((r) => [xs.indexOf(r[0]), ys.indexOf(r[1]), num(r[2])]).filter((r) => r[2] !== null);
   const numbers = cells.map((r) => Number(r[2]));
   const settings = base(theme, visual, 1);
-  const small = xs.length * ys.length <= 150;
+  // The numbers show only if a cell has space for them.
+  const small = (visual.w - 130) / xs.length >= 40 && (visual.h - 70) / ys.length >= 16;
   return {
     option: {
       ...settings,

@@ -5,7 +5,7 @@ import { useTheme } from "../../lib/theme";
 import { ValuePicker } from "../data/ValuePicker";
 import type { Format } from "../model/doc";
 import { useWorkspace } from "../workspace/context";
-import { histogramOption, makeChart, roundUp } from "./chartOption";
+import { histogramOption, intervals, makeChart, roundUp } from "./chartOption";
 import { newId, type Field, type Filter, type Visual } from "./doc";
 import { EChart } from "./EChart";
 import { useAnswer, type AnswerState } from "./engine";
@@ -118,26 +118,25 @@ function Histogram({ visual, filters, asTable }: BodyProps) {
   const field = visual.wells.field?.[0];
   const range = useAnswer(field ? { groups: [], values: [{ ...field, fn: "min" }, { ...field, fn: "max" }], filters } : null);
   const [min, max] = (range.answer?.rows[0] ?? []).map((v) => (typeof v === "number" ? v : null));
-  const bins = Math.min(100, Math.max(1, visual.options.bins ?? 20));
-  const width = min == null || max == null ? 0 : max > min ? (max - min) / bins : 1;
+  const wanted = Math.min(100, Math.max(1, visual.options.bins ?? 20));
+  const { start, width, count: bins } = min == null || max == null ? { start: 0, width: 0, count: 1 } : intervals(min, max, wanted);
   const counts = useAnswer(
-    field && min != null && width > 0
-      ? { groups: [{ ...field, bin: { start: min, width } }], values: [{ dataset: field.dataset, column: "", fn: "count" }], filters }
+    field && width > 0
+      ? { groups: [{ ...field, bin: { start, width } }], values: [{ dataset: field.dataset, column: "", fn: "count" }], filters }
       : null,
   );
   const list = useMemo(() => {
-    const result = Array<number>(max === min ? 1 : bins).fill(0);
+    const result = Array<number>(bins).fill(0);
     for (const [bin, count] of counts.answer?.rows ?? []) {
-      // The largest value starts a new interval. It goes to the last one.
       if (typeof bin === "number") result[Math.min(result.length - 1, Math.max(0, bin))] += Number(count);
     }
     return result;
-  }, [counts.answer, bins, min, max]);
+  }, [counts.answer, bins]);
   const key = JSON.stringify(visual);
   const option = useMemo(
-    () => histogramOption(visual, list, min ?? 0, width, theme),
+    () => histogramOption(visual, list, start, width, theme),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [key, list, min, width, theme],
+    [key, list, start, width, theme],
   );
   const failed = field && range.answer && min == null ? "A histogram needs a column of numbers with values." : null;
   return (
@@ -147,7 +146,7 @@ function Histogram({ visual, filters, asTable }: BodyProps) {
           asTable ? (
             <SimpleTable
               head={["Interval", "Rows"]}
-              rows={list.map((count, i) => [`${formatNumber((min ?? 0) + i * width)} – ${formatNumber((min ?? 0) + (i + 1) * width)}`, count.toLocaleString("en")])}
+              rows={list.map((count, i) => [`${formatNumber(start + i * width)} – ${formatNumber(start + (i + 1) * width)}`, count.toLocaleString("en")])}
             />
           ) : (
             <EChart option={option} label={`Distribution of ${field.column}`} />
@@ -168,10 +167,13 @@ function Cards({ visual, filters }: BodyProps) {
           <div className="flex min-h-0 flex-1 items-center justify-around gap-4 overflow-hidden px-1">
             {values.map((field, i) => {
               const value = state.answer?.rows[0]?.[i];
+              const text = typeof value === "number" ? formatNumber(value, fieldFormat(field, model.doc, visual.options)) : formatCell(value ?? null) || "(Blank)";
+              // The largest text that fits in the space of the value.
+              const fit = (visual.w - 24 - 16 * values.length) / values.length / (text.length * 0.58);
               return (
-                <div key={i} className="min-w-0 text-center">
-                  <p className="truncate font-semibold" style={{ fontSize: visual.options.fontSize ?? (values.length > 1 ? 24 : 32), lineHeight: 1.15 }}>
-                    {typeof value === "number" ? formatNumber(value, fieldFormat(field, model.doc, visual.options)) : formatCell(value ?? null) || "(Blank)"}
+                <div key={i} className="min-w-0 flex-1 text-center">
+                  <p className="truncate font-semibold" style={{ fontSize: visual.options.fontSize ?? Math.max(12, Math.min(values.length > 1 ? 26 : 34, fit)), lineHeight: 1.15 }}>
+                    {text}
                   </p>
                   {(values.length > 1 || visual.title === null) && <p className="truncate text-xs text-text-muted">{fieldLabel(field)}</p>}
                 </div>
@@ -448,6 +450,8 @@ function Matrix({ visual, filters, onPick }: BodyProps) {
                 {formatCell(list?.[i] ?? null, fieldFormat(field, model.doc, visual.options))}
               </td>
             ));
+          // One value needs no row with its name: the title has it.
+          const single = columnField !== undefined && values.length === 1;
           const showRowTotals = withTotals && columnField !== undefined && size > 0;
           return (
             <div className="min-h-0 flex-1 overflow-auto">
@@ -455,32 +459,38 @@ function Matrix({ visual, filters, onPick }: BodyProps) {
                 <thead className="sticky top-0 bg-surface">
                   {columnField && (
                     <tr>
-                      {rowFields.map((_, i) => (
-                        <td key={i} />
-                      ))}
+                      {rowFields.map((f, i) =>
+                        single ? (
+                          <th key={i} scope="col" className="border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap">
+                            {fieldLabel(f)}
+                          </th>
+                        ) : (
+                          <td key={i} />
+                        ),
+                      )}
                       {shownColumns.map((c) => (
-                        <th key={String(c)} scope="colgroup" colSpan={values.length} className="border-b border-border px-2 py-1 text-right font-semibold whitespace-nowrap">
+                        <th key={String(c)} scope="colgroup" colSpan={values.length} className={cn("border-border px-2 py-1 text-right font-semibold whitespace-nowrap", single ? "border-b-2" : "border-b")}>
                           {formatCell(c ?? null, undefined, columnField.part) || "(Blank)"}
                         </th>
                       ))}
                       {showRowTotals && (
-                        <th scope="colgroup" colSpan={values.length} className="border-b border-border px-2 py-1 text-right font-semibold">
+                        <th scope="colgroup" colSpan={values.length} className={cn("border-border px-2 py-1 text-right font-semibold", single ? "border-b-2" : "border-b")}>
                           Total
                         </th>
                       )}
                     </tr>
                   )}
-                  {(!columnField || values.length > 1 || size > 0) && (
+                  {!single && (
                     <tr>
                       {rowFields.map((f, i) => (
                         <th key={i} scope="col" className="border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap">
                           {fieldLabel(f)}
                         </th>
                       ))}
-                      {[...shownColumns, ...(showRowTotals ? ["total"] : [])].map((c, n) =>
+                      {[...shownColumns, ...(showRowTotals ? ["total"] : [])].map((_, n) =>
                         values.map((f, i) => (
                           <th key={`${n}-${i}`} scope="col" className="border-b-2 border-border px-2 py-1 text-right font-normal whitespace-nowrap text-text-muted">
-                            {columnField && values.length === 1 && c !== undefined ? "" : fieldLabel(f)}
+                            {fieldLabel(f)}
                           </th>
                         )),
                       )}
