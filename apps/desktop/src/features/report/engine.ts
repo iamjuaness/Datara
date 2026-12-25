@@ -5,7 +5,7 @@ import { pageSchema, type Step } from "../datasets/api";
 import { useWorkspace } from "../workspace/context";
 import { compile, MAX_ROWS, merge, QueryError, type Answer, type Model, type Query, type Question, type QueryResult } from "./query";
 
-function rowsQuery(datasetId: string, steps: Step[], limit = MAX_ROWS, versionId: string | null = null) {
+export function rowsQuery(datasetId: string, steps: Step[], limit = MAX_ROWS, versionId: string | null = null) {
   const page = { offset: 0, limit, sortColumn: null, sortDescending: false, search: null, versionId, steps };
   return {
     // The job events invalidate ["datasets"], so new data show in all visuals.

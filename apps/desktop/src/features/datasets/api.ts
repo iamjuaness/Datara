@@ -352,12 +352,16 @@ export function useApplyRecipe(projectId: string) {
 
 /** The saved profile of a version, or `null` if no job made it. A `null` version is the current version. */
 export function useProfile(datasetId: string, versionId: string | null) {
-  return useQuery({
+  return useQuery(profileQuery(datasetId, versionId));
+}
+
+export function profileQuery(datasetId: string, versionId: string | null) {
+  return {
     // The job events invalidate ["datasets"], so a completed profile job shows here.
     queryKey: ["datasets", datasetId, "profile", versionId],
     queryFn: () => invokeCommand("dataset_profile", profileSchema.nullable(), { datasetId, versionId }),
     retry: false,
-  });
+  };
 }
 
 /** Starts a job that computes and saves the profile of a version. */

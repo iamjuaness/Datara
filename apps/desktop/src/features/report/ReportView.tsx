@@ -53,7 +53,7 @@ import { addPage, duplicatePage, PageTabs } from "./PageTabs";
 import { COLORS } from "./palette";
 import { Pane } from "./Pane";
 import { isNumberType } from "./query";
-import { withMeasures } from "./quickReport";
+import { withMeasures, withPages } from "./quickReport";
 import { QuickReportDialog } from "./QuickReportDialog";
 import { shape } from "./shape";
 import { VisualBody } from "./VisualBody";
@@ -563,8 +563,7 @@ export function ReportView() {
           onClose={() => setQuickOpen(false)}
           onCreate={(pages, measures) => {
             model.change((d) => withMeasures(d, measures));
-            // The first report replaces the empty page.
-            change((d) => ({ ...d, pages: d.pages.every((p) => p.visuals.length === 0) ? pages : [...d.pages, ...pages] }));
+            change((d) => withPages(d, pages));
             openPage(pages[0].id);
             setQuickOpen(false);
           }}

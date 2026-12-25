@@ -113,7 +113,7 @@ describe("the status bar", () => {
   it("shows a running job with its progress and cancels it", async () => {
     const running = { ...job, status: "running", progress: 0.4, message: "Converting to Parquet" };
     const calls = mockBackend(undefined, [dataset], [running]);
-    renderApp(`/projects/${project.id}`);
+    renderApp(`/projects/${project.id}/report`);
     fireEvent.click(await screen.findByRole("button", { name: "Import ventas.csv" }));
     const row = await screen.findByRole("listitem", { name: "Import ventas.csv" });
     expect(within(row).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");

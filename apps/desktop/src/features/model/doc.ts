@@ -33,6 +33,8 @@ export type Relationship = z.infer<typeof relationshipSchema>;
 /** The data model of a project (spec 11.20): measures, relationships and the positions in the diagram. */
 export const modelSchema = z.object({
   version: z.literal(1),
+  /** The question that the project answers. */
+  question: z.string().default(""),
   measures: z.array(measureSchema).default([]),
   relationships: z.array(relationshipSchema).default([]),
   positions: z.record(z.string(), z.object({ x: z.number(), y: z.number() })).default({}),
@@ -41,7 +43,7 @@ export const modelSchema = z.object({
 });
 export type ModelDoc = z.infer<typeof modelSchema>;
 
-export const EMPTY_MODEL: ModelDoc = { version: 1, measures: [], relationships: [], positions: {}, queries: [] };
+export const EMPTY_MODEL: ModelDoc = { version: 1, question: "", measures: [], relationships: [], positions: {}, queries: [] };
 
 /** A table of the project with its columns. */
 export type Table = { id: string; name: string; columns: { name: string; data_type: string }[] };

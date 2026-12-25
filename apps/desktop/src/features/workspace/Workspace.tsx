@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ChartColumn, FlaskConical, Home, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints } from "lucide-react";
+import { ChartColumn, FlaskConical, Home, ListChecks, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -10,6 +10,7 @@ import { AnalyzeView } from "../analyze/AnalyzeView";
 import { DataView } from "../data/DataView";
 import { datasetQuery, useApplyRecipe, useDatasets, useRefreshDataset, type DatasetDetail, type Step } from "../datasets/api";
 import { ImportDialog } from "../datasets/ImportDialog";
+import { GuideView } from "../guide/GuideView";
 import { useJobEvents, useJobs } from "../jobs/api";
 import { detect } from "../model/detect";
 import { EMPTY_MODEL, modelSchema, type ModelDoc } from "../model/doc";
@@ -25,6 +26,7 @@ import { EnterDataDialog } from "./EnterDataDialog";
 import { useFiles } from "./getData";
 
 const VIEWS = [
+  { id: "guide", label: "Guide", icon: ListChecks, Component: GuideView },
   { id: "report", label: "Report", icon: ChartColumn, Component: ReportView },
   { id: "data", label: "Data", icon: Table2, Component: DataView },
   { id: "model", label: "Model", icon: Waypoints, Component: ModelView },
@@ -32,7 +34,7 @@ const VIEWS = [
   { id: "analyze", label: "Analyze", icon: FlaskConical, Component: AnalyzeView },
 ] as const;
 
-/** Loads a project, then shows its report, data, model, SQL and analysis views (spec 11.20). */
+/** Loads a project, then shows its guide, report, data, model, SQL and analysis views (spec 11.20). */
 export function Workspace() {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
@@ -90,7 +92,9 @@ function Loaded({
   model: WorkspaceState["model"];
   report: WorkspaceState["report"];
 }) {
-  const { view: viewId = "report" } = useParams();
+  // A project without charts opens the guide. The view stays when the user adds the first chart.
+  const [home] = useState(report.doc.pages.some((p) => p.visuals.length > 0) ? "report" : "guide");
+  const { view: viewId = home } = useParams();
   const view = VIEWS.find((v) => v.id === viewId) ?? VIEWS[0];
   const client = useQueryClient();
   const jobs = useJobs(project.id).data;
@@ -175,9 +179,9 @@ function Loaded({
     selectTable: setSelected,
     drafts,
     setDraft,
-    applyDraft: (datasetId, baseVersionId) =>
+    applyDraft: (datasetId, baseVersionId, steps = drafts[datasetId] ?? []) =>
       apply.mutate(
-        { datasetId, baseVersionId, steps: drafts[datasetId] ?? [] },
+        { datasetId, baseVersionId, steps },
         {
           onSuccess: (job) => setApplying((all) => ({ ...all, [datasetId]: job.id })),
           onError: (error) => setNotice({ kind: "error", text: error.message }),

@@ -29,7 +29,7 @@ const page: Page = { id: "p", name: "Page 1", width: 1280, height: 720, filters:
 describe("the Report view", () => {
   it("makes a visual from fields, filters the page with a mark and saves the report", async () => {
     const calls = mockBackend(undefined, [dataset]);
-    renderApp(`/projects/${project.id}`);
+    renderApp(`/projects/${project.id}/report`);
     const data = within(await screen.findByRole("region", { name: "Data" }));
     // A click on a number makes a card. The kind changes and keeps the field.
     fireEvent.click(data.getByLabelText("Use precio"));
@@ -57,7 +57,7 @@ describe("the Report view", () => {
 
   it("opens a new page and a copy of a page", async () => {
     mockBackend(undefined, [dataset]);
-    renderApp(`/projects/${project.id}`);
+    renderApp(`/projects/${project.id}/report`);
     fireEvent.click(await screen.findByRole("button", { name: "New page" }));
     expect(screen.getByRole("tab", { name: "Page 2" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("tab", { name: "Insert" }));
@@ -67,7 +67,7 @@ describe("the Report view", () => {
 
   it("removes a visual and gives it back with undo", async () => {
     mockBackend(undefined, [dataset]);
-    renderApp(`/projects/${project.id}`);
+    renderApp(`/projects/${project.id}/report`);
     fireEvent.click((await screen.findAllByRole("button", { name: "Text box" }))[0]);
     expect(await screen.findByText("Double-click to type a text.")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Delete" });

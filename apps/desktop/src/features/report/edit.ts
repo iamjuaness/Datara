@@ -1,6 +1,7 @@
-import { newPage, type Field, type Filter, type Page, type ReportDoc, type Visual } from "./doc";
+import { newId, newPage, type Field, type Filter, type Page, type ReportDoc, type Visual } from "./doc";
 import { newVisual } from "./fields";
-import { freePlace } from "./geometry";
+import { freePlace, freeSpot } from "./geometry";
+import { withPages } from "./quickReport";
 
 /** The page that receives the results of the analysis tools. */
 export const FINDINGS = "Findings";
@@ -13,6 +14,24 @@ export function addFinding(doc: ReportDoc, title: string, text: string): ReportD
   const [w, h] = [610, Math.min(60 + lines * 20, page.height - 40)];
   const note: Visual = { ...newVisual("text", 0, 0), ...freePlace(page, w, h), w, h, title, text, options: { fontSize: 14, background: true } };
   return updatePage(doc, page.id, (p) => ({ ...p, visuals: [...p.visuals, note] }));
+}
+
+/** The first page that receives the recommended charts. */
+export const CHARTS = "Charts";
+
+/** Adds charts to the pages `Charts`, `Charts 2` and so on. A full page starts the next one. */
+export function addCharts(doc: ReportDoc, visuals: Visual[]): ReportDoc {
+  return visuals.reduce((current, visual) => {
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? CHARTS : `${CHARTS} ${n}`;
+      const page = current.pages.find((p) => p.name === name);
+      const spot = freeSpot(page ?? newPage(name), visual.w, visual.h) ?? (page ? null : { x: 20, y: 20 });
+      if (!spot) continue;
+      const next = { ...visual, ...spot, id: newId() };
+      if (page) return updatePage(current, page.id, (p) => ({ ...p, visuals: [...p.visuals, next] }));
+      return withPages(current, [{ ...newPage(name), visuals: [next] }]);
+    }
+  }, doc);
 }
 
 /** Changes one page of the report. */

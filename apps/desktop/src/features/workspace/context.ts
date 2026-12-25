@@ -23,8 +23,8 @@ export type Workspace = {
   /** The changed steps of each table that the user did not apply yet. */
   drafts: Record<string, Step[]>;
   setDraft: (datasetId: string, steps: Step[] | null) => void;
-  /** Saves the changed steps of a table as a new version. */
-  applyDraft: (datasetId: string, baseVersionId: string) => void;
+  /** Saves the changed steps of a table as a new version. Without `steps`, it saves the draft. */
+  applyDraft: (datasetId: string, baseVersionId: string, steps?: Step[]) => void;
   /** The tables with a job that applies their steps. */
   applying: string[];
   /** Selects files and shows the import dialog. */

@@ -18,6 +18,7 @@ const store = make(12_000, [
   ["Region", "String", 4, "Coast", "West"],
   ["City", "String", 40, "Armenia", "Tunja"],
   ["Quantity", "Int64", 9, 1, 9],
+  ["Unit price", "Int64", 8, 10, 90],
   ["Discount", "Float64", 5, 0, 0.4],
   ["Sales", "Float64", 9000, 1, 9600],
 ]);
@@ -35,6 +36,7 @@ describe("the suggestions of the quick report", () => {
       { fn: "sum", column: "Sales" },
       { fn: "sum", column: "Quantity" },
       { fn: "mean", column: "Discount" },
+      { fn: "mean", column: "Unit price" },
       { fn: "count", column: null },
     ]);
     expect(datesOf(store.table, store.facts)).toEqual(["Order Date"]);
