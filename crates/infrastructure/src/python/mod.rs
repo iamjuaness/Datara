@@ -46,15 +46,17 @@ impl PythonWorker {
         }
     }
 
-    /// Finds `uv` in the `PATH`, then in the folders of the uv installer.
+    /// Finds the `uv` of the Datara installer, then in the `PATH` and in the folders of the uv installer.
     async fn uv(&self) -> Option<(PathBuf, String)> {
         let name = if cfg!(windows) { "uv.exe" } else { "uv" };
         let home = std::env::home_dir();
-        let candidates = std::iter::once(PathBuf::from("uv")).chain(
-            home.into_iter()
-                .flat_map(|h| [h.join(".local").join("bin"), h.join(".cargo").join("bin")])
-                .map(|dir| dir.join(name)),
-        );
+        let candidates = [self.worker_dir.join(name), PathBuf::from("uv")]
+            .into_iter()
+            .chain(
+                home.into_iter()
+                    .flat_map(|h| [h.join(".local").join("bin"), h.join(".cargo").join("bin")])
+                    .map(|dir| dir.join(name)),
+            );
         for candidate in candidates {
             let output = tokio::time::timeout(
                 Duration::from_secs(10),
