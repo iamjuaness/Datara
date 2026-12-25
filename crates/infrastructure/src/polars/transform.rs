@@ -13,6 +13,9 @@ use super::detect;
 
 /// The temporary column with the position of each row.
 const ROW: &str = "__datara_row";
+/// The temporary columns of the step that gives one spelling to the values.
+const SPELLING: &str = "__datara_spelling";
+const COUNT: &str = "__datara_count";
 
 /// Adds the steps to the plan, in order. It checks each column name against the schema
 /// that the previous steps make.
@@ -560,6 +563,30 @@ pub(super) fn apply(
                         .collect::<Vec<_>>(),
                 )
             }
+            Step::Unify { column } => {
+                text(column)?;
+                let cell = || col(column.as_str());
+                let largest =
+                    SortMultipleOptions::default().with_order_descending_multi([true, false]);
+                let group = |value: Expr, by: Vec<Expr>| {
+                    value.over(by).map_err(|e| {
+                        invalid(format!("the column `{column}` could not be read."))
+                            .with_detail(e.to_string())
+                    })
+                };
+                let count = group(len(), vec![col(SPELLING), cell()])?;
+                let first = cell().sort_by([col(COUNT), cell()], largest).first();
+                let first = group(first, vec![col(SPELLING)])?;
+                frame
+                    .with_column(detect::spelling(cell()).alias(SPELLING))
+                    .with_column(count.alias(COUNT))
+                    .with_column(first.alias(column.as_str()))
+                    .drop(by_name([SPELLING, COUNT], true, false))
+            }
+            Step::RemoveTotals { column } => {
+                text(column)?;
+                frame.filter(detect::is_total(col(column.as_str())).not())
+            }
             Step::Sql { query, tables } => {
                 let mut others = Vec::with_capacity(tables.len());
                 for table in tables {
@@ -938,6 +965,47 @@ mod tests {
             let df = run(&[filter("product", condition, Some(value))]);
             assert_eq!(df.height(), rows, "{condition:?}");
         }
+    }
+
+    #[test]
+    fn cleaning_steps_unify_the_spelling_and_remove_totals() {
+        let df = df!(
+            "city" => [Some("cali"), Some("Cali "), Some("Cali "), Some("Total"), None, Some("Bogotá"), Some("Bogota")],
+            "n" => [1, 2, 3, 6, 5, 6, 7],
+        )
+        .unwrap();
+        let column = || "city".to_owned();
+        let steps = [
+            Step::Unify { column: column() },
+            Step::RemoveTotals { column: column() },
+        ];
+        let df = apply(df.lazy(), &steps, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap();
+        // The most frequent spelling stays. With equal counts, the first one in the order of the text.
+        let cities: Vec<_> = texts(&df, "city");
+        assert_eq!(
+            cities.iter().map(Option::as_deref).collect::<Vec<_>>(),
+            [
+                Some("Cali "),
+                Some("Cali "),
+                Some("Cali "),
+                None,
+                Some("Bogota"),
+                Some("Bogota")
+            ]
+        );
+        assert_eq!(
+            texts(&df, "n")[0].as_deref(),
+            Some("1"),
+            "the rows keep their order"
+        );
+        assert_eq!(df.width(), 2);
+        let err = error(&[Step::Unify {
+            column: "quantity".into(),
+        }]);
+        assert_eq!(err.code(), ErrorCode::ValidationFailed);
     }
 
     #[test]

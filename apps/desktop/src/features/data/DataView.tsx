@@ -164,6 +164,8 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
           ? [
               { label: "Trim spaces", icon: Scissors, onSelect: () => add({ op: "trim", column: name }) },
               { label: "Change case", icon: CaseSensitive, items: caseItems(name) },
+              { label: "Unify the spelling", icon: CaseSensitive, onSelect: () => add({ op: "unify", column: name }) },
+              { label: "Remove rows with totals", icon: Eraser, onSelect: () => add({ op: "remove_totals", column: name }) },
               { label: "Split column…", icon: Columns3, onSelect: () => ask("split", name) },
               { label: "Read as dates…", icon: CalendarDays, onSelect: () => ask("parse_date", name) },
               { label: "Read as numbers…", icon: Hash, onSelect: () => ask("parse_number", name) },
@@ -314,6 +316,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
           items: [
             { label: "Trim", icon: Scissors, disabled: full, onClick: () => ask("trim") },
             { label: "Change case", icon: CaseSensitive, disabled: full, onClick: () => ask("change_case") },
+            { label: "Unify spelling", icon: CaseSensitive, disabled: full, onClick: () => ask("unify"), hint: "Give one spelling to the values that differ only in case, accents and spaces" },
             { label: "Split column", icon: Columns3, disabled: full, onClick: () => ask("split") },
           ],
         },

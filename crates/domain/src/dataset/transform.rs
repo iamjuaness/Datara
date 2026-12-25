@@ -152,6 +152,12 @@ pub enum Step {
     },
     /// Uses the values of the first row as the column names and removes the row.
     PromoteHeader,
+    /// Gives one spelling to the text values that differ only in case, accents and white space.
+    /// The most frequent spelling stays.
+    Unify { column: String },
+    /// Removes the rows with a word for a total at the start of the text, for example `Total` or
+    /// `Subtotal North`. A sum counts the values of these rows two times.
+    RemoveTotals { column: String },
     /// Runs one SQL `SELECT` query on the rows (spec 11.14). The query reads the rows of the
     /// previous steps as the table `data`, and other datasets of the project with the names in
     /// `tables`. The query cannot read files.

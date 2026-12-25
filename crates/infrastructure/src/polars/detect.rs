@@ -37,6 +37,31 @@ const TIME_FORMATS: [&str; 6] = [
     " %I:%M %p",
 ];
 
+/// The start of a text that names a total, for example `Total`, `Subtotal North` or `Gran total:`.
+const TOTAL: &str = r"(?i)^\s*(grand |gran |sub-?)?(total|totals|totales)\b";
+
+/// Tells if a text names a total. A null value gives `false`.
+pub(super) fn is_total(text: Expr) -> Expr {
+    text.str().contains(lit(TOTAL), true).fill_null(lit(false))
+}
+
+/// The text without the differences that are not a different category: case, accents and white space.
+pub(super) fn spelling(text: Expr) -> Expr {
+    let clean = text.str().to_lowercase().str().strip_chars(lit(NULL));
+    [
+        (r"\s+", " "),
+        ("[áàâä]", "a"),
+        ("[éèêë]", "e"),
+        ("[íìîï]", "i"),
+        ("[óòôö]", "o"),
+        ("[úùûü]", "u"),
+    ]
+    .into_iter()
+    .fold(clean, |text, (pattern, new)| {
+        text.str().replace_all(lit(pattern), lit(new), false)
+    })
+}
+
 /// Reads text as dates. A format with hours makes a `Datetime`. A value that does not fit is null.
 pub(super) fn parse_date(text: Expr, format: &str) -> Expr {
     let options = StrptimeOptions {

@@ -111,6 +111,8 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `remove_rows` | `rows: number[]` | Removes the rows at these positions. The first row has the position 1. Maximum 10 000 positions. |
 | `skip_rows` | `first`, `last` | Removes the first `first` rows and the last `last` rows. |
 | `promote_header` | None | Uses the values of the first row as the column names and removes the row. The columns keep their types. |
+| `unify` | `column` | Gives one spelling to the text values that differ only in case, accents and white space. The most frequent spelling stays. A text column only. |
+| `remove_totals` | `column` | Removes the rows where the text starts with a word for a total, for example `Total` or `Subtotal`. A text column only. |
 | `sql` | `query`, `tables` | Runs one SELECT query with Polars SQL. The table `data` has the rows of the previous steps. `tables` is an optional list of `{ "name", "dataset_id", "version_id" }`: the query reads these datasets with their names. The query cannot use table functions such as `read_csv`. Maximum 20 000 characters. |
 | `union` | `dataset_id`, `version_id` | Adds the rows of another dataset of the same project. The two datasets must have the same column names. The result keeps the column order of this dataset. Different types become a common type. |
 
@@ -127,6 +129,8 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 - `name`, `data_type`.
 - `null_count`, and `distinct_count`: the number of different values that are not null.
 - `whitespace_count`: the number of text values that start or end with white space. 0 for other types.
+- `variant_count`: the number of different text values that differ from another value only in case, accents and white space. 0 for other types and for more than 1 000 different values.
+- `total_count`: the number of text values that start with a word for a total. 0 for other types.
 - `outlier_count`: the number of finite values below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. 0 for other types.
 - `min`, `max`: text, or `null` for a column with no values or no order. Numbers, dates, text and booleans have an order.
 - `numeric`: `{ "mean", "std", "q1", "median", "q3" }` for a number column, else `null`. NaN and infinity are not in these values. A field is `null` if there are no finite values. `std` is the sample standard deviation.

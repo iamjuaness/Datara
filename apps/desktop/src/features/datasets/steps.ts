@@ -1,4 +1,4 @@
-import type { QualityIssue, Step } from "./api";
+import type { Profile, QualityIssue, Step } from "./api";
 
 // Keep in sync with crates/domain/src/dataset/transform.rs.
 export type Condition = Extract<Step, { op: "filter" }>["condition"];
@@ -222,6 +222,10 @@ export function describe(step: Step, names?: Map<string, string>): string {
     }
     case "skip_rows":
       return `Remove ${[step.first > 0 && `the first ${countRows(step.first)}`, step.last > 0 && `the last ${countRows(step.last)}`].filter(Boolean).join(" and ")}`;
+    case "unify":
+      return `Give one spelling to the equal values of ${step.column}`;
+    case "remove_totals":
+      return `Remove the rows with totals in ${step.column}`;
     case "promote_header":
       return "Use the first row as the column names";
     case "sample":
@@ -233,15 +237,20 @@ export function describe(step: Step, names?: Map<string, string>): string {
 
 /**
  * The recipe steps that fix a quality issue (spec 11.12). Two steps are two alternatives: the user selects one.
- * A null column is numeric when `numeric` is true. The list is empty when no step fixes the issue.
+ * The list is empty when no step fixes the issue.
  */
-export function suggestSteps(issue: QualityIssue, numeric: boolean): Step[] {
+export function suggestSteps(issue: QualityIssue, profile: Pick<Profile, "row_count" | "columns">): Step[] {
   if (issue.kind === "duplicate_rows") return [{ op: "dedupe", columns: [] }];
   const column = issue.column;
   if (column === null) return [];
   switch (issue.kind) {
     case "nulls":
-      return [{ op: "fill_null", column, strategy: numeric ? "median" : "mode" }];
+      if (issue.count === profile.row_count) return [{ op: "drop", columns: [column] }];
+      return [{ op: "fill_null", column, strategy: profile.columns.some((c) => c.name === column && c.numeric) ? "median" : "mode" }];
+    case "variants":
+      return [{ op: "unify", column }];
+    case "totals":
+      return [{ op: "remove_totals", column }];
     case "whitespace":
       return [{ op: "trim", column }];
     case "constant":

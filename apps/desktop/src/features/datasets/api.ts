@@ -138,6 +138,8 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("remove_rows"), rows: z.array(z.number()) }),
   z.object({ op: z.literal("skip_rows"), first: z.number(), last: z.number() }),
   z.object({ op: z.literal("promote_header") }),
+  z.object({ op: z.literal("unify"), column: z.string() }),
+  z.object({ op: z.literal("remove_totals"), column: z.string() }),
   z.object({ op: z.literal("sample"), rows: z.number() }),
   z.object({
     op: z.literal("sql"),
@@ -193,7 +195,7 @@ const columnProfileSchema = z.object({
 
 // Keep in sync with crates/domain/src/dataset/quality.rs.
 const issueSchema = z.object({
-  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers", "text_date", "text_number"]),
+  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers", "variants", "totals", "text_date", "text_number"]),
   severity: z.enum(["low", "medium", "high"]),
   column: z.string().nullable(),
   count: z.number(),

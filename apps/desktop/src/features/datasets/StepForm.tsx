@@ -59,6 +59,8 @@ export const OPS: Record<Op, string> = {
   remove_rows: "Remove rows by number",
   skip_rows: "Remove the first or last rows",
   promote_header: "Use the first row as names",
+  unify: "Give one spelling to equal values",
+  remove_totals: "Remove rows with totals",
   sql: "SQL query",
 };
 
@@ -253,6 +255,8 @@ export function StepForm({
       case "drop_nulls":
         return { op, columns: columns.filter((c) => chosen.includes(c)) };
       case "trim":
+      case "unify":
+      case "remove_totals":
       case "remove_outliers":
         return { op, column: selected };
       case "change_case":
@@ -422,7 +426,7 @@ export function StepForm({
           </>
         )}
 
-        {(op === "trim" || op === "remove_outliers") && columnSelect}
+        {(op === "trim" || op === "unify" || op === "remove_totals" || op === "remove_outliers") && columnSelect}
         {op === "fill_null" && (
           <>
             {columnSelect}

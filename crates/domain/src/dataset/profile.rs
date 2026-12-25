@@ -8,6 +8,9 @@ pub const MAX_PROFILE_COLUMNS: usize = 200;
 /// The maximum number of frequent values in a column profile.
 pub const TOP_VALUES: usize = 10;
 
+/// A text column with more different values than this is not a list of categories.
+pub const MAX_CATEGORIES: u64 = 1_000;
+
 /// The number of bins in the histogram of a numeric column.
 pub const HISTOGRAM_BINS: usize = 20;
 
@@ -50,6 +53,13 @@ pub struct ColumnProfile {
     pub max: Option<String>,
     /// The number of text values that start or end with white space. 0 for other types.
     pub whitespace_count: u64,
+    /// The number of text values that differ from another value only in case, accents and white
+    /// space. 0 for other types and for columns with many different values.
+    #[serde(default)]
+    pub variant_count: u64,
+    /// The number of text values that start with a word for a total. 0 for other types.
+    #[serde(default)]
+    pub total_count: u64,
     /// The number of finite values outside the IQR fences: below Q1 - 1.5 IQR or above Q3 + 1.5 IQR.
     /// 0 for other types.
     pub outlier_count: u64,

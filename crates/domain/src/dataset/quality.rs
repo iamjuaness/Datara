@@ -24,6 +24,10 @@ pub enum IssueKind {
     Constant,
     /// Some values are outside the IQR fences.
     Outliers,
+    /// Some text values differ only in case, accents and white space.
+    Variants,
+    /// Some rows are totals of other rows.
+    Totals,
     /// The text values are dates.
     TextDate,
     /// The text values are numbers.
@@ -174,6 +178,38 @@ fn column_issues(column: &ColumnProfile, rows: u64, found: &mut Vec<QualityIssue
             ),
         ));
     }
+    if column.variant_count > 0 {
+        found.push(issue(
+            IssueKind::Variants,
+            Severity::High,
+            column.variant_count,
+            format!(
+                "{} {} only in case, accents or white space. A chart shows them as different groups.",
+                column.variant_count,
+                if column.variant_count == 1 {
+                    "value differs from another value"
+                } else {
+                    "values differ from other values"
+                }
+            ),
+        ));
+    }
+    if column.total_count > 0 {
+        found.push(issue(
+            IssueKind::Totals,
+            Severity::High,
+            column.total_count,
+            format!(
+                "{} {} of other rows. A sum counts their values two times.",
+                column.total_count,
+                if column.total_count == 1 {
+                    "row is a total"
+                } else {
+                    "rows are totals"
+                }
+            ),
+        ));
+    }
     if column.outlier_count > 0 {
         found.push(issue(
             IssueKind::Outliers,
@@ -203,6 +239,8 @@ mod tests {
             null_count: 0,
             distinct_count: 10,
             whitespace_count: 0,
+            variant_count: 0,
+            total_count: 0,
             outlier_count: 0,
             min: Some("a".into()),
             max: Some("z".into()),
@@ -240,6 +278,8 @@ mod tests {
                 ColumnProfile {
                     null_count: 60,
                     outlier_count: 2,
+                    variant_count: 1,
+                    total_count: 3,
                     ..column("price")
                 },
                 ColumnProfile {
@@ -258,6 +298,8 @@ mod tests {
             summary,
             [
                 (Severity::High, IssueKind::Nulls, Some("price"), 60),
+                (Severity::High, IssueKind::Variants, Some("price"), 1),
+                (Severity::High, IssueKind::Totals, Some("price"), 3),
                 (Severity::Medium, IssueKind::DuplicateRows, None, 1),
                 (Severity::Medium, IssueKind::Whitespace, Some("name"), 1),
                 (Severity::Medium, IssueKind::Nulls, Some("currency"), 5),
@@ -266,9 +308,9 @@ mod tests {
                 (Severity::Low, IssueKind::Outliers, Some("price"), 2),
             ]
         );
-        assert_eq!(found[1].message, "1 row is equal to an earlier row.");
+        assert_eq!(found[3].message, "1 row is equal to an earlier row.");
         assert_eq!(found[0].message, "60 values are blank (60.0%).");
-        assert_eq!(found[4].message, "All values are \"EUR\".");
+        assert_eq!(found[6].message, "All values are \"EUR\".");
     }
 
     #[test]
