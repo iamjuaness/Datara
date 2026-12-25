@@ -1,0 +1,318 @@
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { ChartColumn, FlaskConical, Home, Moon, Redo2, Sun, Table2, Undo2, Waypoints } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
+import { Button, cn } from "../../components/ui";
+import { useDocument } from "../../lib/document";
+import { setTheme, useTheme } from "../../lib/theme";
+import { AnalyzeView } from "../analyze/AnalyzeView";
+import { DataView } from "../data/DataView";
+import { datasetQuery, useApplyRecipe, useDatasets, useRefreshDataset, type DatasetDetail, type Step } from "../datasets/api";
+import { ImportDialog } from "../datasets/ImportDialog";
+import { useJobEvents, useJobs } from "../jobs/api";
+import { detect } from "../model/detect";
+import { EMPTY_MODEL, modelSchema, type ModelDoc } from "../model/doc";
+import { engineFacts } from "../model/facts";
+import { ModelView } from "../model/ModelView";
+import { useProject, type Project } from "../projects/api";
+import { newId, reportSchema, type ReportDoc } from "../report/doc";
+import { initialReport } from "../report/migrate";
+import { ReportView } from "../report/ReportView";
+import { SqlView } from "../sql/SqlView";
+import { WorkspaceContext, type Notice, type Workspace as WorkspaceState } from "./context";
+import { EnterDataDialog } from "./EnterDataDialog";
+import { useFiles } from "./getData";
+
+const VIEWS = [
+  { id: "report", label: "Report", icon: ChartColumn, Component: ReportView },
+  { id: "data", label: "Data", icon: Table2, Component: DataView },
+  { id: "model", label: "Model", icon: Waypoints, Component: ModelView },
+  { id: "sql", label: "SQL", icon: SqlIcon, Component: SqlView },
+  { id: "analyze", label: "Analyze", icon: FlaskConical, Component: AnalyzeView },
+] as const;
+
+function SqlIcon({ size = 18 }: { size?: number }) {
+  return (
+    <span aria-hidden className="font-mono font-bold" style={{ fontSize: size * 0.6 }}>
+      SQL
+    </span>
+  );
+}
+
+/** Loads a project, then shows its report, data, model, SQL and analysis views (spec 11.20). */
+export function Workspace() {
+  const { projectId = "" } = useParams();
+  const project = useProject(projectId);
+  const datasets = useDatasets(projectId);
+  const details = useQueries({ queries: (datasets.data ?? []).map((d) => datasetQuery(d.id)) });
+  const model = useDocument<ModelDoc>(projectId, "model", modelSchema, () => EMPTY_MODEL);
+  const report = useDocument<ReportDoc>(projectId, "report", reportSchema, () => initialReport(projectId));
+  useJobEvents(projectId);
+
+  const loaded = details.flatMap((d) => (d.data ? [d.data] : []));
+  const error = project.error ?? datasets.error ?? details.find((d) => d.error)?.error ?? null;
+  const { doc: modelDoc } = model;
+  const { doc: reportDoc } = report;
+  const ready = project.data && datasets.data && loaded.length === datasets.data.length && modelDoc && reportDoc;
+  // Keep the last tables while a new table loads, so the view and its state stay.
+  const [current, setCurrent] = useState<DatasetDetail[] | null>(null);
+  if (ready && (current?.length !== loaded.length || loaded.some((d, i) => d !== current[i]))) setCurrent(loaded);
+
+  if (!project.data || !current || !modelDoc || !reportDoc) {
+    const message = error?.message ?? model.error?.message ?? report.error?.message;
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3">
+        {message ? (
+          <p role="alert" className="text-danger-text">
+            {message}
+          </p>
+        ) : (
+          <p className="text-text-muted">Opening the project…</p>
+        )}
+        <Link to="/" className="text-accent underline">
+          Go to the start page
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <Loaded
+      key={projectId}
+      project={project.data}
+      datasets={current}
+      model={{ ...model, doc: modelDoc }}
+      report={{ ...report, doc: reportDoc }}
+    />
+  );
+}
+
+function Loaded({
+  project,
+  datasets,
+  model,
+  report,
+}: {
+  project: Project;
+  datasets: DatasetDetail[];
+  model: WorkspaceState["model"];
+  report: WorkspaceState["report"];
+}) {
+  const { view: viewId = "report" } = useParams();
+  const view = VIEWS.find((v) => v.id === viewId) ?? VIEWS[0];
+  const client = useQueryClient();
+  const jobs = useJobs(project.id).data;
+  const location = useLocation();
+  const navigate = useNavigate();
+  // The start page sends the files that the user opened there.
+  const files = useFiles((location.state as { files?: string[] } | null)?.files);
+  const [entering, setEntering] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, Step[]>>({});
+  const [applying, setApplying] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const apply = useApplyRecipe(project.id);
+  const refresh = useRefreshDataset(project.id);
+
+  // A reload of the window must not open the import again.
+  useEffect(() => {
+    if (location.state) void navigate(location.pathname, { replace: true, state: null });
+  }, [location, navigate]);
+
+  // The query cache gives the same object for the same data, so these keys find a real change.
+  const tableKey = datasets.map((d) => `${d.id} ${d.name} ${d.schema_hash}`).join("\n");
+  const tables = useMemo(
+    () => datasets.map((d) => ({ id: d.id, name: d.name, columns: d.columns })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tableKey],
+  );
+  const tableId = datasets.some((d) => d.id === selected) ? selected : (datasets[0]?.id ?? null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  // A finished job drops the draft that it saved. A failed job keeps the draft, so the user can correct it.
+  useEffect(() => {
+    for (const [datasetId, jobId] of Object.entries(applying)) {
+      const job = jobs?.find((j) => j.id === jobId);
+      if (!job || job.status === "pending" || job.status === "running") continue;
+      // The backend sends the state of a job as an event, so this is not a value of the render.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setApplying((all) => without(all, datasetId));
+      if (job.status === "completed") setDrafts((all) => without(all, datasetId));
+      else setNotice({ kind: "error", text: job.message ?? "The steps were not applied." });
+    }
+  }, [jobs, applying]);
+
+  // A new table gets its relationships, like the automatic detection of Power BI.
+  const known = useRef(tables.map((t) => t.id));
+  const { doc, change } = model;
+  useEffect(() => {
+    const added = tables.map((t) => t.id).filter((id) => !known.current.includes(id));
+    known.current = tables.map((t) => t.id);
+    if (added.length === 0 || tables.length < 2) return;
+    detect(tables, doc, engineFacts(client), added)
+      .then((found) => {
+        if (found.length === 0) return;
+        change((d) => ({ ...d, relationships: [...d.relationships, ...found.map((r) => ({ id: newId(), ...r }))] }));
+        setNotice({
+          kind: "info",
+          text: `Datara made ${found.length === 1 ? "a relationship" : `${found.length} relationships`} for the new table. See the Model view.`,
+        });
+      })
+      // The user can still make the relationship in the Model view.
+      .catch(() => undefined);
+  }, [tables, doc, change, client]);
+
+  const setDraft = useCallback(
+    (id: string, steps: Step[] | null) => setDrafts((all) => (steps ? { ...all, [id]: steps } : without(all, id))),
+    [],
+  );
+  const workspace: WorkspaceState = {
+    project,
+    datasets,
+    tables,
+    model,
+    report,
+    tableId,
+    selectTable: setSelected,
+    drafts,
+    setDraft,
+    applyDraft: (datasetId, baseVersionId) =>
+      apply.mutate(
+        { datasetId, baseVersionId, steps: drafts[datasetId] ?? [] },
+        {
+          onSuccess: (job) => setApplying((all) => ({ ...all, [datasetId]: job.id })),
+          onError: (error) => setNotice({ kind: "error", text: error.message }),
+        },
+      ),
+    applying: Object.keys(applying),
+    getData: () => void files.select(),
+    enterData: () => setEntering(true),
+    refreshAll: () => {
+      for (const dataset of datasets) {
+        refresh.mutate(dataset.id, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
+      }
+      setNotice({ kind: "info", text: "Datara reads the files again." });
+    },
+    notify: setNotice,
+  };
+  // Undo changes the document of the view.
+  const history = view.id === "report" ? report : view.id === "model" ? model : null;
+
+  return (
+    <WorkspaceContext value={workspace}>
+      <div className="flex h-full flex-col">
+        <TitleBar name={project.name} history={history} saved={report.saved && model.saved} error={report.error ?? model.error} />
+        <div className="flex min-h-0 flex-1">
+          <nav aria-label="Views" className="flex w-14 shrink-0 flex-col items-stretch border-r border-border bg-surface pt-1">
+            {VIEWS.map(({ id, label, icon: Icon }) => (
+              <NavLink
+                key={id}
+                to={`/projects/${project.id}/${id}`}
+                aria-current={id === view.id ? "page" : undefined}
+                className={cn(
+                  "flex h-13 flex-col items-center justify-center gap-1 border-l-3 text-[10px]",
+                  id === view.id
+                    ? "border-accent bg-accent-soft font-semibold text-text"
+                    : "border-transparent text-text-muted hover:bg-surface-raised hover:text-text",
+                )}
+              >
+                <Icon size={18} aria-hidden />
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+          <main className="flex min-w-0 flex-1 flex-col">
+            <view.Component />
+          </main>
+        </div>
+        {notice && (
+          <div
+            role={notice.kind === "error" ? "alert" : "status"}
+            className={cn(
+              "fixed right-4 bottom-10 z-50 max-w-md rounded-md border bg-surface px-4 py-3 shadow-lg",
+              notice.kind === "error" ? "border-danger text-danger-text" : "border-border",
+            )}
+          >
+            {notice.text}
+            <Button variant="ghost" size="sm" className="ml-3" onClick={() => setNotice(null)}>
+              Close
+            </Button>
+          </div>
+        )}
+        {files.dragging && (
+          <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-xl border-4 border-dashed border-accent bg-accent-soft/80 text-lg font-semibold">
+            Drop the files to import them
+          </div>
+        )}
+        <ImportDialog key={files.path} projectId={project.id} path={files.path} onClose={files.next} />
+        <EnterDataDialog open={entering} onClose={() => setEntering(false)} />
+      </div>
+    </WorkspaceContext>
+  );
+}
+
+function without<T>(all: Record<string, T>, key: string): Record<string, T> {
+  const rest = { ...all };
+  delete rest[key];
+  return rest;
+}
+
+function TitleBar({
+  name,
+  history,
+  saved,
+  error,
+}: {
+  name: string;
+  history: Pick<WorkspaceState["report"], "undo" | "redo" | "canUndo" | "canRedo"> | null;
+  saved: boolean;
+  error: Error | null;
+}) {
+  const theme = useTheme();
+  useEffect(() => {
+    if (!history) return;
+    const onKey = (event: KeyboardEvent) => {
+      const typing = event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable]");
+      if (!event.ctrlKey || typing) return;
+      const key = event.key.toLowerCase();
+      if (key === "y" || (key === "z" && event.shiftKey)) history.redo();
+      else if (key === "z") history.undo();
+      else return;
+      event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [history]);
+
+  const icon = "rounded p-1.5 text-text-muted hover:bg-surface-raised hover:text-text disabled:opacity-40";
+  return (
+    <header className="flex h-10 shrink-0 items-center gap-1 border-b border-border bg-surface px-2">
+      <Link to="/" aria-label="Start page" title="Start page" className={icon}>
+        <Home size={16} aria-hidden />
+      </Link>
+      <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" className={icon} disabled={!history?.canUndo} onClick={history?.undo}>
+        <Undo2 size={16} aria-hidden />
+      </button>
+      <button type="button" aria-label="Redo" title="Redo (Ctrl+Y)" className={icon} disabled={!history?.canRedo} onClick={history?.redo}>
+        <Redo2 size={16} aria-hidden />
+      </button>
+      <h1 className="mx-auto truncate px-4 text-[13px] font-semibold">{name}</h1>
+      <span role="status" className={cn("text-xs", error ? "text-danger-text" : "text-text-muted")}>
+        {error ? `Not saved: ${error.message}` : saved ? "Saved" : "Saving…"}
+      </span>
+      <button
+        type="button"
+        className={icon}
+        aria-label={theme === "dark" ? "Use the light theme" : "Use the dark theme"}
+        title={theme === "dark" ? "Use the light theme" : "Use the dark theme"}
+        onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+      >
+        {theme === "dark" ? <Sun size={16} aria-hidden /> : <Moon size={16} aria-hidden />}
+      </button>
+    </header>
+  );
+}

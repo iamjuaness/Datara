@@ -31,10 +31,21 @@ function mockProjects(initial: Project[] = []) {
         if (!payload.input?.name.trim()) {
           throw { code: "VALIDATION_FAILED", message: "The project name is required.", trace_id: "t" };
         }
-        const created = { ...sales, name: payload.input.name, description: payload.input.description };
+        const created = { ...sales, id: `new-${projects.length}`, name: payload.input.name, description: payload.input.description };
         projects = [created, ...projects];
         return created;
       }
+      case "dataset_list":
+        return payload.projectId === sales.id ? [{ id: "d", project_id: sales.id, name: "ventas", row_count: 2, column_count: 2, created_at: sales.created_at }] : [];
+      case "plugin:dialog|open":
+        return ["C:\\kaggle\\superstore.csv"];
+      case "document_get":
+        return null;
+      case "chart_list":
+      case "dashboard_list":
+      case "job_list":
+      case "plugin_list":
+        return [];
       case "project_delete":
         projects = projects.filter((p) => p.id !== payload.projectId);
         return null;
@@ -50,14 +61,24 @@ describe("projects", () => {
   it("shows an empty state, then creates a project and opens it", async () => {
     mockProjects();
     renderApp();
-    expect(await screen.findByText("No projects yet. Create a project to start.")).toBeInTheDocument();
+    expect(await screen.findByText("No projects yet. Open a data file to start.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "New project" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Marketing" } });
     fireEvent.click(screen.getByRole("button", { name: "Create project" }));
 
-    expect(await screen.findByRole("heading", { name: "Marketing" })).toBeInTheDocument();
-    expect(window.location.hash).toBe(`#/projects/${sales.id}`);
+    await waitFor(() => expect(window.location.hash).toBe("#/projects/new-0"));
+  });
+
+  it("makes a project from a data file", async () => {
+    mockProjects();
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Open a data file" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/projects/new-0"));
+    // The import dialog covers the window.
+    expect(await screen.findByRole("dialog", { name: "Import file" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("link", { name: "Start page", hidden: true }));
+    expect(await screen.findByRole("link", { name: /superstore/ })).toBeInTheDocument();
   });
 
   it("shows the backend validation message in the dialog", async () => {
@@ -69,17 +90,15 @@ describe("projects", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("The project name is required.");
   });
 
-  it("lists projects and deletes one after confirmation", async () => {
+  it("deletes a project after a warning about its tables (PR-009)", async () => {
     mockProjects([sales]);
-    renderApp(`/projects/${sales.id}`);
-    expect(await screen.findByRole("heading", { name: "Sales" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    expect(screen.getByRole("dialog", { name: "Delete project" })).toBeInTheDocument();
+    renderApp();
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "Actions for Sales" }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete project" });
+    await waitFor(() => expect(dialog).toHaveTextContent("Its report and its table are deleted too."));
     fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
-
-    expect(await screen.findByText("No projects yet. Create a project to start.")).toBeInTheDocument();
-    await waitFor(() => expect(window.location.hash).toBe("#/"));
+    expect(await screen.findByText("No projects yet. Open a data file to start.")).toBeInTheDocument();
   });
 
   it("shows not found for an unknown project", async () => {

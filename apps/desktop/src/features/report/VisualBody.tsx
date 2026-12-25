@@ -1,0 +1,714 @@
+import { ArrowDown, ArrowUp, CircleAlert, CircleCheck } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { cn, Popover } from "../../components/ui";
+import { useTheme } from "../../lib/theme";
+import { ValuePicker } from "../data/ValuePicker";
+import type { Format } from "../model/doc";
+import { useWorkspace } from "../workspace/context";
+import { histogramOption, makeChart, roundUp } from "./chartOption";
+import { newId, type Field, type Filter, type Visual } from "./doc";
+import { EChart } from "./EChart";
+import { useAnswer, type AnswerState } from "./engine";
+import { fieldFormat, fieldLabel, fieldType, isGroup, questionOf, VISUAL_NAMES } from "./fields";
+import { formatCell, formatGroup, formatNumber } from "./format";
+import { narrative } from "./narrative";
+import { COLORS } from "./palette";
+import { isDateType, isNumberType, type Cell } from "./query";
+import { isOrdered, shape } from "./shape";
+
+export type BodyProps = {
+  visual: Visual;
+  /** All filters that change this visual. */
+  filters: Filter[];
+  /** The groups of the selected mark of this visual. */
+  selected?: Cell[] | null;
+  onPick?: (groups: Cell[]) => void;
+  onChange?: (update: (visual: Visual) => Visual, key?: string) => void;
+  /** `true` shows the numbers of a chart as a table. */
+  asTable?: boolean;
+};
+
+/** The content of a visual. */
+export function VisualBody(props: BodyProps) {
+  switch (props.visual.kind) {
+    case "text":
+      return <TextBox {...props} />;
+    case "slicer":
+      return <Slicer {...props} />;
+    case "card":
+      return <Cards {...props} />;
+    case "kpi":
+      return <Kpi {...props} />;
+    case "gauge":
+      return <Gauge {...props} />;
+    case "table":
+      return <TableVisual {...props} />;
+    case "matrix":
+      return <Matrix {...props} />;
+    case "histogram":
+      return <Histogram {...props} />;
+    case "insights":
+      return <Insights {...props} />;
+    default:
+      return props.asTable ? <TableVisual {...props} /> : <ChartVisual {...props} />;
+  }
+}
+
+/** Shows an error, a hint or the visual. The last visual stays while new data load. */
+function Frame({ state, empty, children }: { state: AnswerState; empty: string; children: (() => ReactNode) | null }) {
+  if (state.error) {
+    return (
+      <p role="alert" className="p-2 text-xs text-danger-text">
+        {state.error}
+      </p>
+    );
+  }
+  if (!children) return <p className="flex h-full items-center justify-center p-3 text-center text-xs text-text-muted">{empty}</p>;
+  if (!state.answer) return <p data-busy className="p-2 text-xs text-text-muted">Loading…</p>;
+  return <div data-busy={state.loading || undefined} className={cn("flex h-full min-h-0 flex-col transition-opacity", state.loading && "opacity-60")}>{children()}</div>;
+}
+
+const hint = (visual: Visual) => `${VISUAL_NAMES[visual.kind]}: drag fields from the Data pane to this visual.`;
+
+function ChartVisual({ visual, filters, selected = null, onPick }: BodyProps) {
+  const { model } = useWorkspace();
+  const theme = useTheme();
+  const question = questionOf(visual, filters);
+  const state = useAnswer(question);
+  const { answer } = state;
+  const key = JSON.stringify([visual, selected, question?.groups, question?.values]);
+  const chart = useMemo(() => {
+    if (!answer || !question) return null;
+    const { groups, values } = question;
+    const formats = values.map((f) => fieldFormat(f, model.doc, visual.options));
+    return makeChart({ visual, rows: shape(answer, visual, groups, values), groups, values, formats, theme, selected });
+    // `key` has the content of the visual, the question and the selection.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answer, key, model.doc.measures, theme]);
+  const notes = [chart?.note, answer?.truncated && "Shows the first 5,000 groups."].filter(Boolean);
+  return (
+    <Frame state={state} empty={hint(visual)}>
+      {question &&
+        (() =>
+          answer?.rows.length === 0 ? (
+            <p className="m-auto text-xs text-text-muted">There are no rows for these filters.</p>
+          ) : (
+            chart && (
+              <>
+                <div className="min-h-0 flex-1">
+                  <EChart
+                    option={chart.option}
+                    label={question.values.map(fieldLabel).join(", ") || VISUAL_NAMES[visual.kind]}
+                    onPick={(series, data) => {
+                      const groups = chart.pick(series, data);
+                      if (groups) onPick?.(groups);
+                    }}
+                  />
+                </div>
+                {notes.length > 0 && <p className="text-[10px] text-text-muted">{notes.join(" ")}</p>}
+              </>
+            )
+          ))}
+    </Frame>
+  );
+}
+
+function Histogram({ visual, filters, asTable }: BodyProps) {
+  const theme = useTheme();
+  const field = visual.wells.field?.[0];
+  const range = useAnswer(field ? { groups: [], values: [{ ...field, fn: "min" }, { ...field, fn: "max" }], filters } : null);
+  const [min, max] = (range.answer?.rows[0] ?? []).map((v) => (typeof v === "number" ? v : null));
+  const bins = Math.min(100, Math.max(1, visual.options.bins ?? 20));
+  const width = min == null || max == null ? 0 : max > min ? (max - min) / bins : 1;
+  const counts = useAnswer(
+    field && min != null && width > 0
+      ? { groups: [{ ...field, bin: { start: min, width } }], values: [{ dataset: field.dataset, column: "", fn: "count" }], filters }
+      : null,
+  );
+  const list = useMemo(() => {
+    const result = Array<number>(max === min ? 1 : bins).fill(0);
+    for (const [bin, count] of counts.answer?.rows ?? []) {
+      // The largest value starts a new interval. It goes to the last one.
+      if (typeof bin === "number") result[Math.min(result.length - 1, Math.max(0, bin))] += Number(count);
+    }
+    return result;
+  }, [counts.answer, bins, min, max]);
+  const key = JSON.stringify(visual);
+  const option = useMemo(
+    () => histogramOption(visual, list, min ?? 0, width, theme),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [key, list, min, width, theme],
+  );
+  const failed = field && range.answer && min == null ? "A histogram needs a column of numbers with values." : null;
+  return (
+    <Frame state={{ ...counts, error: range.error ?? failed ?? counts.error }} empty={hint(visual)}>
+      {field !== undefined ?
+        (() =>
+          asTable ? (
+            <SimpleTable
+              head={["Interval", "Rows"]}
+              rows={list.map((count, i) => [`${formatNumber((min ?? 0) + i * width)} – ${formatNumber((min ?? 0) + (i + 1) * width)}`, count.toLocaleString("en")])}
+            />
+          ) : (
+            <EChart option={option} label={`Distribution of ${field.column}`} />
+          )) : null}
+    </Frame>
+  );
+}
+
+function Cards({ visual, filters }: BodyProps) {
+  const { model } = useWorkspace();
+  const question = questionOf(visual, filters);
+  const state = useAnswer(question);
+  const values = question?.values ?? [];
+  return (
+    <Frame state={state} empty={hint(visual)}>
+      {question &&
+        (() => (
+          <div className="flex min-h-0 flex-1 items-center justify-around gap-4 overflow-hidden px-1">
+            {values.map((field, i) => {
+              const value = state.answer?.rows[0]?.[i];
+              return (
+                <div key={i} className="min-w-0 text-center">
+                  <p className="truncate font-semibold" style={{ fontSize: visual.options.fontSize ?? (values.length > 1 ? 24 : 32), lineHeight: 1.15 }}>
+                    {typeof value === "number" ? formatNumber(value, fieldFormat(field, model.doc, visual.options)) : formatCell(value ?? null) || "(Blank)"}
+                  </p>
+                  {(values.length > 1 || visual.title === null) && <p className="truncate text-xs text-text-muted">{fieldLabel(field)}</p>}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+    </Frame>
+  );
+}
+
+/** Compares a value with its goal. */
+function goalState(value: number, goal: number, lowerIsBetter: boolean) {
+  const reached = lowerIsBetter ? value <= goal : value >= goal;
+  return { reached, share: goal === 0 ? null : value / goal, missing: Math.abs(goal - value) };
+}
+
+function GoalText({ value, goal, visual, format }: { value: number; goal: number; visual: Visual; format: Format }) {
+  const { reached, share, missing } = goalState(value, goal, visual.options.lowerIsBetter ?? false);
+  const Icon = reached ? CircleCheck : CircleAlert;
+  const side = visual.options.lowerIsBetter ? "over" : "left";
+  return (
+    <p className="flex items-center gap-1.5 text-xs">
+      <Icon size={14} aria-hidden className={cn("shrink-0", reached ? "text-success" : "text-danger")} />
+      <span className="truncate">
+        <span className="font-semibold">{reached ? "Goal reached" : `${formatNumber(missing, format)} ${side}`}</span>
+        <span className="text-text-muted">
+          {" · "}
+          {share !== null && `${formatNumber(share, { ...format, style: "percent", decimals: 0 })} of `}
+          {visual.options.goalLabel || "goal"} {formatNumber(goal, format)}
+        </span>
+      </span>
+    </p>
+  );
+}
+
+/** The goal of a visual: the field of the goal well, or the number of the format pane. */
+function useGoal(visual: Visual, row: Cell[] | undefined): number | null {
+  const cell = visual.wells.goal?.length ? row?.[1] : visual.options.goal;
+  return typeof cell === "number" ? cell : null;
+}
+
+function Kpi({ visual, filters }: BodyProps) {
+  const { model } = useWorkspace();
+  const theme = useTheme();
+  const question = questionOf(visual, filters);
+  const state = useAnswer(question);
+  const trendField = visual.wells.trend?.[0];
+  const main = visual.wells.values?.[0];
+  const history = useAnswer(trendField && main ? { groups: [trendField], values: [main], filters } : null);
+  const value = state.answer?.rows[0]?.[0];
+  const goal = useGoal(visual, state.answer?.rows[0]);
+  const points = trendField && history.answer && main ? shape(history.answer, { ...visual, filters: [], options: {} }, [trendField], [{ ...main, calc: undefined }]).flatMap((r) => (typeof r[1] === "number" ? [r[1]] : [])) : [];
+  return (
+    <Frame state={state} empty="KPI: drag a value, a goal and a date to this visual. You can also type the goal in the Format tab.">
+      {question &&
+        (() => {
+          const format = main ? fieldFormat(main, model.doc, visual.options) : undefined;
+          if (typeof value !== "number" || !format) return <p className="m-auto text-xs text-text-muted">There is no value for these filters.</p>;
+          const share = goal ? Math.min(1, Math.max(0, value / goal)) : null;
+          const good = goal !== null && goalState(value, goal, visual.options.lowerIsBetter ?? false).reached;
+          const [before, last] = points.slice(-2);
+          const change = points.length > 1 && before !== 0 ? (last - before) / Math.abs(before) : null;
+          return (
+            <div className="flex min-h-0 flex-1 flex-col justify-center gap-1.5 px-1">
+              <div className="flex items-end gap-3">
+                <p className="shrink-0 font-semibold" style={{ fontSize: visual.options.fontSize ?? 32, lineHeight: 1.1 }}>
+                  {formatNumber(value, format)}
+                </p>
+                {change !== null && (
+                  <p className="flex min-w-0 items-center gap-0.5 overflow-hidden pb-1 text-xs whitespace-nowrap text-text-muted" title="Change of the last period">
+                    {change >= 0 ? <ArrowUp size={12} aria-hidden /> : <ArrowDown size={12} aria-hidden />}
+                    {formatNumber(Math.abs(change), { ...format, style: "percent", decimals: null })} last period
+                  </p>
+                )}
+              </div>
+              {goal === null ? (
+                <p className="text-xs text-text-muted">Add a goal in the Goal well or in the Format tab.</p>
+              ) : (
+                <>
+                  <GoalText value={value} goal={goal} visual={visual} format={format} />
+                  {share !== null && !visual.options.lowerIsBetter && (
+                    <div aria-hidden className="h-2 overflow-hidden rounded-full bg-surface-raised">
+                      <div className={cn("h-full rounded-full", good ? "bg-success" : "bg-accent")} style={{ width: `${share * 100}%` }} />
+                    </div>
+                  )}
+                </>
+              )}
+              {points.length > 1 && <Sparkline points={points} color={COLORS[theme].series[0]} label={`${fieldLabel(main as Field)} over time`} />}
+            </div>
+          );
+        })}
+    </Frame>
+  );
+}
+
+function Sparkline({ points, color, label }: { points: number[]; color: string; label: string }) {
+  const [min, max] = [Math.min(...points), Math.max(...points)];
+  const [width, height] = [200, 36];
+  const place = (v: number, i: number) => [(i / (points.length - 1)) * (width - 8) + 4, height - 4 - ((v - min) / (max - min || 1)) * (height - 8)];
+  const [x, y] = place(points[points.length - 1], points.length - 1);
+  return (
+    <svg role="img" aria-label={label} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="max-h-12 min-h-0 w-full flex-1">
+      <polyline points={points.map((v, i) => place(v, i).join(",")).join(" ")} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      <circle cx={x} cy={y} r={3} fill={color} />
+    </svg>
+  );
+}
+
+function Gauge({ visual, filters }: BodyProps) {
+  const { model } = useWorkspace();
+  const theme = useTheme();
+  const question = questionOf(visual, filters);
+  const state = useAnswer(question);
+  const value = state.answer?.rows[0]?.[0];
+  const goal = useGoal(visual, state.answer?.rows[0]);
+  const main = visual.wells.values?.[0];
+  return (
+    <Frame state={state} empty={hint(visual)}>
+      {question &&
+        (() => {
+          if (typeof value !== "number" || !main) return <p className="m-auto text-xs text-text-muted">There is no value for these filters.</p>;
+          const format = fieldFormat(main, model.doc, visual.options);
+          const max = visual.options.max ?? roundUp(Math.max(value * 1.2, (goal ?? 0) * 1.2, format.style === "percent" ? 1 : 0)) ?? 1;
+          const angle = (v: number) => Math.PI * (1 - Math.min(1, Math.max(0, v / (max || 1))));
+          const point = (v: number, r: number) => `${100 + r * Math.cos(angle(v))} ${96 - r * Math.sin(angle(v))}`;
+          const arc = (to: number) => `M ${point(0, 78)} A 78 78 0 0 1 ${point(to, 78)}`;
+          const c = COLORS[theme];
+          return (
+            <div className="flex min-h-0 flex-1 flex-col items-center">
+              <svg role="img" aria-label={`${fieldLabel(main)}: ${formatNumber(value, format)}`} viewBox="0 0 200 116" className="min-h-0 w-full flex-1">
+                <path d={arc(max)} fill="none" stroke={`${c.series[0]}2e`} strokeWidth={18} />
+                {value > 0 && <path d={arc(value)} fill="none" stroke={visual.options.color ?? c.series[0]} strokeWidth={18} />}
+                {goal !== null && goal <= max && <path d={`M ${point(goal, 64)} L ${point(goal, 92)}`} stroke={c.text} strokeWidth={2.5} />}
+                <text x={100} y={92} textAnchor="middle" fontSize={24} fontWeight={600} fill={c.text}>
+                  {formatNumber(value, { ...format, short: true })}
+                </text>
+                <text x={22} y={112} textAnchor="middle" fontSize={10} fill={c.muted}>
+                  0
+                </text>
+                <text x={178} y={112} textAnchor="middle" fontSize={10} fill={c.muted}>
+                  {formatNumber(max, { ...format, short: true })}
+                </text>
+              </svg>
+              {goal !== null && <GoalText value={value} goal={goal} visual={visual} format={format} />}
+            </div>
+          );
+        })}
+    </Frame>
+  );
+}
+
+/** The rows that a table shows at once. */
+const TABLE_ROWS = 500;
+
+function TableVisual({ visual, filters, onPick, selected }: BodyProps) {
+  const { model } = useWorkspace();
+  const theme = useTheme();
+  const question = questionOf(visual, filters);
+  const state = useAnswer(question);
+  const total = useAnswer(question && question.values.length > 0 && question.groups.length > 0 && visual.kind === "table" ? { ...question, groups: [] } : null);
+  return (
+    <Frame state={state} empty={hint(visual)}>
+      {question &&
+        (() => {
+          const { groups, values } = question;
+          if (!state.answer) return null;
+          const rows = shape(state.answer, visual, groups, values);
+          const fields = [...groups, ...values];
+          // The columns follow the order of the well, not the order of the question.
+          const wanted = visual.kind === "table" ? (visual.wells.values ?? []) : fields;
+          let [g, v] = [0, groups.length];
+          const order = visual.kind === "table" ? wanted.map((f) => (isGroup(f) ? g++ : v++)) : fields.map((_, i) => i);
+          const format = (i: number) => (i >= groups.length ? fieldFormat(fields[i], model.doc, visual.options) : undefined);
+          const numeric = (i: number) => i >= groups.length || isNumberType(state.answer?.types[i] ?? "");
+          const largest = order.map((i) => (visual.options.bars && i >= groups.length ? Math.max(0, ...rows.map((r) => Math.abs(Number(r[i]) || 0))) : 0));
+          const totals = total.answer?.rows[0];
+          return (
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="w-full border-separate border-spacing-0 text-left" style={{ fontSize: visual.options.fontSize ?? 12 }}>
+                <thead className="sticky top-0 bg-surface">
+                  <tr>
+                    {order.map((i, column) => (
+                      <th key={column} scope="col" className={cn("border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap", numeric(i) && "text-right")}>
+                        {fieldLabel(fields[i])}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.slice(0, TABLE_ROWS).map((row, r) => {
+                    const active = selected != null && groups.length > 0 && selected.every((cell, i) => cell === undefined || cell === row[i]);
+                    return (
+                      <tr
+                        key={r}
+                        className={cn("hover:bg-surface-raised", active && "bg-accent-soft", onPick && groups.length > 0 && "cursor-pointer")}
+                        onClick={() => groups.length > 0 && onPick?.(row.slice(0, groups.length))}
+                      >
+                        {order.map((i, column) => {
+                          const cell = row[i];
+                          const width = largest[column] > 0 && typeof cell === "number" ? (Math.abs(cell) / largest[column]) * 100 : 0;
+                          return (
+                            <td
+                              key={column}
+                              className={cn("border-b border-border px-2 py-1", numeric(i) && "text-right tabular-nums")}
+                              style={width > 0 ? { background: `linear-gradient(to right, ${COLORS[theme].series[0]}33 ${width}%, transparent ${width}%)` } : undefined}
+                            >
+                              {formatCell(cell, format(i), fields[i].part)}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                {totals && visual.options.totals !== false && (
+                  <tfoot className="sticky bottom-0 bg-surface">
+                    <tr>
+                      {order.map((i, column) => (
+                        <td key={column} className={cn("border-t-2 border-border px-2 py-1 font-semibold", numeric(i) && "text-right tabular-nums")}>
+                          {i >= groups.length && !fields[i].calc ? formatCell(totals[i - groups.length], format(i)) : column === 0 ? "Total" : ""}
+                        </td>
+                      ))}
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+              {rows.length > TABLE_ROWS && (
+                <p className="p-1 text-[10px] text-text-muted">
+                  Shows the first {TABLE_ROWS} of {rows.length.toLocaleString("en")} rows.
+                </p>
+              )}
+            </div>
+          );
+        })}
+    </Frame>
+  );
+}
+
+function Matrix({ visual, filters, onPick }: BodyProps) {
+  const { model } = useWorkspace();
+  const question = questionOf(visual, filters);
+  const rowFields = visual.wells.rows ?? [];
+  const columnField = visual.wells.columns?.[0];
+  const state = useAnswer(question);
+  const withTotals = question !== null && visual.options.totals !== false;
+  // A total is a new question, because a measure such as a ratio is not the sum of its parts.
+  const rowTotals = useAnswer(withTotals && columnField && rowFields.length ? { ...question, groups: rowFields } : null);
+  const columnTotals = useAnswer(withTotals && rowFields.length && columnField ? { ...question, groups: [columnField] } : null);
+  const grand = useAnswer(withTotals && rowFields.length ? { ...question, groups: [] } : null);
+  return (
+    <Frame state={state} empty={hint(visual)}>
+      {question &&
+        (() => {
+          if (!state.answer) return null;
+          const { values, groups } = question;
+          const size = rowFields.length;
+          const rows = shape(state.answer, visual, groups, values);
+          const columns = columnField ? [...new Set(rows.map((r) => r[size]))].sort((a, b) => (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b)))) : [undefined];
+          const shownColumns = columns.slice(0, 60);
+          const table = new Map<string, { head: Cell[]; cells: Map<Cell | undefined, Cell[]> }>();
+          for (const row of rows) {
+            const head = row.slice(0, size);
+            const key = JSON.stringify(head);
+            const line = table.get(key) ?? { head, cells: new Map() };
+            line.cells.set(columnField ? row[size] : undefined, row.slice(groups.length));
+            table.set(key, line);
+          }
+          const totalOf = new Map(rowTotals.answer?.rows.map((r) => [JSON.stringify(r.slice(0, size)), r.slice(size)]));
+          const columnTotal = new Map<Cell | undefined, Cell[]>(columnField ? columnTotals.answer?.rows.map((r) => [r[0], r.slice(1)]) : [[undefined, grand.answer?.rows[0] ?? []]]);
+          const cells = (list: Cell[] | undefined, key: string, bold = false) =>
+            values.map((field, i) => (
+              <td key={`${key}-${i}`} className={cn("border-b border-border px-2 py-1 text-right tabular-nums", bold && "font-semibold")}>
+                {formatCell(list?.[i] ?? null, fieldFormat(field, model.doc, visual.options))}
+              </td>
+            ));
+          const showRowTotals = withTotals && columnField !== undefined && size > 0;
+          return (
+            <div className="min-h-0 flex-1 overflow-auto">
+              <table className="border-separate border-spacing-0 text-left" style={{ fontSize: visual.options.fontSize ?? 12 }}>
+                <thead className="sticky top-0 bg-surface">
+                  {columnField && (
+                    <tr>
+                      {rowFields.map((_, i) => (
+                        <td key={i} />
+                      ))}
+                      {shownColumns.map((c) => (
+                        <th key={String(c)} scope="colgroup" colSpan={values.length} className="border-b border-border px-2 py-1 text-right font-semibold whitespace-nowrap">
+                          {formatCell(c ?? null, undefined, columnField.part) || "(Blank)"}
+                        </th>
+                      ))}
+                      {showRowTotals && (
+                        <th scope="colgroup" colSpan={values.length} className="border-b border-border px-2 py-1 text-right font-semibold">
+                          Total
+                        </th>
+                      )}
+                    </tr>
+                  )}
+                  {(!columnField || values.length > 1 || size > 0) && (
+                    <tr>
+                      {rowFields.map((f, i) => (
+                        <th key={i} scope="col" className="border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap">
+                          {fieldLabel(f)}
+                        </th>
+                      ))}
+                      {[...shownColumns, ...(showRowTotals ? ["total"] : [])].map((c, n) =>
+                        values.map((f, i) => (
+                          <th key={`${n}-${i}`} scope="col" className="border-b-2 border-border px-2 py-1 text-right font-normal whitespace-nowrap text-text-muted">
+                            {columnField && values.length === 1 && c !== undefined ? "" : fieldLabel(f)}
+                          </th>
+                        )),
+                      )}
+                    </tr>
+                  )}
+                </thead>
+                <tbody>
+                  {[...table.entries()].slice(0, TABLE_ROWS).map(([key, line], r, all) => (
+                    <tr key={key} className="hover:bg-surface-raised" onClick={() => size > 0 && onPick?.(line.head)}>
+                      {line.head.map((cell, i) => (
+                        <th key={i} scope="row" className="border-b border-border px-2 py-1 font-normal whitespace-nowrap">
+                          {/* Equal names in the first columns show once. */}
+                          {i < size - 1 && r > 0 && all[r - 1][1].head.slice(0, i + 1).every((h, j) => h === line.head[j]) ? "" : formatCell(cell, undefined, rowFields[i].part) || "(Blank)"}
+                        </th>
+                      ))}
+                      {shownColumns.map((c) => cells(line.cells.get(c), String(c)))}
+                      {showRowTotals && cells(totalOf.get(key), "total", true)}
+                    </tr>
+                  ))}
+                </tbody>
+                {withTotals && size > 0 && (
+                  <tfoot className="sticky bottom-0 bg-surface">
+                    <tr>
+                      <th scope="row" colSpan={size} className="border-t-2 border-border px-2 py-1 font-semibold">
+                        Total
+                      </th>
+                      {shownColumns.map((c) => cells(columnTotal.get(c), `t${String(c)}`, true))}
+                      {showRowTotals && cells(grand.answer?.rows[0], "grand", true)}
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+              {columns.length > shownColumns.length && <p className="p-1 text-[10px] text-text-muted">Shows the first 60 of {columns.length} columns.</p>}
+            </div>
+          );
+        })}
+    </Frame>
+  );
+}
+
+function SimpleTable({ head, rows }: { head: string[]; rows: string[][] }) {
+  return (
+    <div className="min-h-0 flex-1 overflow-auto text-xs">
+      <table className="w-full">
+        <thead>
+          <tr>
+            {head.map((h) => (
+              <th key={h} scope="col" className="px-2 py-1 text-left">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, i) => (
+            <tr key={i} className="border-t border-border">
+              {row.map((cell, j) => (
+                <td key={j} className="px-2 py-1">
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Insights({ visual, filters }: BodyProps) {
+  const { model } = useWorkspace();
+  const question = questionOf(visual, filters);
+  const state = useAnswer(question);
+  return (
+    <Frame state={state} empty="Smart narrative: drag a value, and a group or a date, to this visual.">
+      {question &&
+        (() => {
+          if (!state.answer) return null;
+          const { groups, values } = question;
+          const ordered = isOrdered(groups[0], state.answer.types[0]) && groups.length > 0;
+          const rows = shape(state.answer, { ...visual, options: {} }, groups, values);
+          return (
+            <ul className="flex min-h-0 flex-1 list-disc flex-col gap-1 overflow-y-auto pl-5" style={{ fontSize: visual.options.fontSize ?? 13 }}>
+              {narrative(rows, groups[0], values[0], fieldFormat(values[0], model.doc, visual.options), ordered).map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ul>
+          );
+        })}
+    </Frame>
+  );
+}
+
+const PLACEHOLDER = /\{([^{}]+)\}/g;
+
+function TextBox({ visual, filters, onChange }: BodyProps) {
+  const { model } = useWorkspace();
+  const [editing, setEditing] = useState(false);
+  const names = [...visual.text.matchAll(PLACEHOLDER)].map((m) => m[1].trim());
+  const measures = model.doc.measures.filter((m) => names.some((n) => n.toLowerCase() === m.name.toLowerCase()));
+  const values = measures.map((m): Field => ({ dataset: m.dataset, column: m.name, measure: true }));
+  const { answer } = useAnswer(values.length > 0 ? { groups: [], values, filters } : null);
+  const text = visual.text.replace(PLACEHOLDER, (whole, name: string) => {
+    const at = measures.findIndex((m) => m.name.toLowerCase() === name.trim().toLowerCase());
+    const value = at < 0 ? undefined : answer?.rows[0]?.[at];
+    return typeof value === "number" ? formatNumber(value, measures[at].format) : at < 0 ? whole : "…";
+  });
+  const style = { fontSize: visual.options.fontSize ?? 20, textAlign: visual.options.align ?? "left", color: visual.options.color } as const;
+  if (editing && onChange) {
+    return (
+      <textarea
+        aria-label="Text"
+        autoFocus
+        value={visual.text}
+        placeholder="Type a text. Write {Measure name} to show its value."
+        onChange={(e) => onChange((v) => ({ ...v, text: e.target.value }), `text ${visual.id}`)}
+        onBlur={() => setEditing(false)}
+        onKeyDown={(e) => e.key === "Escape" && setEditing(false)}
+        style={style}
+        className="h-full w-full resize-none bg-transparent p-1 outline-none"
+      />
+    );
+  }
+  return (
+    <div className="h-full overflow-hidden p-1 font-medium whitespace-pre-wrap" style={{ ...style, lineHeight: 1.25 }} onDoubleClick={() => setEditing(true)}>
+      {text || (onChange && <span className="text-sm font-normal text-text-muted">Double-click to type a text.</span>)}
+    </div>
+  );
+}
+
+/** The different values of a field, for a slicer or a filter. */
+export function useFieldValues(field: Field | undefined, filters: Filter[] = []) {
+  const count: Field | undefined = field && { dataset: field.dataset, column: "", fn: "count" };
+  const state = useAnswer(field && count ? { groups: [field], values: [count], filters, largestFirst: true } : null);
+  const ordered = isOrdered(field, state.answer?.types[0]);
+  const part = field?.part;
+  const values = useMemo(() => {
+    const rows = [...(state.answer?.rows ?? [])];
+    rows.sort((a, b) => (ordered && typeof a[0] === "number" && typeof b[0] === "number" ? a[0] - b[0] : ordered ? String(a[0]).localeCompare(String(b[0])) : Number(b[1]) - Number(a[1])));
+    return rows.map(([value, n]) => ({
+      value: value === null ? null : String(value),
+      label: value === null ? undefined : formatGroup(value, part),
+      count: Number(n),
+    }));
+  }, [state.answer, ordered, part]);
+  return { values, more: state.answer?.truncated ?? false, error: state.error, loading: state.loading };
+}
+
+function Slicer({ visual, filters, onChange }: BodyProps) {
+  const { tables } = useWorkspace();
+  const field = visual.wells.field?.[0];
+  const type = field ? fieldType(field, tables) : "String";
+  const ranged = !field?.part && (isDateType(type) || isNumberType(type));
+  const mode = visual.options.slicer ?? (ranged ? "range" : "list");
+  if (!field) return <p className="flex h-full items-center justify-center p-3 text-center text-xs text-text-muted">Slicer: drag a column to this visual. The slicer filters the page.</p>;
+  const set = (change: Partial<Filter>) =>
+    onChange?.(
+      (v) => ({
+        ...v,
+        selection: { id: v.selection?.id ?? newId(), field, mode: "list", values: [], condition: "equals", value: "", value2: "", count: 10, ...v.selection, ...change },
+      }),
+      `slicer ${visual.id}`,
+    );
+  if (mode === "range" && ranged) return <RangeSlicer field={field} type={type} visual={visual} filters={filters} onChange={set} />;
+  return <ListSlicer field={field} visual={visual} filters={filters} onChange={set} dropdown={mode === "dropdown"} />;
+}
+
+function ListSlicer({ field, visual, filters, onChange, dropdown }: { field: Field; visual: Visual; filters: Filter[]; onChange: (change: Partial<Filter>) => void; dropdown: boolean }) {
+  const { values, more, error, loading } = useFieldValues(field, filters);
+  const selected = visual.selection?.mode === "list" ? visual.selection.values : [];
+  const shown = values.map((v) => ({ ...v, count: undefined }));
+  const picker = (
+    <ValuePicker values={shown} more={more} selected={selected} single={visual.options.single} onChange={(list) => onChange({ mode: "list", values: list })} className={dropdown ? "max-h-64" : "flex-1"} />
+  );
+  if (error) {
+    return (
+      <p role="alert" className="text-xs text-danger-text">
+        {error}
+      </p>
+    );
+  }
+  if (!dropdown) return <div data-busy={loading || undefined} className="flex h-full min-h-0 flex-col [&>div]:min-h-0 [&>div]:flex-1">{picker}</div>;
+  const text = selected.length === 0 ? "All" : selected.length === 1 ? (values.find((v) => v.value === selected[0])?.label ?? selected[0] ?? "(Blank)") : `${selected.length} selected`;
+  return (
+    <Popover
+      label={fieldLabel(field)}
+      className="w-60"
+      trigger={
+        <button type="button" className="h-8 w-full truncate rounded-md border border-border bg-surface px-2 text-left text-xs">
+          {text}
+        </button>
+      }
+    >
+      {picker}
+    </Popover>
+  );
+}
+
+function RangeSlicer({ field, type, visual, filters, onChange }: { field: Field; type: string; visual: Visual; filters: Filter[]; onChange: (change: Partial<Filter>) => void }) {
+  const date = isDateType(type);
+  const { answer } = useAnswer({ groups: [], values: [{ ...field, fn: "min" }, { ...field, fn: "max" }], filters });
+  const [min, max] = (answer?.rows[0] ?? []).map((v) => (v === null ? "" : date ? String(v).slice(0, 10) : String(v)));
+  const { selection } = visual;
+  const set = (from: string, to: string) =>
+    onChange({
+      mode: "rule",
+      condition: "greater_or_equal",
+      value: from,
+      // A column with hours includes the last day until its end.
+      condition2: "less_or_equal",
+      value2: to && type.startsWith("Datetime") ? `${to} 23:59:59` : to,
+    });
+  const [from, to] = [selection?.value ?? "", (selection?.value2 ?? "").slice(0, date ? 10 : undefined)];
+  const input = "h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-2 text-xs";
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <input aria-label="From" type={date ? "date" : "number"} step="any" min={min} max={max} value={from || min || ""} onChange={(e) => set(e.target.value === min ? "" : e.target.value, to)} className={input} />
+        <span aria-hidden className="text-text-muted">
+          –
+        </span>
+        <input aria-label="To" type={date ? "date" : "number"} step="any" min={min} max={max} value={to || max || ""} onChange={(e) => set(from, e.target.value === max ? "" : e.target.value)} className={input} />
+      </div>
+      {(from || to) && (
+        <button type="button" className="self-start text-xs text-accent underline" onClick={() => set("", "")}>
+          Clear
+        </button>
+      )}
+    </div>
+  );
+}

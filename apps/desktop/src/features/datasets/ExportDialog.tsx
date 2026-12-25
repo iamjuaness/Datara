@@ -1,8 +1,7 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { Download } from "lucide-react";
 import { useState } from "react";
-import { Button, Dialog, DialogClose, DialogContent, DialogTrigger } from "../../components/ui";
-import { useExportDataset, type DatasetDetail, type ExportFormat, type Version } from "./api";
+import { Button, Dialog, DialogClose, DialogContent } from "../../components/ui";
+import { useExportDataset, type DatasetDetail, type ExportFormat } from "./api";
 
 const FORMATS: Record<ExportFormat, string> = {
   csv: "CSV",
@@ -10,12 +9,10 @@ const FORMATS: Record<ExportFormat, string> = {
   xlsx: "Excel (XLSX)",
 };
 
-/** Exports the version that the Data card shows (spec 11.11). The export runs in a job. */
-export function ExportDialog({ dataset, version }: { dataset: DatasetDetail; version: Version | null }) {
-  const [open, setOpen] = useState(false);
+/** Exports the current version of a table (spec 11.11). The export runs in a job. */
+export function ExportDialog({ dataset, onClose }: { dataset: DatasetDetail; onClose: () => void }) {
   const [format, setFormat] = useState<ExportFormat>("csv");
   const exportDataset = useExportDataset(dataset.project_id);
-  const number = version?.version_number ?? dataset.version_number;
 
   async function chooseFile() {
     const path = await save({
@@ -23,29 +20,14 @@ export function ExportDialog({ dataset, version }: { dataset: DatasetDetail; ver
       filters: [{ name: FORMATS[format], extensions: [format] }],
     });
     if (!path) return;
-    exportDataset.mutate(
-      { datasetId: dataset.id, versionId: version?.id ?? null, format, path },
-      { onSuccess: () => setOpen(false) },
-    );
+    exportDataset.mutate({ datasetId: dataset.id, versionId: null, format, path }, { onSuccess: onClose });
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) exportDataset.reset();
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="secondary">
-          <Download size={14} aria-hidden />
-          Export
-        </Button>
-      </DialogTrigger>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
-        title="Export dataset"
-        description={`Write version ${number} of "${dataset.name}" to a file. The export runs in a job. The Jobs card shows its progress.`}
+        title="Export table"
+        description={`Write "${dataset.name}" to a file. The status bar shows the progress.`}
       >
         <fieldset className="mb-4 flex flex-col gap-2">
           <legend className="mb-1.5 font-medium">Format</legend>

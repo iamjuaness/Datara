@@ -1,0 +1,348 @@
+import { emit } from "@tauri-apps/api/event";
+import { mockIPC } from "@tauri-apps/api/mocks";
+
+export const project = {
+  id: "019b2c4e-0000-7000-8000-000000000001",
+  name: "Sales",
+  description: null,
+  created_at: "2026-12-18T10:00:00Z",
+  updated_at: "2026-12-18T10:00:00Z",
+};
+
+export const dataset = {
+  id: "019b2c4e-0000-7000-8000-0000000000d1",
+  project_id: project.id,
+  name: "ventas",
+  row_count: 2,
+  column_count: 2,
+  created_at: "2026-12-18T10:00:00Z",
+};
+
+const detail = {
+  version_number: 1,
+  content_hash: "sha256:bb",
+  schema_hash: "sha256:cc",
+  source: {
+    source_type: "local.csv",
+    original_name: "ventas.csv",
+    original_path: "C:\\data\\ventas.csv",
+    content_hash: "sha256:aa",
+    imported_at: "2026-12-18T10:00:00Z",
+  },
+  columns: [
+    { name: "producto", data_type: "String" },
+    { name: "precio", data_type: "Float64" },
+  ],
+};
+
+export const job = {
+  id: "019b2c4e-0000-7000-8000-0000000000j1",
+  project_id: project.id,
+  operation: "dataset.import",
+  label: "Import ventas.csv",
+  status: "pending",
+  progress: null,
+  message: null,
+  error_code: null,
+  result_ref: null,
+  created_at: "2026-12-18T10:00:00Z",
+  started_at: null,
+  finished_at: null,
+};
+
+type Job = Omit<typeof job, "status" | "progress" | "message" | "error_code" | "result_ref"> & {
+  status: string;
+  progress: number | null;
+  message: string | null;
+  error_code: string | null;
+  result_ref: string | null;
+};
+
+export const versions = [
+  {
+    id: "019b2c4e-0000-7000-8000-0000000000v2",
+    version_number: 2,
+    row_count: 1,
+    parent_version_id: "019b2c4e-0000-7000-8000-0000000000v1",
+    steps: [
+      { op: "filter", column: "precio", condition: "greater_or_equal", value: "1" },
+      { op: "select", columns: ["producto"] },
+    ],
+    content_hash: "sha256:dd",
+    created_at: "2026-12-18T11:00:00Z",
+  },
+  {
+    id: "019b2c4e-0000-7000-8000-0000000000v1",
+    version_number: 1,
+    row_count: 2,
+    parent_version_id: null,
+    steps: [],
+    content_hash: "sha256:bb",
+    created_at: "2026-12-18T10:00:00Z",
+  },
+];
+
+const savedProfile = {
+  row_count: 2,
+  duplicate_rows: 0,
+  correlations: [],
+  issues: [
+    { kind: "nulls", severity: "high", column: "precio", count: 1, message: "1 value is null (50.0%)." },
+    { kind: "whitespace", severity: "medium", column: "producto", count: 1, message: "1 text value starts or ends with white space." },
+  ],
+  columns: [
+    {
+      name: "producto",
+      data_type: "String",
+      null_count: 0,
+      distinct_count: 2,
+      whitespace_count: 1,
+      outlier_count: 0,
+      min: "Café",
+      max: "Té",
+      numeric: null,
+      top_values: [
+        { value: "Café", count: 1 },
+        { value: "Té", count: 1 },
+      ],
+      histogram: [],
+    },
+    {
+      name: "precio",
+      data_type: "Float64",
+      null_count: 1,
+      distinct_count: 12,
+      whitespace_count: 0,
+      outlier_count: 0,
+      min: "1.5",
+      max: "9.0",
+      numeric: { mean: 1.5, std: null, q1: 1.5, median: 1.5, q3: 1.5 },
+      top_values: [{ value: "1.5", count: 1 }],
+      histogram: [
+        { start: 1.5, end: 5.25, count: 1 },
+        { start: 5.25, end: 9, count: 0 },
+      ],
+    },
+  ],
+};
+
+type Args = {
+  jobId?: string;
+  kind?: string;
+  body?: unknown;
+  page?: {
+    offset: number;
+    limit: number;
+    sortColumn: string | null;
+    sortDescending: boolean;
+    search: string | null;
+    versionId: string | null;
+    steps?: unknown[];
+  };
+  steps?: unknown[];
+  path?: string;
+  input?: Record<string, unknown>;
+  options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null };
+};
+
+export const analysis = {
+  id: "019b2c4e-0000-7000-8000-0000000000a1",
+  dataset_id: dataset.id,
+  version_id: versions[0].id,
+  title: "t-test of precio by producto",
+  test: { test: "t_test", column: "precio", group: "producto" },
+  steps: [],
+  result: {
+    metrics: [
+      { name: "t", value: 3.5 },
+      { name: "p-value", value: 0.012 },
+      { name: "Degrees of freedom", value: null },
+    ],
+    table: { columns: ["Group", "Rows"], rows: [["Café", "3"], ["Té", "4"]] },
+    conclusion: "p = 0.012 < 0.05: the means of Café and Té are different.",
+  },
+  created_at: "2026-12-19T10:00:00Z",
+};
+
+const plugin = { id: "json-lines", name: "JSON Lines", version: "1.0.0", extensions: ["jsonl"], content_hash: "sha256:aa" };
+
+export const model = {
+  id: "019b2c4e-0000-7000-8000-0000000000b1",
+  project_id: project.id,
+  dataset_id: dataset.id,
+  version_id: versions[0].id,
+  name: "Price model",
+  spec: { task: "regression", algorithm: "random_forest", target: "precio", features: ["producto"] },
+  steps: [],
+  result: {
+    metrics: [{ name: "R² on the test rows", value: 0.91234 }],
+    table: { columns: ["Feature", "Importance", "Standard deviation"], rows: [["producto", "0.5", "0.01"]] },
+    conclusion: "The importance is the loss of the score.",
+  },
+  created_at: "2026-12-20T10:00:00Z",
+};
+
+function hasStep(args: Args, op: string): boolean {
+  return (args.page?.steps ?? []).some((s) => (s as { op: string }).op === op);
+}
+
+/** The result of the last summary: "Café" and "Té" for a group and 1.5 for each value. */
+function summary(args: Args) {
+  const steps = (args.page?.steps ?? []) as { op: string; by?: string[]; aggregations?: { function: string; column: string | null }[] }[];
+  const last = steps.filter((s) => s.op === "aggregate").pop();
+  const by = last?.by ?? [];
+  const names = (last?.aggregations ?? []).map((a) => (a.function === "count" ? "count" : `${a.column}_${a.function}`));
+  const rows = (by.length ? ["Café", "Té"] : [""]).map((group) => [...by.map(() => group), ...names.map(() => "1.5")]);
+  return {
+    columns: [...by.map((name) => ({ name, data_type: "String" })), ...names.map((name) => ({ name, data_type: "Float64" }))],
+    rows,
+    total_rows: rows.length,
+  };
+}
+
+/** A fake backend with one project. `calls` records the commands with their arguments. */
+export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = [], initialJobs: Job[] = []) {
+  const calls: { cmd: string; args: Args }[] = [];
+  let datasets = [...initial];
+  let jobs = [...initialJobs];
+  let profile: typeof savedProfile | null = null;
+  let analyses: Record<string, unknown>[] = [];
+  let models: Record<string, unknown>[] = [];
+  let hasKey = false;
+  const documents: Record<string, unknown> = {};
+  // The import job completes after the command returns, like the real backend.
+  async function completeImport() {
+    datasets = [dataset];
+    const done = { ...job, status: "completed", progress: 1, result_ref: dataset.id };
+    jobs = [done];
+    await emit("job:completed", done);
+  }
+  mockIPC(
+    (cmd, args) => {
+    calls.push({ cmd, args: args as Args });
+    switch (cmd) {
+      case "app_get_info":
+        return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1" };
+      case "project_get":
+        return project;
+      case "dataset_list":
+        return datasets;
+      case "plugin:dialog|open":
+        return [file];
+      case "plugin_list":
+        return [plugin];
+      case "import_list_sheets":
+        return ["Notes", "Sales"];
+      case "import_preview":
+        return {
+          columns: [
+            { name: "producto", data_type: "String" },
+            { name: "precio", data_type: "Float64" },
+          ],
+          rows: [
+            ["Café", "1.5"],
+            ["Té", null],
+          ],
+        };
+      case "import_dataset":
+        jobs = [job];
+        setTimeout(() => void completeImport(), 0);
+        return job;
+      case "job_list":
+        return jobs;
+      case "job_cancel":
+        return null;
+      case "dataset_get":
+        if (!datasets.length) throw { code: "DATASET_NOT_FOUND", message: "The dataset does not exist.", trace_id: "t" };
+        return { ...dataset, ...detail };
+      case "dataset_preview":
+        if (hasStep(args as Args, "aggregate")) return summary(args as Args);
+        return {
+          columns: detail.columns,
+          rows: [
+            ["Café", "1.5"],
+            ["Té", null],
+          ],
+          total_rows: 120,
+        };
+      case "dataset_delete":
+        datasets = [];
+        return null;
+      case "dataset_versions":
+        return versions;
+      case "chart_list":
+      case "dashboard_list":
+        return [];
+      case "document_get":
+        return documents[(args as Args).kind ?? ""] ?? null;
+      case "document_save":
+        documents[(args as Args).kind ?? ""] = (args as Args).body;
+        return null;
+      case "plugin:dialog|save":
+        return "C:\\data\\ventas.xlsx";
+      case "dataset_export":
+        jobs = [{ ...job, operation: "dataset.export", label: "Export ventas version 1 as XLSX", status: "running", progress: 0.1, message: "Writing the file" }];
+        return jobs[0];
+      case "dataset_profile":
+        return profile;
+      case "dataset_profile_run":
+        jobs = [{ ...job, operation: "dataset.profile", label: "Profile ventas version 1", status: "running", progress: 0.1, message: "Computing the statistics" }];
+        setTimeout(() => {
+          profile = savedProfile;
+          const done = { ...jobs[0], status: "completed", progress: 1, result_ref: versions[1].id };
+          jobs = [done];
+          void emit("job:completed", done);
+        }, 0);
+        return jobs[0];
+      case "ai_status":
+        return { has_key: hasKey, models: ["claude-opus-5-5", "claude-sonnet-5-5"] };
+      case "ai_set_key":
+        hasKey = true;
+        return null;
+      case "ai_ask":
+        return { answer: "North sells most.", sql: 'SELECT "producto", SUM("precio") AS total FROM data GROUP BY 1' };
+      case "model_list":
+        return models;
+      case "model_delete":
+        models = [];
+        return null;
+      case "model_predict":
+        jobs = [{ ...job, operation: "model.predict", label: "Predict", status: "running", progress: 0.2, message: "Predicting" }];
+        return jobs[0];
+      case "model_train":
+        jobs = [{ ...job, operation: "model.train", label: "Train", status: "running", progress: 0.2, message: "Training the model" }];
+        setTimeout(() => {
+          models = [model];
+          const done = { ...jobs[0], status: "completed", progress: 1, result_ref: model.id };
+          jobs = [done];
+          void emit("job:completed", done);
+        }, 0);
+        return jobs[0];
+      case "statistics_status":
+        return { available: true, version: "uv 0.9.24", message: null };
+      case "analysis_list":
+        return analyses;
+      case "analysis_delete":
+        analyses = [];
+        return null;
+      case "statistics_run":
+        jobs = [{ ...job, operation: "statistics.test", label: "t-test", status: "running", progress: 0.3, message: "Running the test" }];
+        setTimeout(() => {
+          analyses = [analysis];
+          const done = { ...jobs[0], status: "completed", progress: 1, result_ref: analysis.id };
+          jobs = [done];
+          void emit("job:completed", done);
+        }, 0);
+        return jobs[0];
+      case "dataset_refresh":
+        jobs = [{ ...job, operation: "dataset.refresh", label: "Refresh ventas from ventas.csv", status: "running", progress: 0.05, message: "Reading the source file" }];
+        return jobs[0];
+      case "dataset_apply_recipe":
+        jobs = [{ ...job, operation: "dataset.transform", label: "Transform ventas", status: "running", progress: 0.1, message: "Applying the recipe" }];
+        return jobs[0];
+    }
+    },
+    { shouldMockEvents: true },
+  );
+  return calls;
+}

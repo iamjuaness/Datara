@@ -34,7 +34,7 @@ const datasetDetailSchema = datasetSchema.extend({
   columns: z.array(columnSchema),
 });
 
-const pageSchema = z.object({
+export const pageSchema = z.object({
   columns: z.array(columnSchema),
   rows: z.array(z.array(z.string().nullable())),
   total_rows: z.number(),
@@ -249,12 +249,16 @@ export function useDatasets(projectId: string) {
   });
 }
 
-export function useDataset(datasetId: string) {
-  return useQuery({
+export function datasetQuery(datasetId: string) {
+  return {
     queryKey: ["datasets", datasetId],
     queryFn: () => invokeCommand("dataset_get", datasetDetailSchema, { datasetId }),
     retry: false,
-  });
+  };
+}
+
+export function useDataset(datasetId: string) {
+  return useQuery(datasetQuery(datasetId));
 }
 
 export function useDatasetPage(datasetId: string, page: PageRequest) {
@@ -267,8 +271,9 @@ export function useDatasetPage(datasetId: string, page: PageRequest) {
 }
 
 /** The versions of a dataset, newest first. The first version is the current version. */
-export function useVersions(datasetId: string) {
+export function useVersions(datasetId: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["datasets", datasetId, "versions"],
     queryFn: () => invokeCommand("dataset_versions", z.array(versionSchema), { datasetId }),
     retry: false,

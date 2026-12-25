@@ -1,0 +1,125 @@
+import { clearMocks } from "@tauri-apps/api/mocks";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { dataset, mockBackend, project } from "../../test/backend";
+import { renderApp } from "../../test/render-app";
+import { reportSchema, type Page, type ReportDoc } from "./doc";
+import { reportFile } from "./exportFile";
+import { newVisual } from "./fields";
+import { crossOf, filtersOf, listFilter } from "./filters";
+import { freePlace, moved, resized } from "./geometry";
+import { toReport } from "./migrate";
+import { narrative } from "./narrative";
+import { AUTO } from "./format";
+
+// jsdom has no canvas. The fake chart selects its first mark.
+vi.mock("./EChart", () => ({
+  EChart: ({ label, onPick }: { label: string; onPick?: (series: number, data: number) => void }) => (
+    <button type="button" onClick={() => onPick?.(0, 0)}>
+      Chart of {label}
+    </button>
+  ),
+  chartImage: () => null,
+}));
+
+afterEach(() => clearMocks());
+
+const page: Page = { id: "p", name: "Page 1", width: 1280, height: 720, filters: [], visuals: [] };
+
+describe("the Report view", () => {
+  it("makes a visual from fields, filters the page with a mark and saves the report", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}`);
+    const data = within(await screen.findByRole("region", { name: "Data" }));
+    // A click on a number makes a card. The kind changes and keeps the field.
+    fireEvent.click(data.getByLabelText("Use precio"));
+    expect(await screen.findByRole("region", { name: "Sum of precio" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Column chart" }));
+    fireEvent.click(data.getByLabelText("Use producto"));
+    const chart = await screen.findByRole("button", { name: "Chart of Sum of precio" });
+    expect(screen.getByRole("region", { name: "Sum of precio by producto" })).toBeInTheDocument();
+    const steps = () => calls.filter((c) => c.cmd === "dataset_preview").map((c) => c.args.page?.steps?.[0] as { op: string; by?: string[] });
+    expect(steps()).toContainEqual({ op: "aggregate", by: ["producto"], aggregations: [{ function: "sum", column: "precio" }] });
+
+    // Nothing selected: the next field makes a new visual, and a mark of the first one filters it.
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(data.getByLabelText("Use precio"));
+    fireEvent.click(chart);
+    await waitFor(() => expect(steps()).toContainEqual({ op: "filter", column: "producto", condition: "in", values: ["Café"] }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear the selected mark" }));
+
+    await waitFor(() => expect(calls.some((c) => c.cmd === "document_save" && c.args.kind === "report")).toBe(true));
+    const saved = calls.filter((c) => c.cmd === "document_save").pop()?.args.body as ReportDoc;
+    expect(saved.pages[0].visuals.map((v) => v.kind)).toEqual(["column", "card"]);
+    // The mark is not a part of the report.
+    expect(saved.pages[0].filters).toEqual([]);
+  });
+
+  it("removes a visual and gives it back with undo", async () => {
+    mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}`);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Text box" }))[0]);
+    expect(await screen.findByText("Double-click to type a text.")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Delete" });
+    expect(screen.queryByText("Double-click to type a text.")).not.toBeInTheDocument();
+    act(() => void fireEvent.keyDown(window, { key: "z", ctrlKey: true }));
+    expect(screen.getByText("Double-click to type a text.")).toBeInTheDocument();
+  });
+});
+
+describe("the filters of a visual", () => {
+  const region = { dataset: "o", column: "region" };
+  const slicer = { ...newVisual("slicer", 0, 0), id: "s", wells: { field: [region] }, selection: listFilter(region, ["North"]) };
+  const chart = { ...newVisual("column", 0, 0), id: "c", wells: { axis: [region], values: [{ dataset: "o", column: "", fn: "count" as const }] } };
+  const doc: ReportDoc = { version: 1, palette: "datara", filters: [], pages: [{ ...page, visuals: [slicer, chart] }] };
+
+  it("come from the slicers of the page and from the selected mark of another visual", () => {
+    const cross = crossOf(null, chart, ["Coast"]);
+    expect(filtersOf(doc, doc.pages[0], chart, cross).map((f) => f.values)).toEqual([["North"]]);
+    expect(filtersOf(doc, doc.pages[0], slicer, cross).map((f) => f.values)).toEqual([["Coast"]]);
+    expect(crossOf(cross, chart, ["Coast"])).toBeNull();
+  });
+});
+
+describe("the page", () => {
+  const box = { x: 100, y: 100, w: 200, h: 100 };
+  it("keeps the visuals on the grid and inside its edges", () => {
+    expect(moved(box, 13, -500, page)).toEqual({ ...box, x: 110, y: 0 });
+    expect(resized(box, "se", 5000, 4, page)).toEqual({ x: 100, y: 100, w: 1180, h: 100 });
+    expect(resized(box, "w", 500, 0, page)).toEqual({ x: 240, y: 100, w: 60, h: 100 });
+  });
+
+  it("finds a free place for a new visual", () => {
+    const first = { ...newVisual("card", 20, 20) };
+    const place = freePlace({ ...page, visuals: [first] }, 220, 110);
+    expect(place).toEqual({ x: 250, y: 20 });
+  });
+});
+
+it("makes a report from the charts and dashboards of the last version", () => {
+  const time = { created_at: "", updated_at: "" };
+  const spec = { kind: "bar" as const, x: "region", y: "sales", aggregation: "sum" as const, steps: [] };
+  const charts = ["a", "b"].map((id) => ({ id, project_id: "p", dataset_id: "o", version_id: "v", name: `Chart ${id}`, spec, ...time }));
+  const filter = { dataset_id: "o", column: "region", condition: "equals" as const, value: "North" };
+  const report = toReport(charts, [{ id: "d", project_id: "p", name: "Board", layout: { items: [{ chart_id: "a", wide: true }], filter }, ...time }]);
+  expect(reportSchema.parse(report).pages.map((p) => [p.name, p.visuals.length, p.filters.length])).toEqual([["Board", 1, 1], ["Charts", 1, 0]]);
+  expect(report.pages[0].visuals[0]).toMatchObject({ kind: "column", title: "Chart a", wells: { values: [{ column: "sales", fn: "sum" }] } });
+});
+
+it("explains a value in sentences", () => {
+  const value = { dataset: "o", column: "sales", fn: "sum" as const };
+  const months = ["2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01"].map((d, i) => [d, 100 + i * 50]);
+  const text = narrative(months, { dataset: "o", column: "day", part: "month" }, value, AUTO, true);
+  expect(text).toContain("From Jan 2026 to Apr 2026, it increased by 150%.");
+  expect(text).toContain("The trend is up: about 50 for each period.");
+  expect(narrative([], undefined, value, AUTO, false)).toEqual(["There are no values for this selection."]);
+});
+
+it("writes one HTML file that cannot run scripts", () => {
+  const html = reportFile("<Sales>", [{ name: "A & B", html: "<div>x</div>" }], "a{content:'</style>'}", new Date("2026-12-25T10:00:00Z"));
+  expect(html.startsWith("<!DOCTYPE html>")).toBe(true);
+  expect(html).toContain("<title>&#60;Sales&#62;</title>");
+  expect(html).toContain("<h2>A &#38; B</h2><div>x</div>");
+  expect(html).toContain("default-src 'none'");
+  expect(html.match(/<\/style>/g)).toHaveLength(1);
+});
