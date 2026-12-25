@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Button, Card } from "../../components/ui";
 import { isOpen, useJobs } from "../jobs/api";
 import {
@@ -17,7 +18,7 @@ const TOP_VALUES = 10;
 
 /**
  * Shows the saved profile of a version and starts the profile job (spec 11.12).
- * `onSuggest` adds a step to the recipe. It is absent for an old version, because a recipe applies to the current version.
+ * `onSuggest` adds a step to the table. It is absent for an old version, because the steps apply to the current version.
  */
 export function ProfileCard({
   dataset,
@@ -33,12 +34,24 @@ export function ProfileCard({
   const profile = useProfile(dataset.id, versionId);
   const run = useRunProfile(dataset.project_id);
   const jobs = useJobs(dataset.project_id);
-  // shortcut: only the job that this card started shows here. Find open jobs by version if users reload during a job.
-  const job = run.data && jobs.data?.find((j) => j.id === run.data.id);
-  const running = run.isPending || (job !== undefined && isOpen(job));
+  // The user can leave the tool and come back during a job.
+  const label = `Profile ${dataset.name} version ${number}`;
+  const open = jobs.data?.find((j) => j.operation === "dataset.profile" && j.label === label && isOpen(j));
+  const job = open ?? (run.data && jobs.data?.find((j) => j.id === run.data.id));
+  const running = run.isPending || open !== undefined;
+
+  // The first visit computes the profile, so the user sees the quality of the data without a click.
+  const asked = useRef(false);
+  const missing = profile.data === null && jobs.isSuccess && !open;
+  const { mutate } = run;
+  useEffect(() => {
+    if (!missing || asked.current) return;
+    asked.current = true;
+    mutate({ datasetId: dataset.id, versionId });
+  }, [missing, mutate, dataset.id, versionId]);
 
   return (
-    <Card title="Profile" description={`Statistics of each column of version ${number}.`}>
+    <Card title="Profile and quality" description="The faults of the data and the statistics of each column.">
       <div className="flex flex-wrap items-center gap-3">
         <Button
           variant="secondary"
@@ -135,12 +148,12 @@ function Issues({
                   size="sm"
                   className="shrink-0 first-of-type:ml-auto"
                   title={describe(step)}
-                  aria-label={`Add to recipe: ${describe(step)}`}
+                  aria-label={`Add step: ${describe(step)}`}
                   onClick={() => onSuggest?.(step)}
                 >
                   {steps.length > 1 && step.op === "parse_date"
                     ? `Use ${DATE_FORMATS[step.format] ?? step.format}`
-                    : "Add to recipe"}
+                    : "Add step"}
                 </Button>
               ))}
             </li>

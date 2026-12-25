@@ -1,4 +1,19 @@
-import type { Field, Filter, Page, ReportDoc, Visual } from "./doc";
+import { newPage, type Field, type Filter, type Page, type ReportDoc, type Visual } from "./doc";
+import { newVisual } from "./fields";
+import { freePlace } from "./geometry";
+
+/** The page that receives the results of the analysis tools. */
+export const FINDINGS = "Findings";
+
+/** Adds a result of an analysis as a text to the page of findings. */
+export function addFinding(doc: ReportDoc, title: string, text: string): ReportDoc {
+  const page = doc.pages.find((p) => p.name === FINDINGS);
+  if (!page) return addFinding({ ...doc, pages: [...doc.pages, newPage(FINDINGS)] }, title, text);
+  const lines = text.split("\n").reduce((sum, line) => sum + Math.ceil((line.length || 1) / 80), 0);
+  const [w, h] = [610, Math.min(60 + lines * 20, page.height - 40)];
+  const note: Visual = { ...newVisual("text", 0, 0), ...freePlace(page, w, h), w, h, title, text, options: { fontSize: 14, background: true } };
+  return updatePage(doc, page.id, (p) => ({ ...p, visuals: [...p.visuals, note] }));
+}
 
 /** Changes one page of the report. */
 export function updatePage(doc: ReportDoc, pageId: string, update: (page: Page) => Page): ReportDoc {

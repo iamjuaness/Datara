@@ -20,6 +20,12 @@ export function formatNumber(value: number, format: Format = AUTO): string {
   return format.style === "currency" ? `${value < 0 ? "-" : ""}${format.symbol}${text}` : text;
 }
 
+/** The text of a number of an analysis: four figures, without a power of 10. */
+export function formatMetric(value: number, name = ""): string {
+  if (name === "p-value" && value < 0.0001) return "< 0.0001";
+  return new Intl.NumberFormat("en", Math.abs(value) >= 1000 ? { maximumFractionDigits: 0 } : { maximumSignificantDigits: 4 }).format(value);
+}
+
 /** The text of a tick of a value axis: short from 10 000. */
 export function formatTick(value: number, format: Format = AUTO): string {
   return formatNumber(value, { ...format, short: true, decimals: null });

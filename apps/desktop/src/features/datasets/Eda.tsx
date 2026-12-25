@@ -63,7 +63,7 @@ export function Distribution({
 }) {
   const categories = columns.filter((c) => c.numeric === null);
   const numbers = columns.filter((c) => c.numeric !== null);
-  const [category, setCategory] = useState(categories[0]?.name ?? "");
+  const [category, setCategory] = useState((categories.find((c) => c.distinct_count > 1 && c.distinct_count <= CATEGORIES) ?? categories[0])?.name ?? "");
   // An empty number shows the row count.
   const [number, setNumber] = useState("");
   const measure = number ? `${number}_mean` : "count";

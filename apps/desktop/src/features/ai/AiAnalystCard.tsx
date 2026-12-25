@@ -3,6 +3,7 @@ import { Button, Card, cn, Select, TextField } from "../../components/ui";
 import { DataGrid } from "../data/DataGrid";
 import type { Step } from "../datasets/api";
 import { useRows } from "../report/engine";
+import type { QueryResult } from "../report/query";
 import { useAiModels, useAiStatus, useAsk, useDeleteKey, useSetKey, type Provider } from "./api";
 
 const PROVIDER_KEY = "datara.ai.provider";
@@ -41,12 +42,15 @@ export function AiAnalystCard({
   versionId,
   steps,
   onOpenSql,
+  onFinding,
 }: {
   datasetId: string;
   versionId: string | null;
   steps: Step[];
   /** Opens a query in the SQL view. */
   onOpenSql: (query: string) => void;
+  /** Adds an answer to the report. */
+  onFinding: (title: string, text: string) => void;
 }) {
   const status = useAiStatus();
   const [provider, setProvider] = useState<Provider>(() => {
@@ -98,6 +102,7 @@ export function AiAnalystCard({
               hasKey={current.has_key}
               table={{ datasetId, versionId, steps }}
               onOpenSql={onOpenSql}
+              onFinding={onFinding}
             />
           ))}
       </div>
@@ -143,16 +148,25 @@ function KeyForm({ provider }: { provider: Provider }) {
   );
 }
 
+/** The text of an answer in the report, with the first rows of its result. */
+function answerText(answer: string, result: QueryResult | undefined): string {
+  const names = result?.columns.map((c) => c.name) ?? [];
+  const rows = (result?.rows ?? []).slice(0, 5).map((row) => `• ${row.map((cell, i) => `${names[i]}: ${cell ?? "blank"}`).join(", ")}`);
+  return [answer, ...rows].join("\n");
+}
+
 function Ask({
   provider,
   hasKey,
   table,
   onOpenSql,
+  onFinding,
 }: {
   provider: Provider;
   hasKey: boolean;
   table: { datasetId: string; versionId: string | null; steps: Step[] };
   onOpenSql: (query: string) => void;
+  onFinding: (title: string, text: string) => void;
 }) {
   const list = useAiModels(provider, true);
   const deleteKey = useDeleteKey();
@@ -245,11 +259,18 @@ function Ask({
                 <summary className="cursor-pointer text-xs text-text-muted">SQL query</summary>
                 <pre className="mt-1 rounded bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{sql}</pre>
               </details>
-              <Button variant="secondary" size="sm" className="self-start" onClick={() => onOpenSql(sql)}>
-                Open in the SQL view
-              </Button>
             </>
           )}
+          <div className="flex gap-2">
+            {sql && (
+              <Button variant="secondary" size="sm" onClick={() => onOpenSql(sql)}>
+                Open in the SQL view
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={() => onFinding(ask.variables.question, answerText(ask.data.answer, sql ? result.data : undefined))}>
+              Add to report
+            </Button>
+          </div>
         </section>
       )}
     </div>
