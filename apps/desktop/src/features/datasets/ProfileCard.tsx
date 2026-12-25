@@ -11,7 +11,7 @@ import {
   type Step,
 } from "./api";
 import { Correlations, Distribution } from "./Eda";
-import { DATE_FORMATS, describe, suggestSteps } from "./steps";
+import { DATE_FORMATS, describe, suggestSteps, typeName } from "./steps";
 
 /** The number of frequent values in a profile. A column with this many values or fewer shows no histogram. */
 const TOP_VALUES = 10;
@@ -187,7 +187,7 @@ function ColumnDetails({ column, rows }: { column: ColumnProfile; rows: number }
     <details className="group py-2">
       <summary className="flex cursor-pointer items-baseline gap-3">
         <span className="min-w-0 truncate font-medium">{column.name}</span>
-        <span className="font-mono text-xs text-text-muted">{column.data_type}</span>
+        <span className="text-xs text-text-muted">{typeName(column.data_type)}</span>
         <span className="ml-auto text-xs text-text-muted">
           Blanks {column.null_count.toLocaleString()} ({percent(column.null_count, rows)}) · Distinct{" "}
           {column.distinct_count.toLocaleString()}

@@ -1,6 +1,7 @@
 import { Binary, Calendar, ChevronDown, Hash, Type } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { cn, Menu, type MenuItem } from "../../components/ui";
+import { typeName } from "../datasets/steps";
 import type { QueryResult } from "../report/query";
 import { isDateType, isNumberType } from "../report/query";
 
@@ -64,7 +65,7 @@ export function DataGrid({
                 <div className="flex items-center">
                   <button
                     type="button"
-                    title={`${column.name} (${column.data_type})`}
+                    title={`${column.name} (${typeName(column.data_type)})`}
                     aria-pressed={onSelect ? selected === column.name : undefined}
                     onClick={() => onSelect?.(column.name)}
                     className="flex max-w-64 min-w-20 flex-1 items-center gap-1.5 px-2 py-1.5"

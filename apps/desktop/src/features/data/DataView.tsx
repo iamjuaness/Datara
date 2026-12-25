@@ -33,7 +33,7 @@ import { Button, cn, Dialog, DialogContent, Popover, type MenuItem } from "../..
 import { useApplyRecipe, useDatasetPage, useVersions, type DatasetDetail, type Step, type Version } from "../datasets/api";
 import { lineage, type Lineage } from "../datasets/lineage";
 import { OPS, StepForm, type Op } from "../datasets/StepForm";
-import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_STEPS, TEXT_CASES, type TextCase } from "../datasets/steps";
+import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_STEPS, TEXT_CASES, TYPE_NAMES, type TextCase } from "../datasets/steps";
 import { FormulaInput } from "../formulas/FormulaInput";
 import { columnRef } from "../model/doc";
 import { MeasureBar, type MeasureDraft } from "../model/MeasureBar";
@@ -559,15 +559,6 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
     </>
   );
 }
-
-const TYPE_NAMES: Record<(typeof COLUMN_TYPES)[number], string> = {
-  String: "Text",
-  Int64: "Whole number",
-  Float64: "Decimal number",
-  Boolean: "True/False",
-  Date: "Date",
-  Datetime: "Date and time",
-};
 
 function StepRow({
   active,

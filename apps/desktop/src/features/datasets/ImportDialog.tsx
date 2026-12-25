@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
 import { isDatabase, isText, isWorkbook, useImportDataset, usePreview, useSheets, type ImportOptions, type Preview } from "./api";
+import { typeName } from "./steps";
 
 /** The texts that mean "no value" in most public datasets. */
 const NULL_VALUES = ["NA", "N/A", "NaN", "nan", "null", "NULL", "None", "#N/A"];
@@ -151,7 +152,7 @@ function PreviewTable({ preview }: { preview: Preview }) {
             {preview.columns.map((column, index) => (
               <th key={index} scope="col" className="px-3 py-2 font-medium whitespace-nowrap">
                 {column.name}{" "}
-                <span className="ml-1.5 font-normal text-text-muted">{column.data_type}</span>
+                <span className="ml-1.5 font-normal text-text-muted">{typeName(column.data_type)}</span>
               </th>
             ))}
           </tr>

@@ -53,6 +53,22 @@ export function outputName(aggregation: Aggregation): string {
 
 export const COLUMN_TYPES: ColumnType[] = ["String", "Int64", "Float64", "Boolean", "Date", "Datetime"];
 
+/** The name of each type for the user. */
+export const TYPE_NAMES: Record<ColumnType, string> = {
+  String: "Text",
+  Int64: "Whole number",
+  Float64: "Decimal number",
+  Boolean: "True/False",
+  Date: "Date",
+  Datetime: "Date and time",
+};
+
+/** The name of an engine type for the user. `UInt32` is a whole number and `Datetime(…)` is a date and time. */
+export function typeName(type: string): string {
+  const known = /^U?Int/.test(type) ? "Int64" : /^(Float|Decimal)/.test(type) ? "Float64" : type.replace(/\(.*/, "");
+  return TYPE_NAMES[known as ColumnType] ?? type;
+}
+
 /** The maximum number of steps in one recipe. */
 export const MAX_STEPS = 200;
 
