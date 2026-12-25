@@ -117,6 +117,8 @@ export const optionsSchema = z.object({
   fontSize: z.number().optional(),
   align: z.enum(["left", "center", "right"]).optional(),
   totals: z.boolean().optional(),
+  /** Bars behind the numbers of a table. */
+  bars: z.boolean().optional(),
   slicer: z.enum(["list", "dropdown", "range"]).optional(),
   single: z.boolean().optional(),
 });

@@ -15,6 +15,14 @@ describe("suggest", () => {
     ]);
   });
 
+  it("completes the columns of a table", () => {
+    const all = ["Sales", "'Old orders'[Sales]", "'Clients'[Name]"];
+    expect(suggest("SUM(Clients[", 12, all)).toEqual([
+      { label: "'Clients'[Name]", detail: "Column", insert: "'Clients'[Name]", start: 4 },
+    ]);
+    expect(suggest("name", 4, all).map((s) => s.insert)).toEqual(["'Clients'[Name]"]);
+  });
+
   it("gives nothing in a text and after a closed column", () => {
     expect(suggest('IF([Region] = "su', 17, names)).toEqual([]);
     expect(suggest("[Sales]", 7, names)).toEqual([]);

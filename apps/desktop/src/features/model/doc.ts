@@ -36,10 +36,12 @@ export const modelSchema = z.object({
   measures: z.array(measureSchema).default([]),
   relationships: z.array(relationshipSchema).default([]),
   positions: z.record(z.string(), z.object({ x: z.number(), y: z.number() })).default({}),
+  /** The queries of the SQL view. */
+  queries: z.array(z.object({ id: z.string(), name: z.string(), sql: z.string() })).default([]),
 });
 export type ModelDoc = z.infer<typeof modelSchema>;
 
-export const EMPTY_MODEL: ModelDoc = { version: 1, measures: [], relationships: [], positions: {} };
+export const EMPTY_MODEL: ModelDoc = { version: 1, measures: [], relationships: [], positions: {}, queries: [] };
 
 /** A table of the project with its columns. */
 export type Table = { id: string; name: string; columns: { name: string; data_type: string }[] };
