@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{DomainError, ErrorCode};
 
 /// The maximum number of steps in one recipe.
-pub const MAX_STEPS: usize = 50;
+pub const MAX_STEPS: usize = 200;
 
 /// One step of a recipe. The engine applies the steps in order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,8 +142,13 @@ pub enum Step {
     /// Keeps at most `rows` rows with an equal distance between them. The result is always the same.
     Sample { rows: u32 },
     /// Runs one SQL `SELECT` query on the rows (spec 11.14). The query reads the rows of the
-    /// previous steps as the table `data`. The query cannot read files.
-    Sql { query: String },
+    /// previous steps as the table `data`, and other datasets of the project with the names in
+    /// `tables`. The query cannot read files.
+    Sql {
+        query: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tables: Vec<SqlTable>,
+    },
 }
 
 /// The maximum number of characters in the query of a SQL step.
@@ -181,10 +186,20 @@ pub enum TextCase {
     Upper,
 }
 
+/// Another dataset of the project that a SQL step reads as a table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlTable {
+    pub name: String,
+    pub dataset_id: DatasetId,
+    /// The version to read, see the field of the join step.
+    #[serde(default)]
+    pub version_id: Option<DatasetVersionId>,
+}
+
 impl Step {
-    /// The other dataset that the step reads, with the version if the recipe names one.
-    #[must_use]
-    pub fn input(&self) -> Option<(DatasetId, Option<DatasetVersionId>)> {
+    /// The other datasets that the step reads, with the version that each one uses.
+    /// A caller can change the version.
+    pub fn inputs(&mut self) -> Vec<(DatasetId, &mut Option<DatasetVersionId>)> {
         match self {
             Self::Join {
                 dataset_id,
@@ -194,15 +209,12 @@ impl Step {
             | Self::Union {
                 dataset_id,
                 version_id,
-            } => Some((*dataset_id, *version_id)),
-            _ => None,
-        }
-    }
-
-    /// Sets the version of the other dataset that the step reads.
-    pub fn set_input_version(&mut self, version: DatasetVersionId) {
-        if let Self::Join { version_id, .. } | Self::Union { version_id, .. } = self {
-            *version_id = Some(version);
+            } => vec![(*dataset_id, version_id)],
+            Self::Sql { tables, .. } => tables
+                .iter_mut()
+                .map(|t| (t.dataset_id, &mut t.version_id))
+                .collect(),
+            _ => vec![],
         }
     }
 }
@@ -420,10 +432,10 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
                     "Step {number}: add one or more key columns."
                 )));
             }
-            Step::Sql { query } if query.trim().is_empty() => {
+            Step::Sql { query, .. } if query.trim().is_empty() => {
                 return Err(invalid(format!("Step {number}: enter a SQL query.")));
             }
-            Step::Sql { query } if query.chars().count() > MAX_SQL_CHARS => {
+            Step::Sql { query, .. } if query.chars().count() > MAX_SQL_CHARS => {
                 return Err(invalid(format!(
                     "Step {number}: the SQL query has more than {MAX_SQL_CHARS} characters."
                 )));
@@ -553,18 +565,20 @@ mod tests {
                 "on": [{{"left": "id", "right": "customer_id"}}]}}"#
         ))
         .unwrap();
-        assert_eq!(join.input(), Some((dataset, None)));
         assert!(validate(std::slice::from_ref(&join)).is_ok());
         let version = DatasetVersionId::new();
-        join.set_input_version(version);
-        assert_eq!(join.input(), Some((dataset, Some(version))));
+        for (id, input) in join.inputs() {
+            assert_eq!((id, *input), (dataset, None));
+            *input = Some(version);
+        }
+        assert_eq!(join.inputs(), [(dataset, &mut Some(version))]);
 
-        let union = Step::Union {
+        let mut union = Step::Union {
             dataset_id: dataset,
             version_id: None,
         };
-        assert_eq!(union.input(), Some((dataset, None)));
-        assert_eq!(Step::Dedupe { columns: vec![] }.input(), None);
+        assert_eq!(union.inputs().len(), 1);
+        assert!(Step::Dedupe { columns: vec![] }.inputs().is_empty());
 
         let no_keys = Step::Join {
             dataset_id: dataset,

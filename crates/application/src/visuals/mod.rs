@@ -4,7 +4,9 @@ use std::path::Path;
 
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::storage::StorageProvider;
-use datara_domain::visual::{self, Chart, ChartSpec, Dashboard, DashboardLayout, VisualRepository};
+use datara_domain::visual::{
+    self, Chart, ChartSpec, Dashboard, DashboardLayout, DocumentKind, VisualRepository,
+};
 use datara_shared::ids::{ChartId, DashboardId, DatasetId, DatasetVersionId, ProjectId};
 
 /// The input to save a chart. `id: None` makes a new chart.
@@ -145,6 +147,42 @@ impl<R: VisualRepository, S: StorageProvider> VisualService<R, S> {
         self.repository.delete_chart(id).await
     }
 
+    /// Returns a document of a project, or `None` if the project has none.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR` if the read fails.
+    pub async fn document(
+        &self,
+        project_id: ProjectId,
+        kind: DocumentKind,
+    ) -> Result<Option<serde_json::Value>, DomainError> {
+        let text = self.repository.document(project_id, kind).await?;
+        text.map(|text| serde_json::from_str(&text))
+            .transpose()
+            .map_err(|e| {
+                DomainError::new(ErrorCode::StorageError, "The report could not be read.")
+                    .with_detail(e.to_string())
+            })
+    }
+
+    /// Checks and saves a document of a project.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a body that is not a JSON object, else `STORAGE_ERROR`.
+    pub async fn save_document(
+        &self,
+        project_id: ProjectId,
+        kind: DocumentKind,
+        body: &serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let text = document_text(body)?;
+        self.repository
+            .save_document(project_id, kind, &text, crate::now())
+            .await
+    }
+
     /// Returns the dashboards of a project, the dashboard changed last first.
     ///
     /// # Errors
@@ -197,4 +235,32 @@ fn lost(what: &str) -> DomainError {
         ErrorCode::StorageError,
         format!("The {what} was not saved."),
     )
+}
+
+/// The largest size of a project document. A report can hold small images.
+const MAX_DOCUMENT_BYTES: usize = 20 * 1024 * 1024;
+
+/// Checks a project document and gives its text form.
+fn document_text(body: &serde_json::Value) -> Result<String, DomainError> {
+    let invalid = |message| DomainError::new(ErrorCode::ValidationFailed, message);
+    if !body.is_object() {
+        return Err(invalid("The document must be a JSON object."));
+    }
+    let text = body.to_string();
+    if text.len() > MAX_DOCUMENT_BYTES {
+        return Err(invalid("The document is too large. Remove some images."));
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_document_is_a_json_object() {
+        let body = serde_json::json!({ "pages": [] });
+        assert_eq!(document_text(&body).unwrap(), r#"{"pages":[]}"#);
+        assert!(document_text(&serde_json::json!([1])).is_err());
+    }
 }

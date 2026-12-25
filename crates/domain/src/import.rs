@@ -2,8 +2,10 @@
 
 use std::path::Path;
 
+use datara_shared::ids::DatasetId;
 use serde::{Deserialize, Serialize};
 
+use crate::dataset::transform::Step;
 use crate::error::DomainError;
 
 /// The options to read a delimited text file.
@@ -74,6 +76,11 @@ pub enum ReadOptions {
     /// The plugin that reads the file (spec 11.19).
     Plugin {
         id: String,
+    },
+    /// The current version of another dataset with a recipe (spec 11.20). No file reader uses it.
+    Derived {
+        dataset_id: DatasetId,
+        steps: Vec<Step>,
     },
 }
 

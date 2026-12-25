@@ -52,6 +52,10 @@ impl PolarsTabularReader {
             }
             ReadOptions::Parquet => run_blocking(move || read_parquet(&path, n_rows)).await,
             ReadOptions::Sqlite { table } => crate::sqlite::read_table(&path, &table, n_rows).await,
+            ReadOptions::Derived { .. } => Err(DomainError::new(
+                ErrorCode::ImportFailed,
+                "This source is not a file.",
+            )),
             ReadOptions::Plugin { id } => {
                 let plugins = self.plugins.clone();
                 run_blocking(move || read_csv_bytes(plugins.convert(&id, &path)?, n_rows)).await

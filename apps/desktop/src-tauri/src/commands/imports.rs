@@ -265,6 +265,8 @@ mod tests {
                 datasets::dataset_delete,
                 datasets::dataset_versions,
                 datasets::dataset_apply_recipe,
+                datasets::dataset_derive,
+                datasets::dataset_rename,
                 datasets::dataset_export,
                 datasets::dataset_profile,
                 datasets::dataset_profile_run,
@@ -395,7 +397,8 @@ mod tests {
         assert_eq!(job["label"], "Import Ventas.csv");
         assert_eq!(finished(&app, &job)["status"], "completed");
         let dataset = import(&app, project_id, &csv, options());
-        assert_eq!(dataset["name"], "Ventas");
+        // The first import of the file already has the name `Ventas`.
+        assert_eq!(dataset["name"], "Ventas (2)");
         assert_eq!(dataset["row_count"], 2);
         assert_eq!(dataset["column_count"], 2);
         let parquet = app
@@ -429,7 +432,7 @@ mod tests {
 
         let id = dataset["id"].clone();
         let detail = invoke(&app, "dataset_get", json!({ "datasetId": id })).unwrap();
-        assert_eq!(detail["name"], "Ventas");
+        assert_eq!(detail["name"], "Ventas (2)");
         assert_eq!(detail["version_number"], 1);
         assert_eq!(detail["source"]["source_type"], "local.csv");
         assert_eq!(detail["source"]["original_name"], "Ventas.csv");
@@ -1209,8 +1212,11 @@ mod tests {
             json!({ "datasetId": dataset["id"] }),
         )
         .unwrap();
-        assert_eq!(versions[0]["version_number"], 3);
-        assert_eq!(versions[0]["parent_version_id"], Value::Null);
+        // The refresh saves the new source data, then the result of the recipe.
+        assert_eq!(versions[0]["version_number"], 4);
+        assert_eq!(versions[0]["parent_version_id"], versions[1]["id"]);
+        assert_eq!(versions[1]["parent_version_id"], Value::Null);
+        assert_eq!(versions[1]["steps"], json!([]));
         // A second refresh does not repeat the steps.
         assert_eq!(refresh(&app)["status"], "completed");
         let versions = invoke(
@@ -1220,6 +1226,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(versions[0]["steps"].as_array().unwrap().len(), 1);
+
+        // Data that do not fit the recipe leave the versions as they were.
+        fs::write(&path, "area,amount\nnorth,10\n").unwrap();
+        assert_eq!(refresh(&app)["error_code"], "VALIDATION_FAILED");
+        let after = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": dataset["id"] }),
+        )
+        .unwrap();
+        assert_eq!(after, versions);
 
         fs::remove_file(&path).unwrap();
         let job = refresh(&app);
@@ -1396,6 +1413,100 @@ mod tests {
             err["message"],
             "Step 1: the column `amount` is not a text column."
         );
+    }
+
+    #[test]
+    fn a_recipe_can_start_again_from_the_source_version() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let sales = import(&app, &project_id, &fixture("sales_small.csv"), csv);
+        let versions = || {
+            invoke(
+                &app,
+                "dataset_versions",
+                json!({ "datasetId": sales["id"] }),
+            )
+            .unwrap()
+        };
+        let source = versions()[0]["id"].clone();
+        for steps in [
+            json!([{ "op": "limit", "rows": 3 }]),
+            json!([{ "op": "limit", "rows": 4 }]),
+            json!([]),
+        ] {
+            let job = invoke(
+                &app,
+                "dataset_apply_recipe",
+                json!({ "datasetId": sales["id"], "baseVersionId": source, "steps": steps }),
+            )
+            .unwrap();
+            assert_eq!(finished(&app, &job)["status"], "completed");
+        }
+        let list = versions();
+        let counts: Vec<&Value> = (0..4).map(|i| &list[i]["row_count"]).collect();
+        assert_eq!(counts, [5, 4, 3, 5]);
+        assert_eq!(list[1]["parent_version_id"], source);
+        assert_eq!(list[1]["opaque"], false);
+    }
+
+    #[test]
+    fn a_query_on_two_tables_makes_a_new_table_that_can_be_refreshed() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let sales = import(&app, &project_id, &fixture("sales_small.csv"), csv.clone());
+        let path = app.data.path().join("categories.csv");
+        fs::write(&path, "product,category\nCoffee,hot\nTea,hot\n").unwrap();
+        let categories = import(&app, &project_id, &path, csv);
+        let steps = json!([{ "op": "sql",
+            "query": "SELECT c.category, SUM(d.quantity) AS units FROM data d JOIN categories c ON d.product = c.product GROUP BY c.category",
+            "tables": [{ "name": "categories", "dataset_id": categories["id"] }] }]);
+        let job = invoke(
+            &app,
+            "dataset_derive",
+            json!({ "datasetId": sales["id"], "name": "Units", "steps": steps }),
+        )
+        .unwrap();
+        let job = finished(&app, &job);
+        assert_eq!(job["status"], "completed", "{job}");
+        let table = json!({ "id": job["result_ref"] });
+        let before = rows(&app, &table);
+        assert_eq!(before[0][0], "hot");
+
+        fs::write(&path, "product,category\nCoffee,warm\n").unwrap();
+        for id in [&categories["id"], &table["id"]] {
+            let job = invoke(&app, "dataset_refresh", json!({ "datasetId": id })).unwrap();
+            let job = finished(&app, &job);
+            assert_eq!(job["status"], "completed", "{job}");
+        }
+        assert_eq!(rows(&app, &table)[0][0], "warm");
+
+        let rename = |name: &str| {
+            invoke(
+                &app,
+                "dataset_rename",
+                json!({ "datasetId": table["id"], "name": name }),
+            )
+        };
+        rename(" Units by category ").unwrap();
+        let detail = invoke(&app, "dataset_get", json!({ "datasetId": table["id"] })).unwrap();
+        assert_eq!(detail["name"], "Units by category");
+        assert_eq!(
+            rename("Categories").unwrap_err()["code"],
+            "VALIDATION_FAILED"
+        );
+        assert_eq!(rename("a[b]").unwrap_err()["code"], "VALIDATION_FAILED");
+        // A second import of the same file gets another name.
+        let again = import(
+            &app,
+            &project_id,
+            &path,
+            json!({ "delimiter": null, "hasHeader": true, "decimalComma": false, "nullValues": [] }),
+        );
+        assert_eq!(again["name"], "categories (2)");
     }
 
     #[test]

@@ -18,7 +18,7 @@ use super::{format_timestamp, parse_timestamp, storage_error};
 macro_rules! version_columns {
     () => {
         "id, dataset_id, version_number, content_hash, storage_uri, row_count, \
-         parent_version_id, recipe, created_at"
+         parent_version_id, recipe, opaque, created_at"
     };
 }
 
@@ -116,6 +116,16 @@ impl DatasetRepository for SqliteDatasetRepository {
         .await
         .map_err(|e| storage_error(&e))?;
         tx.commit().await.map_err(|e| storage_error(&e))
+    }
+
+    async fn rename(&self, id: DatasetId, name: &str) -> Result<(), DomainError> {
+        sqlx::query("UPDATE datasets SET name = ? WHERE id = ?")
+            .bind(name)
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await
+            .map_err(|e| storage_error(&e))?;
+        Ok(())
     }
 
     async fn versions(&self, id: DatasetId) -> Result<Vec<DatasetVersion>, DomainError> {
@@ -321,6 +331,7 @@ fn version_from_row(row: &SqliteRow) -> Result<DatasetVersion, DomainError> {
         row_count: row_count.and_then(|n| u64::try_from(n).ok()),
         parent_version_id: parent.as_deref().map(parse).transpose()?,
         steps: serde_json::from_str(&text("recipe")?).map_err(|e| storage_error(&e))?,
+        opaque: row.try_get("opaque").map_err(|e| storage_error(&e))?,
         created_at: parse_timestamp(&text("created_at")?)?,
     })
 }
@@ -334,8 +345,8 @@ async fn insert_version(
     let recipe = serde_json::to_string(&version.steps).map_err(|e| storage_error(&e))?;
     sqlx::query(
         "INSERT INTO dataset_versions (id, dataset_id, version_number, content_hash, \
-         storage_uri, row_count, parent_version_id, recipe, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         storage_uri, row_count, parent_version_id, recipe, opaque, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(version.id.to_string())
     .bind(version.dataset_id.to_string())
@@ -349,6 +360,7 @@ async fn insert_version(
     )
     .bind(version.parent_version_id.map(|id| id.to_string()))
     .bind(recipe)
+    .bind(version.opaque)
     .bind(format_timestamp(version.created_at))
     .execute(&mut **tx)
     .await
@@ -448,6 +460,7 @@ pub(crate) mod tests {
             row_count: Some(42),
             parent_version_id: None,
             steps: vec![],
+            opaque: false,
             created_at: now,
         };
         let dataset = Dataset {
@@ -534,6 +547,7 @@ pub(crate) mod tests {
             row_count: Some(7),
             parent_version_id: Some(first.id),
             steps: vec![Step::Dedupe { columns: vec![] }],
+            opaque: false,
             ..first.clone()
         };
         let one_column = &columns()[..1];

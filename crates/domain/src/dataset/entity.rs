@@ -15,6 +15,8 @@ pub enum SourceType {
     LocalSqlite,
     /// A local file that a plugin reads.
     Plugin,
+    /// Another dataset of the project with a recipe.
+    Derived,
 }
 
 impl SourceType {
@@ -28,6 +30,7 @@ impl SourceType {
             Self::LocalParquet => "local.parquet",
             Self::LocalSqlite => "local.sqlite",
             Self::Plugin => "plugin",
+            Self::Derived => "derived",
         }
     }
 
@@ -42,6 +45,7 @@ impl SourceType {
             "local.parquet" => Some(Self::LocalParquet),
             "local.sqlite" => Some(Self::LocalSqlite),
             "plugin" => Some(Self::Plugin),
+            "derived" => Some(Self::Derived),
             _ => None,
         }
     }
@@ -89,6 +93,8 @@ pub struct DatasetVersion {
     pub parent_version_id: Option<DatasetVersionId>,
     /// The recipe that made this version from its parent. An imported version has no steps.
     pub steps: Vec<Step>,
+    /// `true` if the steps cannot make this version again, for example with a column of predictions.
+    pub opaque: bool,
     pub created_at: Timestamp,
 }
 

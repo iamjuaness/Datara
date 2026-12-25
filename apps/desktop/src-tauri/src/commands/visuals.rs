@@ -1,10 +1,10 @@
 //! Chart and dashboard commands: `chart_list`, `chart_save`, `chart_delete`,
-//! `dashboard_list`, `dashboard_save`, `dashboard_delete`, `chart_export_png` (spec 11.13), `report_save` (spec 11.18).
+//! `dashboard_list`, `dashboard_save`, `dashboard_delete`, `document_get`, `document_save` (spec 11.20), `chart_export_png` (spec 11.13), `report_save` (spec 11.18).
 
 use std::path::PathBuf;
 
 use datara_application::visuals::{ChartInput, DashboardInput, VisualService};
-use datara_domain::visual::{Chart, ChartSpec, Dashboard, DashboardLayout};
+use datara_domain::visual::{Chart, ChartSpec, Dashboard, DashboardLayout, DocumentKind};
 use datara_shared::ids::{ChartId, DashboardId, DatasetId, DatasetVersionId, ProjectId};
 use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteVisualRepository;
@@ -171,6 +171,26 @@ pub async fn dashboard_delete(
     Ok(visuals.delete_dashboard(dashboard_id).await?)
 }
 
+/// Returns the report or the data model of a project. `null` if the project has none.
+#[tauri::command]
+pub async fn document_get(
+    visuals: State<'_, Visuals>,
+    project_id: ProjectId,
+    kind: DocumentKind,
+) -> Result<Option<serde_json::Value>, IpcError> {
+    Ok(visuals.document(project_id, kind).await?)
+}
+
+#[tauri::command]
+pub async fn document_save(
+    visuals: State<'_, Visuals>,
+    project_id: ProjectId,
+    kind: DocumentKind,
+    body: serde_json::Value,
+) -> Result<(), IpcError> {
+    Ok(visuals.save_document(project_id, kind, &body).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use datara_domain::project::{Project, ProjectName, ProjectRepository};
@@ -227,6 +247,8 @@ mod tests {
                 dashboard_list,
                 dashboard_save,
                 dashboard_delete,
+                document_get,
+                document_save,
                 chart_export_png,
                 report_save
             ])
@@ -270,6 +292,22 @@ mod tests {
         let mut bad = input.clone();
         bad["name"] = json!("  ");
         let err = invoke(&webview, "chart_save", json!({ "input": bad })).unwrap_err();
+        assert_eq!(err["code"], "VALIDATION_FAILED");
+
+        let args = |kind: &str| json!({ "projectId": project.id, "kind": kind });
+        assert_eq!(
+            invoke(&webview, "document_get", args("report")).unwrap(),
+            Value::Null
+        );
+        let body = json!({ "version": 1, "pages": [{ "name": "Overview" }] });
+        let save =
+            |body: &Value| json!({ "projectId": project.id, "kind": "report", "body": body });
+        invoke(&webview, "document_save", save(&body)).unwrap();
+        assert_eq!(
+            invoke(&webview, "document_get", args("report")).unwrap(),
+            body
+        );
+        let err = invoke(&webview, "document_save", save(&json!([1]))).unwrap_err();
         assert_eq!(err["code"], "VALIDATION_FAILED");
 
         let png = dir.path().join("chart.png");

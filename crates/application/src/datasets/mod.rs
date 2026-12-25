@@ -6,17 +6,24 @@ use datara_domain::dataset::transform::{self, Step, StepInputs};
 use std::path::PathBuf;
 
 use datara_domain::dataset::{
-    Dataset, DatasetDetail, DatasetProfile, DatasetReader, DatasetRepository, DatasetVersion,
-    ExportFormat, PageRequest, TablePage,
+    DataSource, Dataset, DatasetDetail, DatasetProfile, DatasetReader, DatasetRepository,
+    DatasetVersion, ExportFormat, PageRequest, SourceType, TablePage,
 };
 use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::import::{ImportSummary, ReadOptions};
 use datara_domain::storage::StorageProvider;
-use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
+use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
 
 use crate::jobs::JobContext;
 
 /// The job operation of a recipe that makes a new version.
 pub const TRANSFORM_OPERATION: &str = "dataset.transform";
+
+/// The job operation of a new dataset that a recipe makes from another dataset.
+pub const DERIVE_OPERATION: &str = "dataset.derive";
+
+/// The maximum number of characters in the name of a dataset.
+const MAX_NAME_CHARS: usize = 100;
 
 /// The job operation of an export.
 pub const EXPORT_OPERATION: &str = "dataset.export";
@@ -244,7 +251,8 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         self.datasets.versions(id).await
     }
 
-    /// Checks a recipe before its job starts. The recipe applies to the current version.
+    /// Checks a recipe before its job starts. The recipe applies to the version `base`, or to the
+    /// current version without a `base`. An empty recipe with a `base` goes back to that version.
     ///
     /// # Errors
     ///
@@ -252,19 +260,21 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     pub async fn prepare_recipe(
         &self,
         id: DatasetId,
+        base: Option<DatasetVersionId>,
         steps: Vec<Step>,
     ) -> Result<PreparedRecipe, DomainError> {
-        if steps.is_empty() {
+        if steps.is_empty() && base.is_none() {
             return Err(DomainError::new(
                 ErrorCode::ValidationFailed,
                 "Add one or more steps to the recipe.",
             ));
         }
         transform::validate(&steps)?;
-        let detail = self.get(id).await?;
+        let (detail, base) = self.version(id, base).await?;
         let (steps, inputs) = self.resolve(detail.dataset.project_id, &steps).await?;
         Ok(PreparedRecipe {
             detail,
+            base,
             steps,
             inputs,
         })
@@ -281,39 +291,38 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         let mut steps = steps.to_vec();
         let mut inputs = StepInputs::new();
         for (index, step) in steps.iter_mut().enumerate() {
-            let Some((dataset_id, version_id)) = step.input() else {
-                continue;
-            };
             let number = index + 1;
-            let not_found = |what: &str| {
-                DomainError::new(
-                    ErrorCode::DatasetNotFound,
-                    format!("Step {number}: the {what} does not exist."),
-                )
-            };
-            let other = self
-                .datasets
-                .get(dataset_id)
-                .await?
-                .ok_or_else(|| not_found("other dataset"))?;
-            if other.dataset.project_id != project_id {
-                return Err(DomainError::new(
-                    ErrorCode::ValidationFailed,
-                    format!("Step {number}: the other dataset is in another project."),
-                ));
-            }
-            let version = match version_id {
-                None => other.version,
-                Some(version_id) => self
+            for (dataset_id, version_id) in step.inputs() {
+                let not_found = |what: &str| {
+                    DomainError::new(
+                        ErrorCode::DatasetNotFound,
+                        format!("Step {number}: the {what} does not exist."),
+                    )
+                };
+                let other = self
                     .datasets
-                    .versions(dataset_id)
+                    .get(dataset_id)
                     .await?
-                    .into_iter()
-                    .find(|v| v.id == version_id)
-                    .ok_or_else(|| not_found("version of the other dataset"))?,
-            };
-            step.set_input_version(version.id);
-            inputs.insert(version.id, root.join(&version.storage_uri));
+                    .ok_or_else(|| not_found("other dataset"))?;
+                if other.dataset.project_id != project_id {
+                    return Err(DomainError::new(
+                        ErrorCode::ValidationFailed,
+                        format!("Step {number}: the other dataset is in another project."),
+                    ));
+                }
+                let version = match *version_id {
+                    None => other.version,
+                    Some(version_id) => self
+                        .datasets
+                        .versions(dataset_id)
+                        .await?
+                        .into_iter()
+                        .find(|v| v.id == version_id)
+                        .ok_or_else(|| not_found("version of the other dataset"))?,
+                };
+                *version_id = Some(version.id);
+                inputs.insert(version.id, root.join(&version.storage_uri));
+            }
         }
         Ok((steps, inputs))
     }
@@ -334,12 +343,13 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     {
         let PreparedRecipe {
             detail,
+            base,
             steps,
             inputs,
         } = request;
         let root = self.storage.project_root(detail.dataset.project_id);
-        let source = root.join(&detail.version.storage_uri);
-        let parent = Some(detail.version.id);
+        let source = root.join(&base.storage_uri);
+        let parent = Some(base.id);
         self.save_version(
             &detail,
             parent,
@@ -347,6 +357,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             &steps,
             &inputs,
             steps.clone(),
+            false,
             job,
         )
         .await
@@ -366,6 +377,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         apply: &[Step],
         inputs: &StepInputs,
         recorded: Vec<Step>,
+        opaque: bool,
         job: &JobContext,
     ) -> Result<DatasetVersion, DomainError>
     where
@@ -403,6 +415,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
                 row_count: Some(summary.row_count),
                 parent_version_id: parent,
                 steps: recorded,
+                opaque,
                 created_at: crate::now(),
             };
             job.check_cancelled()?;
@@ -490,7 +503,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     }
 
     /// Saves a Parquet file that another engine made from an extract as the new current
-    /// version of the extract dataset. The version records the recipe of the extract.
+    /// version of the extract dataset. The version records the recipe of the extract, and is opaque.
     ///
     /// # Errors
     ///
@@ -512,14 +525,15 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             &[],
             &StepInputs::new(),
             extract.steps.clone(),
+            true,
             job,
         )
         .await
     }
 
-    /// Applies the recipe of the current version to a new read of the source file, and saves the
-    /// result as the new current version (spec 11.18). The new version has no parent: its steps
-    /// apply to the source file.
+    /// Saves a new read of the source file as a version without a parent. Then it applies the
+    /// recipe of the current version, and saves the result as the new current version (spec 11.18).
+    /// The steps read the current versions of the other datasets.
     ///
     /// # Errors
     ///
@@ -552,10 +566,184 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             chain.push(version.steps.clone());
             next = version.parent_version_id;
         }
-        let lineage: Vec<Step> = chain.into_iter().rev().flatten().collect();
+        let mut lineage: Vec<Step> = chain.into_iter().rev().flatten().collect();
+        for (_, version) in lineage.iter_mut().flat_map(Step::inputs) {
+            *version = None;
+        }
+        let none = StepInputs::new();
+        if lineage.is_empty() {
+            return self
+                .save_version(&detail, None, file, &[], &none, vec![], false, job)
+                .await;
+        }
         let (steps, inputs) = self.resolve(detail.dataset.project_id, &lineage).await?;
-        self.save_version(&detail, None, file, &steps, &inputs, steps.clone(), job)
+        // Apply the recipe before the first save: a step that does not fit the new data must
+        // leave the dataset as it was.
+        let changed = file.with_extension("changed.parquet");
+        let result = async {
+            self.reader
+                .write_version(file, &steps, &inputs, &changed)
+                .await?;
+            let raw = self
+                .save_version(&detail, None, file, &[], &none, vec![], false, job)
+                .await?;
+            self.save_version(
+                &detail,
+                Some(raw.id),
+                &changed,
+                &[],
+                &none,
+                steps,
+                false,
+                job,
+            )
             .await
+        }
+        .await;
+        self.remove_file(&changed);
+        result
+    }
+
+    /// Checks a new dataset that a recipe makes from the current version of another dataset
+    /// (spec 11.20). An empty recipe makes a copy.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a bad name or recipe, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
+    pub async fn prepare_derive(
+        &self,
+        id: DatasetId,
+        name: &str,
+        steps: Vec<Step>,
+    ) -> Result<PreparedDerive, DomainError> {
+        transform::validate(&steps)?;
+        let detail = self.get(id).await?;
+        let project_id = detail.dataset.project_id;
+        self.resolve(project_id, &steps).await?;
+        let name = parse_name(name)?;
+        Ok(PreparedDerive {
+            project_id,
+            dataset_id: id,
+            name: free_name(&self.list(project_id).await?, &name),
+            steps,
+        })
+    }
+
+    /// Makes the file of a derived dataset from the current versions of its inputs.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` for a step that does not fit, or a storage error code.
+    pub async fn write_derived(
+        &self,
+        id: DatasetId,
+        steps: &[Step],
+        target: &std::path::Path,
+    ) -> Result<ImportSummary, DomainError> {
+        let detail = self.get(id).await?;
+        let project_id = detail.dataset.project_id;
+        let (steps, inputs) = self.resolve(project_id, steps).await?;
+        let source = self
+            .project_root(project_id)
+            .join(detail.version.storage_uri);
+        self.reader
+            .write_version(&source, &steps, &inputs, target)
+            .await
+    }
+
+    /// Makes a derived dataset. Runs in a job. A failed or cancelled job leaves no file and no record.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::write_derived`], or `JOB_CANCELLED`.
+    pub async fn derive(
+        &self,
+        request: PreparedDerive,
+        job: &JobContext,
+    ) -> Result<Dataset, DomainError>
+    where
+        S: Clone + 'static,
+    {
+        let (dataset_id, now) = (DatasetId::new(), crate::now());
+        let storage_uri = format!("datasets/{dataset_id}/v1.parquet");
+        let target = self.project_root(request.project_id).join(&storage_uri);
+        let result = async {
+            job.report(0.1, "Applying the recipe");
+            let summary = self
+                .write_derived(request.dataset_id, &request.steps, &target)
+                .await?;
+            job.check_cancelled()?;
+            job.report(0.8, "Saving the dataset");
+            let source = DataSource {
+                id: SourceId::new(),
+                project_id: request.project_id,
+                source_type: SourceType::Derived,
+                original_name: self.get(request.dataset_id).await?.dataset.name,
+                original_path: None,
+                content_hash: None,
+                imported_at: now,
+                read_options: Some(ReadOptions::Derived {
+                    dataset_id: request.dataset_id,
+                    steps: request.steps,
+                }),
+            };
+            let version = DatasetVersion {
+                id: DatasetVersionId::new(),
+                dataset_id,
+                version_number: 1,
+                content_hash: crate::hash(&self.storage, &target).await?,
+                storage_uri,
+                row_count: Some(summary.row_count),
+                parent_version_id: None,
+                steps: vec![],
+                opaque: false,
+                created_at: now,
+            };
+            let dataset = Dataset {
+                id: dataset_id,
+                project_id: request.project_id,
+                source_id: source.id,
+                name: request.name,
+                row_count: Some(summary.row_count),
+                column_count: u32::try_from(summary.columns.len()).unwrap_or(u32::MAX),
+                schema_hash: summary.schema_hash,
+                current_version_id: Some(version.id),
+                created_at: now,
+            };
+            self.datasets
+                .register(&source, &dataset, &version, &summary.columns)
+                .await?;
+            Ok(dataset)
+        }
+        .await;
+        if result.is_err()
+            && let Some(folder) = target.parent()
+        {
+            let _ = self.storage.delete_directory(folder);
+        }
+        result
+    }
+
+    /// Gives a dataset a new name. The names of the datasets of a project are different, because
+    /// a formula uses them.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a bad name, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
+    pub async fn rename(&self, id: DatasetId, name: &str) -> Result<(), DomainError> {
+        let name = parse_name(name)?;
+        let detail = self.get(id).await?;
+        let list = self.list(detail.dataset.project_id).await?;
+        if list
+            .iter()
+            .any(|d| d.id != id && d.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                format!("The project already has a table with the name {name}."),
+            ));
+        }
+        self.datasets.rename(id, &name).await
     }
 
     /// Returns the datasets of a project, newest first.
@@ -621,10 +809,60 @@ pub struct PreparedExtract {
 /// A recipe that [`DatasetService::prepare_recipe`] checked.
 #[derive(Debug, Clone)]
 pub struct PreparedRecipe {
+    /// The version that the recipe reads.
+    base: DatasetVersion,
     detail: DatasetDetail,
     /// The steps with the version of each other dataset that they read.
     steps: Vec<Step>,
     inputs: StepInputs,
+}
+
+/// A derived dataset that [`DatasetService::prepare_derive`] checked.
+#[derive(Debug, Clone)]
+pub struct PreparedDerive {
+    project_id: ProjectId,
+    dataset_id: DatasetId,
+    name: String,
+    steps: Vec<Step>,
+}
+
+impl PreparedDerive {
+    #[must_use]
+    pub fn project_id(&self) -> ProjectId {
+        self.project_id
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// Returns the trimmed name of a dataset. Formulas write a name as `'Name'[Column]`.
+fn parse_name(value: &str) -> Result<String, DomainError> {
+    let name = value.trim();
+    let valid = (1..=MAX_NAME_CHARS).contains(&name.chars().count());
+    if !valid || name.contains(['[', ']', '\'', '"']) {
+        return Err(DomainError::new(
+            ErrorCode::ValidationFailed,
+            format!(
+                "The name must have 1 to {MAX_NAME_CHARS} characters, without brackets and quotes."
+            ),
+        ));
+    }
+    Ok(name.to_owned())
+}
+
+/// The name, or the name with a number if the project already has it, for example `sales (2)`.
+pub(crate) fn free_name(datasets: &[Dataset], name: &str) -> String {
+    let taken = |name: &str| datasets.iter().any(|d| d.name.eq_ignore_ascii_case(name));
+    if !taken(name) {
+        return name.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{name} ({n})"))
+        .find(|name| !taken(name))
+        .unwrap_or_default()
 }
 
 /// An export that [`DatasetService::prepare_export`] checked.
