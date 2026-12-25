@@ -41,8 +41,22 @@ def metric(name: str, value: float | None) -> dict[str, Any]:
 
 
 def text(value: float | None, digits: int = 4) -> str:
+    """Gives a number as a text without a power of 10."""
     value = number(value)
-    return "" if value is None else f"{value:.{digits}g}"
+    if value is None:
+        return ""
+    short = f"{value:.{digits}g}"
+    if "e" not in short:
+        return short
+    if abs(value) >= 1:
+        return f"{value:.0f}"
+    # The sum with 0 changes -0 to 0.
+    return f"{round(value, 6) + 0.0:.6f}".rstrip("0").rstrip(".")
+
+
+def p_text(p_value: float | None) -> str:
+    p_value = number(p_value)
+    return "< 0.0001" if p_value is not None and p_value < 0.0001 else text(p_value)
 
 
 def significance(p_value: float | None, yes: str, no: str) -> str:
@@ -50,8 +64,8 @@ def significance(p_value: float | None, yes: str, no: str) -> str:
     if p_value is None:
         return "The test cannot give a p-value for these data."
     if p_value < ALPHA:
-        return f"p = {text(p_value)} < {ALPHA}: {yes}"
-    return f"p = {text(p_value)} >= {ALPHA}: {no}"
+        return f"The p-value ({p_text(p_value)}) is less than {ALPHA}: {yes}"
+    return f"The p-value ({p_text(p_value)}) is not less than {ALPHA}: {no}"
 
 
 def read_table(path: str, columns: list[str]):
@@ -102,7 +116,7 @@ def t_test(data, column: str, group: str):
 
     found = groups(data, column, group)
     if len(found) != 2:
-        raise UserError(f"The column `{group}` has {len(found)} groups. A t-test needs 2 groups.")
+        raise UserError(f"The column `{group}` has {len(found)} groups. A t-test needs 2 groups. Use ANOVA for more groups.")
     (a_name, a), (b_name, b) = found.items()
     if len(a) < 2 or len(b) < 2:
         raise UserError("Each group needs 2 or more values.")
@@ -263,7 +277,7 @@ def regression(data, target: str, features: list[str]):
         "table": {
             "columns": ["Term", "Coefficient", "Standard error", "t", "p-value"],
             "rows": [
-                [term, text(coef[i]), text(std_err[i]), text(t_values[i]), text(p_values[i])]
+                [term, text(coef[i]), text(std_err[i]), text(t_values[i]), p_text(p_values[i])]
                 for i, term in enumerate(terms)
             ],
         },
@@ -332,7 +346,7 @@ def forecast(data, date: str, value: str, horizon: int):
         "metrics": [
             metric("Periods of history", len(series)),
             metric("Mean absolute error on the last periods", mae),
-            metric("Mean absolute percentage error", mape),
+            metric("Mean absolute percentage error (%)", mape),
         ],
         "table": {"columns": ["Date", "Kind", "Value", "Lower 95%", "Upper 95%"], "rows": rows},
         "conclusion": (
@@ -387,9 +401,9 @@ def segment_findings(frame, measure: str, dimension: str) -> list[tuple[float, s
                 found.append(
                     (
                         min(abs(gap), 1.0),
-                        f"`{name}` is {percent(abs(gap))} {side} the average",
+                        f"{dimension} `{name}` is {percent(abs(gap))} {side} the average",
                         f"The mean {measure} of `{name}` in {dimension} is {text(large.loc[name, 'mean'])}. "
-                        f"The average of all rows is {text(mean)}. ANOVA p-value: {text(p_value)}.",
+                        f"The average of all rows is {text(mean)}. ANOVA p-value: {p_text(p_value)}.",
                     )
                 )
     return found
@@ -418,7 +432,7 @@ def trend_findings(frame, measure: str, date: str) -> list[tuple[float, str, str
             (
                 min(abs(rate) * 5, 1.0),
                 f"{measure} {side} {percent(abs(rate))} a month",
-                f"A linear trend over {len(months)} months. p-value: {text(fit.pvalue)}.",
+                f"A linear trend over {len(months)} months. p-value: {p_text(fit.pvalue)}.",
             )
         )
     last, before = months.iloc[-1], months.iloc[-2]
