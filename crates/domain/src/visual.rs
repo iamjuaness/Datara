@@ -82,6 +82,26 @@ pub struct Dashboard {
     pub updated_at: Timestamp,
 }
 
+/// The JSON documents of a project. The frontend owns their content (spec 11.20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DocumentKind {
+    /// The measures and the relationships.
+    Model,
+    /// The pages and the visuals.
+    Report,
+}
+
+impl DocumentKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Report => "report",
+        }
+    }
+}
+
 /// Returns the trimmed name.
 ///
 /// # Errors
@@ -128,8 +148,24 @@ pub fn validate_layout(layout: &DashboardLayout) -> Result<(), DomainError> {
     Ok(())
 }
 
-/// Stores and reads charts and dashboards.
+/// Stores and reads project documents, charts and dashboards.
 pub trait VisualRepository: Send + Sync {
+    /// Returns the text of a document, or `None` if the project has none.
+    fn document(
+        &self,
+        project_id: ProjectId,
+        kind: DocumentKind,
+    ) -> impl Future<Output = Result<Option<String>, DomainError>> + Send;
+
+    /// Saves a document. It replaces the document of the same kind.
+    fn save_document(
+        &self,
+        project_id: ProjectId,
+        kind: DocumentKind,
+        body: &str,
+        updated_at: Timestamp,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
     /// Saves a new chart or replaces the name, the version and the spec of a chart.
     /// A replace keeps `created_at`.
     fn save_chart(&self, chart: &Chart) -> impl Future<Output = Result<(), DomainError>> + Send;

@@ -1,9 +1,9 @@
 //! Dataset commands: `dataset_list`, `dataset_get`, `dataset_preview`, `dataset_delete`,
-//! `dataset_versions`, `dataset_apply_recipe`, `dataset_export`, `dataset_profile` and
+//! `dataset_versions`, `dataset_apply_recipe`, `dataset_derive`, `dataset_rename`, `dataset_export`, `dataset_profile` and
 //! `dataset_profile_run`. `dataset_apply_recipe`, `dataset_export` and `dataset_profile_run` run in a job.
 
 use datara_application::datasets::{
-    DatasetService, EXPORT_OPERATION, PROFILE_OPERATION, TRANSFORM_OPERATION,
+    DERIVE_OPERATION, DatasetService, EXPORT_OPERATION, PROFILE_OPERATION, TRANSFORM_OPERATION,
 };
 use datara_domain::dataset::quality::{self, QualityIssue};
 use datara_domain::dataset::transform::{Step, StepInputs};
@@ -183,6 +183,8 @@ pub struct VersionDto {
     pub version_number: u32,
     pub row_count: Option<u64>,
     pub parent_version_id: Option<String>,
+    /// `true` if the steps cannot make this version again.
+    pub opaque: bool,
     pub steps: Vec<Step>,
     pub content_hash: String,
     pub created_at: String,
@@ -195,6 +197,7 @@ impl From<DatasetVersion> for VersionDto {
             version_number: version.version_number,
             row_count: version.row_count,
             parent_version_id: version.parent_version_id.map(|id| id.to_string()),
+            opaque: version.opaque,
             steps: version.steps,
             content_hash: version.content_hash,
             created_at: version.created_at.to_string(),
@@ -212,16 +215,19 @@ pub async fn dataset_versions(
     Ok(versions.into_iter().map(VersionDto::from).collect())
 }
 
-/// Checks a recipe, then starts a job that saves its result as a new version.
-/// The job result is the version ID.
+/// Checks a recipe, then starts a job that saves its result as a new version. The recipe reads the
+/// version `base_version_id`, or the current version. The job result is the version ID.
 #[tauri::command]
 pub async fn dataset_apply_recipe(
     datasets: State<'_, Datasets>,
     jobs: State<'_, Jobs>,
     dataset_id: DatasetId,
+    base_version_id: Option<DatasetVersionId>,
     steps: Vec<Step>,
 ) -> Result<JobDto, IpcError> {
-    let request = datasets.prepare_recipe(dataset_id, steps).await?;
+    let request = datasets
+        .prepare_recipe(dataset_id, base_version_id, steps)
+        .await?;
     let label = format!("Transform {}", request.dataset_name());
     let project_id = request.project_id();
     let service = datasets.inner().clone();
@@ -237,6 +243,43 @@ pub async fn dataset_apply_recipe(
         )
         .await?;
     Ok(job.into())
+}
+
+/// Starts a job that makes a new dataset from another dataset and a recipe.
+/// The job result is the dataset ID.
+#[tauri::command]
+pub async fn dataset_derive(
+    datasets: State<'_, Datasets>,
+    jobs: State<'_, Jobs>,
+    dataset_id: DatasetId,
+    name: String,
+    steps: Vec<Step>,
+) -> Result<JobDto, IpcError> {
+    let request = datasets.prepare_derive(dataset_id, &name, steps).await?;
+    let label = format!("Make {}", request.name());
+    let project_id = request.project_id();
+    let service = datasets.inner().clone();
+    let job = jobs
+        .submit(
+            project_id,
+            DERIVE_OPERATION,
+            &label,
+            move |job| async move {
+                let dataset = service.derive(request, &job).await?;
+                Ok(Some(dataset.id.to_string()))
+            },
+        )
+        .await?;
+    Ok(job.into())
+}
+
+#[tauri::command]
+pub async fn dataset_rename(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+    name: String,
+) -> Result<(), IpcError> {
+    Ok(datasets.rename(dataset_id, &name).await?)
 }
 
 /// Checks an export, then starts a job that writes a version to `path` in `format`.

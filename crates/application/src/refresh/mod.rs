@@ -2,7 +2,7 @@
 
 use datara_domain::dataset::{DatasetReader, DatasetRepository, DatasetVersion};
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::import::TabularReader;
+use datara_domain::import::{ReadOptions, TabularReader};
 use datara_domain::project::ProjectRepository;
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
@@ -62,7 +62,8 @@ where
     pub async fn prepare(&self, dataset_id: DatasetId) -> Result<PreparedRefresh, DomainError> {
         let detail = self.datasets.get(dataset_id).await?;
         let source = &detail.source;
-        if source.read_options.is_none() || source.original_path.is_none() {
+        let derived = matches!(source.read_options, Some(ReadOptions::Derived { .. }));
+        if !derived && (source.read_options.is_none() || source.original_path.is_none()) {
             return Err(DomainError::new(
                 ErrorCode::ValidationFailed,
                 "Datara does not know how to read this source again. Import the file again.",
@@ -98,7 +99,13 @@ where
             .join(format!("{}-refresh.parquet", DatasetVersionId::new()));
         job.report(0.05, "Reading the source file");
         let result = async {
-            self.imports.read_again(&detail.source, &file).await?;
+            if let Some(ReadOptions::Derived { dataset_id, steps }) = &detail.source.read_options {
+                self.datasets
+                    .write_derived(*dataset_id, steps, &file)
+                    .await?;
+            } else {
+                self.imports.read_again(&detail.source, &file).await?;
+            }
             job.check_cancelled()?;
             self.datasets
                 .save_refresh(request.dataset_id, &file, job)

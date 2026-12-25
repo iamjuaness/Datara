@@ -6,6 +6,7 @@ use datara_domain::dataset::transform::{
     AggregateFunction, ColumnType, Condition, FillStrategy, JoinKind, Step, StepInputs, TextCase,
 };
 use datara_domain::error::{DomainError, ErrorCode};
+use datara_shared::ids::DatasetVersionId;
 use polars::prelude::*;
 
 use super::detect;
@@ -251,9 +252,13 @@ pub(super) fn apply(
                 }
             }
             Step::Join {
-                how, on, prefix, ..
+                version_id,
+                how,
+                on,
+                prefix,
+                ..
             } => {
-                let mut other = input(step, inputs)?;
+                let mut other = input(*version_id, inputs)?;
                 let other_schema = other.collect_schema().map_err(|e| {
                     DomainError::new(
                         ErrorCode::StorageError,
@@ -304,8 +309,8 @@ pub(super) fn apply(
                     JoinArgs::new(kind).with_coalesce(JoinCoalesce::CoalesceColumns),
                 )
             }
-            Step::Union { .. } => {
-                let mut other = input(step, inputs)?;
+            Step::Union { version_id, .. } => {
+                let mut other = input(*version_id, inputs)?;
                 let other_schema = other.collect_schema().map_err(|e| {
                     DomainError::new(
                         ErrorCode::StorageError,
@@ -518,16 +523,25 @@ pub(super) fn apply(
                     .filter((col(INDEX) % distance).eq(lit(0)))
                     .drop(by_name([INDEX], true, false))
             }
-            Step::Sql { query } => sql(frame, query).map_err(invalid)?,
+            Step::Sql { query, tables } => {
+                let mut others = Vec::with_capacity(tables.len());
+                for table in tables {
+                    others.push((table.name.as_str(), input(table.version_id, inputs)?));
+                }
+                sql(frame, others, query).map_err(invalid)?
+            }
         };
     }
     Ok(frame)
 }
 
-/// Runs the query of a SQL step on the frame, registered as the table `data`.
-fn sql(frame: LazyFrame, query: &str) -> Result<LazyFrame, String> {
+/// Runs the query of a SQL step on the frame, registered as the table `data`, and on other tables.
+fn sql(frame: LazyFrame, others: Vec<(&str, LazyFrame)>, query: &str) -> Result<LazyFrame, String> {
     check_sql(query)?;
     let mut context = polars::sql::SQLContext::new();
+    for (name, other) in others {
+        context.register(name, other);
+    }
     context.register("data", frame);
     context
         .execute(query)
@@ -618,11 +632,9 @@ pub(super) fn literal(value: &str, column_type: &DataType) -> Option<Expr> {
         .map(|_| lit(value.to_owned()).cast(column_type.clone()))
 }
 
-/// Opens the other dataset of a join or union step. The service resolves its file before the engine runs.
-fn input(step: &Step, inputs: &StepInputs) -> Result<LazyFrame, DomainError> {
-    let path = step
-        .input()
-        .and_then(|(_, version)| version)
+/// Opens another dataset that a step reads. The service resolves its file before the engine runs.
+fn input(version: Option<DatasetVersionId>, inputs: &StepInputs) -> Result<LazyFrame, DomainError> {
+    let path = version
         .and_then(|version| inputs.get(&version))
         .ok_or_else(|| {
             DomainError::new(
@@ -787,6 +799,7 @@ mod tests {
     fn sql_reads_the_rows_as_data_and_cannot_read_files() {
         let sql = |query: &str| Step::Sql {
             query: query.into(),
+            tables: vec![],
         };
         let df = run(&[sql(
             "SELECT product, SUM(quantity) AS total FROM data GROUP BY product ORDER BY total DESC NULLS LAST",

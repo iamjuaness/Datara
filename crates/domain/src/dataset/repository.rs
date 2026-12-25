@@ -56,6 +56,13 @@ pub trait DatasetRepository: Send + Sync {
         profile: &DatasetProfile,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
+    /// Gives a dataset a new name.
+    fn rename(
+        &self,
+        id: DatasetId,
+        name: &str,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
     /// Deletes a dataset with its versions and schema. Deletes its source record
     /// if no other dataset uses it. Returns `DATASET_NOT_FOUND` if it does not exist.
     fn delete(&self, id: DatasetId) -> impl Future<Output = Result<(), DomainError>> + Send;

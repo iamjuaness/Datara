@@ -1,8 +1,9 @@
 //! SQLite implementation of [`VisualRepository`].
 
 use datara_domain::error::DomainError;
-use datara_domain::visual::{Chart, Dashboard, VisualRepository};
+use datara_domain::visual::{Chart, Dashboard, DocumentKind, VisualRepository};
 use datara_shared::ids::{ChartId, DashboardId, ProjectId};
+use jiff::Timestamp;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqlitePool};
 
@@ -39,6 +40,41 @@ impl SqliteVisualRepository {
 }
 
 impl VisualRepository for SqliteVisualRepository {
+    async fn document(
+        &self,
+        project_id: ProjectId,
+        kind: DocumentKind,
+    ) -> Result<Option<String>, DomainError> {
+        sqlx::query_scalar("SELECT body FROM project_documents WHERE project_id = ? AND kind = ?")
+            .bind(project_id.to_string())
+            .bind(kind.as_str())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| storage_error(&e))
+    }
+
+    async fn save_document(
+        &self,
+        project_id: ProjectId,
+        kind: DocumentKind,
+        body: &str,
+        updated_at: Timestamp,
+    ) -> Result<(), DomainError> {
+        sqlx::query(
+            "INSERT INTO project_documents (project_id, kind, body, updated_at) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (project_id, kind) DO UPDATE SET body = excluded.body, \
+             updated_at = excluded.updated_at",
+        )
+        .bind(project_id.to_string())
+        .bind(kind.as_str())
+        .bind(body)
+        .bind(format_timestamp(updated_at))
+        .execute(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        Ok(())
+    }
+
     async fn save_chart(&self, chart: &Chart) -> Result<(), DomainError> {
         let spec = serde_json::to_string(&chart.spec).map_err(|e| storage_error(&e))?;
         sqlx::query(
@@ -170,7 +206,6 @@ mod tests {
     use datara_domain::project::{Project, ProjectName, ProjectRepository};
     use datara_domain::visual::{ChartKind, ChartSpec, DashboardItem, DashboardLayout};
     use datara_shared::ids::{DatasetId, DatasetVersionId};
-    use jiff::Timestamp;
 
     use super::*;
     use crate::sqlite::{SqliteProjectRepository, open_in_memory};
@@ -236,6 +271,18 @@ mod tests {
             repo.get_dashboard(dashboard.id).await.unwrap(),
             Some(dashboard.clone())
         );
+
+        let report = DocumentKind::Report;
+        assert_eq!(repo.document(project.id, report).await.unwrap(), None);
+        for body in [r#"{"pages":[]}"#, r#"{"pages":[1]}"#] {
+            repo.save_document(project.id, report, body, now)
+                .await
+                .unwrap();
+            let saved = repo.document(project.id, report).await.unwrap();
+            assert_eq!(saved.as_deref(), Some(body));
+        }
+        let model = repo.document(project.id, DocumentKind::Model).await;
+        assert_eq!(model.unwrap(), None);
 
         repo.delete_chart(chart.id).await.unwrap();
         assert!(repo.list_charts(project.id).await.unwrap().is_empty());

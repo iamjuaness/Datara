@@ -9,6 +9,7 @@ use datara_domain::project::ProjectRepository;
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
 
+use crate::datasets::free_name;
 use crate::jobs::JobContext;
 
 /// The job operation of an import.
@@ -215,13 +216,17 @@ where
             row_count: Some(summary.row_count),
             parent_version_id: None,
             steps: Vec::new(),
+            opaque: false,
             created_at: source.imported_at,
         };
         let dataset = Dataset {
             id: dataset_id,
             project_id: source.project_id,
             source_id: source.id,
-            name: dataset_name(path),
+            name: free_name(
+                &self.datasets.list(source.project_id).await?,
+                &dataset_name(path),
+            ),
             row_count: Some(summary.row_count),
             column_count: u32::try_from(summary.columns.len()).unwrap_or(u32::MAX),
             schema_hash: summary.schema_hash.clone(),
@@ -298,6 +303,7 @@ where
             SourceType::Plugin => Ok(ReadOptions::Plugin {
                 id: self.plugin(path).await?.ok_or_else(unknown_format)?,
             }),
+            SourceType::Derived => Err(unknown_format()),
         }
     }
 
@@ -391,8 +397,13 @@ fn dataset_name(path: &Path) -> String {
         .file_stem()
         .map(|s| s.to_string_lossy().trim().to_owned())
         .unwrap_or_default();
-    let name: String = stem.chars().take(100).collect();
-    if name.is_empty() {
+    // A formula writes the name as `'Name'[Column]`.
+    let name: String = stem
+        .replace(['[', ']', '\'', '"'], " ")
+        .chars()
+        .take(100)
+        .collect();
+    if name.trim().is_empty() {
         "dataset".to_owned()
     } else {
         name
@@ -465,5 +476,6 @@ mod tests {
         );
         let long = Path::new("x").join(format!("{}.csv", "a".repeat(150)));
         assert_eq!(dataset_name(&long).chars().count(), 100);
+        assert_eq!(dataset_name(Path::new("C:/data/top [1].csv")), "top  1 ");
     }
 }
