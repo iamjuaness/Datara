@@ -3,3 +3,6 @@ export { Card, type CardProps } from "./Card";
 export { Dialog, DialogClose, DialogContent, DialogTrigger, type DialogContentProps } from "./Dialog";
 export { TextField, type TextFieldProps } from "./TextField";
 export { cn } from "./cn";
+export { Menu, type MenuItem } from "./Menu";
+export { Popover } from "./Popover";
+export { Select } from "./Select";
