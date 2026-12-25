@@ -11,7 +11,10 @@ use datara_domain::error::DomainError;
 use polars::prelude::*;
 
 use super::explorer::{read_error, scan};
-use super::{cell, type_name};
+use super::{cell, detect, type_name};
+
+/// The number of different values that the check for dates and numbers in text reads.
+const HINT_VALUES: IdxSize = 20_000;
 
 /// Computes the statistics of the first `max_columns` columns. Each column uses its own scans,
 /// and a scan reads only that column.
@@ -173,6 +176,16 @@ fn column(frame: &LazyFrame, name: &PlSmallStr, dtype: &DataType) -> PolarsResul
             top_values(frame, name)?
         },
         histogram,
+        hint: if matches!(dtype, DataType::String) {
+            let values = frame
+                .clone()
+                .select([value().unique()])
+                .limit(HINT_VALUES)
+                .collect()?;
+            detect::hint(values.column(name)?.as_materialized_series())?
+        } else {
+            None
+        },
     })
 }
 

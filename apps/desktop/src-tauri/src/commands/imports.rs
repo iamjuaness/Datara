@@ -370,6 +370,14 @@ mod tests {
         .unwrap();
         assert_eq!(preview["columns"][1]["data_type"], "Float64");
         assert_eq!(preview["rows"][1], json!(["Té", null]));
+        // Without a delimiter, the backend finds it in the text.
+        let preview = invoke(
+            &app,
+            "import_preview",
+            json!({ "path": csv, "options": { "delimiter": null, "hasHeader": true, "decimalComma": true, "nullValues": ["NA"] } }),
+        )
+        .unwrap();
+        assert_eq!(preview["columns"][1]["data_type"], "Float64");
 
         let created = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&created);

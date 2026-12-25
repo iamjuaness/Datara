@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::profile::{ColumnProfile, DatasetProfile};
+use super::profile::{ColumnProfile, DatasetProfile, TextHint};
 
 /// The share of null values from which a null issue has medium severity.
 const MEDIUM_NULLS: f64 = 0.05;
@@ -24,6 +24,10 @@ pub enum IssueKind {
     Constant,
     /// Some values are outside the IQR fences.
     Outliers,
+    /// The text values are dates.
+    TextDate,
+    /// The text values are numbers.
+    TextNumber,
 }
 
 /// How much an issue can change an analysis. The order is from low to high.
@@ -45,6 +49,9 @@ pub struct QualityIssue {
     /// The number of rows or values with the issue.
     pub count: u64,
     pub message: String,
+    /// How to read the text of a `text_date` or `text_number` issue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<TextHint>,
 }
 
 /// Finds the quality issues of a profile. High severity is first. Equal severities keep the column order.
@@ -66,6 +73,7 @@ pub fn issues(profile: &DatasetProfile) -> Vec<QualityIssue> {
                     "rows are"
                 }
             ),
+            hint: None,
         });
     }
     for column in &profile.columns {
@@ -83,7 +91,33 @@ fn column_issues(column: &ColumnProfile, rows: u64, found: &mut Vec<QualityIssue
         column: Some(column.name.clone()),
         count,
         message,
+        hint: None,
     };
+    if let Some(hint) = &column.hint {
+        let (kind, message) = match hint {
+            TextHint::Date { other: None, .. } => (
+                IssueKind::TextDate,
+                "The text values are dates. Change them to a date column.",
+            ),
+            TextHint::Date { .. } => (
+                IssueKind::TextDate,
+                "The text values are dates. Select the order of the day and the month.",
+            ),
+            TextHint::Number { .. } => (
+                IssueKind::TextNumber,
+                "The text values are numbers. Change them to a number column.",
+            ),
+        };
+        found.push(QualityIssue {
+            hint: Some(hint.clone()),
+            ..issue(
+                kind,
+                Severity::High,
+                rows - column.null_count,
+                message.to_owned(),
+            )
+        });
+    }
     if column.null_count > 0 {
         #[expect(clippy::cast_precision_loss, reason = "a share needs no exact count")]
         let share = column.null_count as f64 / rows.max(1) as f64;
@@ -175,6 +209,7 @@ mod tests {
             numeric: None,
             top_values: vec![],
             histogram: vec![],
+            hint: None,
         }
     }
 

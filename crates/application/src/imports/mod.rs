@@ -21,7 +21,7 @@ pub const PREVIEW_ROWS: usize = 100;
 /// The file extension selects the format. Options for another format are ignored.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportInput {
-    /// CSV: one ASCII character. `None` uses `,` for CSV files and a tab for TSV files.
+    /// CSV: one ASCII character. `None` finds the delimiter in the file.
     pub delimiter: Option<String>,
     pub has_header: bool,
     /// CSV: `true` reads `1,5` as one and a half.
@@ -279,7 +279,13 @@ where
     ) -> Result<ReadOptions, DomainError> {
         match source_type {
             SourceType::LocalCsv | SourceType::LocalTsv => {
-                Ok(ReadOptions::Csv(csv_options(input, source_type)?))
+                let mut options = csv_options(input, source_type)?;
+                if input.delimiter.as_deref().is_none_or(str::is_empty)
+                    && let Some(delimiter) = self.reader.detect_delimiter(path).await?
+                {
+                    options.delimiter = delimiter;
+                }
+                Ok(ReadOptions::Csv(options))
             }
             SourceType::LocalXlsx | SourceType::LocalXls => Ok(ReadOptions::Excel(ExcelOptions {
                 sheet: self.sheet(path, input).await?,

@@ -29,10 +29,11 @@ sha2 = "0.11"
 # The same version as polars-sql, so the SQL step parses a query like the engine does.
 sqlparser = { version = "0.62", features = ["visitor"] }
 calamine = "0.40"
+encoding_rs = "0.8"
 rust_xlsxwriter = "0.106"
 # Runs plugins. An interpreter with no JIT: slower than Wasmtime, but small and with no unsafe setup.
 wasmi = "2"
-polars = { version = "0.55", default-features = false, features = ["cov", "csv", "dtype-u128", "fmt", "lazy", "mode", "parquet", "regex", "sql", "strings", "temporal"] }
+polars = { version = "0.55", default-features = false, features = ["abs", "concat_str", "cov", "csv", "cum_agg", "diff", "dtype-struct", "dtype-u128", "fmt", "is_in", "lazy", "log", "mode", "month_end", "month_start", "offset_by", "parquet", "pivot", "rank", "regex", "round_series", "semi_anti_join", "sql", "strings", "temporal"] }
 tempfile = "3"
 thiserror = "2"
 jiff = { version = "1", default-features = false, features = ["std"] }
