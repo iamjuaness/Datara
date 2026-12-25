@@ -238,7 +238,8 @@ mod tests {
         let app = mock_builder()
             .manage(Visuals::new(
                 SqliteVisualRepository::new(pool),
-                LocalStorageProvider::new(dir.path()),
+                // The exports of the test are outside the data folder, like the files of a user.
+                LocalStorageProvider::new(dir.path().join("data")),
             ))
             .invoke_handler(tauri::generate_handler![
                 chart_list,

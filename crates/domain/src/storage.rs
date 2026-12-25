@@ -49,6 +49,14 @@ pub trait StorageProvider: Send + Sync {
     /// `VALIDATION_FAILED` if `path` is outside the data folder, else an I/O error code.
     fn write_atomic(&self, path: &Path, contents: &[u8]) -> Result<(), DomainError>;
 
+    /// Writes an export like [`Self::write_atomic`], to a file that the user selected in the save
+    /// dialog. The caller checks the type of the file.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` if `path` is not a full path, else an I/O error code.
+    fn write_export(&self, path: &Path, contents: &[u8]) -> Result<(), DomainError>;
+
     /// Returns the SHA-256 hash of a file as `sha256:<lowercase hex>`.
     ///
     /// # Errors

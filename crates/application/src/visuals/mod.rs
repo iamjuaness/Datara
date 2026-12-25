@@ -74,7 +74,7 @@ impl<R: VisualRepository, S: StorageProvider> VisualService<R, S> {
                 "The image is not a PNG image.",
             ));
         }
-        self.storage.write_atomic(target, bytes)
+        self.storage.write_export(target, bytes)
     }
 
     /// Writes an HTML report to a file that the user selected (spec 11.18). An existing file is
@@ -100,7 +100,7 @@ impl<R: VisualRepository, S: StorageProvider> VisualService<R, S> {
                 "The report is not an HTML document of 50 MB or less.",
             ));
         }
-        self.storage.write_atomic(target, html.as_bytes())
+        self.storage.write_export(target, html.as_bytes())
     }
 
     /// Returns the charts of a project, the chart changed last first.
