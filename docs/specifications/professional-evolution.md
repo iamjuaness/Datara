@@ -22,7 +22,7 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 19. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 20. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ El estado se comprobó con el código al terminar la Etapa 19. **Hecho** tiene p
 | C. Estadística | Grupos y pares con medias o rangos, correlación de Pearson, Spearman y Kendall, chi-cuadrado y Fisher, regresión lineal y logística, componentes principales, A/B, supervivencia, simulación, pronóstico, segmentos, filas raras, tamaño de efecto, supuestos y límites | — | Inferencia causal sin experimento |
 | D. Machine learning | Comparación automática, validación cruzada, búsqueda de ajustes, matriz de confusión, curvas ROC y PR, límite según el costo, importancia, explicación de cada predicción, aviso de sobreajuste y de fuga de datos, comprobación con datos posteriores | — | Paso de limpieza dentro del modelo, series con muchos grupos |
 | E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel, notebook de Python y SQL con variables, paquetes propios, archivos de Jupyter | Registro de experimentos: solo de los modelos | R |
-| F. BI | Páginas, 21 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica | Comparación de periodos con fórmulas | Jerarquías, drill-down, mapas, plantillas, alertas |
+| F. BI | Páginas, 22 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica con subtotales, jerarquías, marca que abre otra página, comparación con el año anterior, mapa sin conexión, alertas, plantillas de cinco áreas | Alertas: solo con el proyecto abierto | Mapas de estados y ciudades con su forma, tooltips propios |
 | G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
 | H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
 | I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
@@ -308,17 +308,59 @@ Objetivo: saber si un modelo sirve, por qué decide así y cuándo deja de servi
 8. Los componentes principales son iguales a los de scikit-learn.
 9. Los modelos de una versión anterior siguen visibles y predicen.
 
-## 10. Etapas siguientes
+## 10. Etapa 20 — BI avanzado y plantillas
+
+Objetivo: que un analista responda "¿cómo vamos frente al año anterior, por qué y dónde?" sin escribir fórmulas.
+
+**Alcance**
+
+- Jerarquías en el eje de un gráfico, por ejemplo año, trimestre, mes y día, o categoría y producto. El usuario abre una marca para ver su nivel siguiente, pasa todo el gráfico al nivel siguiente y vuelve.
+- Una matriz con varias filas muestra subtotales, y el usuario cierra o abre cada grupo.
+- La selección de una marca se puede abrir en otra página del informe (drill-through).
+- Comparación con el mismo periodo del año anterior en columnas, barras, líneas, áreas, tablas y KPI. El KPI también compara con el periodo anterior.
+- Un mapa del mundo que funciona sin conexión: países con color, o puntos con latitud y longitud.
+- Un embudo con varias medidas, por ejemplo impresiones, clics y ventas.
+- Alertas en tarjetas, medidores y KPI. Datara las comprueba con cada cambio de los datos y las muestra en todas las vistas.
+- Plantillas de ventas, finanzas, marketing, operaciones y personal. Datara propone la columna de cada dato y crea las medidas, las páginas y los filtros.
+
+**Fuera de alcance**
+
+- Mapas de departamentos, estados o ciudades. Para ellos sirven la latitud y la longitud.
+- Mosaicos de mapas de un servicio web. Necesitan conexión y envían datos a otra empresa.
+- Avisos por correo e informes periódicos con Datara cerrado. Son parte de la plataforma.
+- Tooltips con otros valores y gráficos dentro de un tooltip.
+
+**Reglas**
+
+- La comparación usa las mismas fechas. Si el último periodo no está completo, el periodo anterior termina en el mismo día.
+- Un periodo sin datos anteriores no muestra un cambio. Datara no lo cambia por cero.
+- Los filtros de fecha se mueven con la comparación. Los demás filtros son iguales.
+- Un subtotal es una pregunta nueva a los datos, no la suma de las filas visibles.
+- El mapa dice qué lugares no reconoce.
+- Una plantilla crea medidas y páginas normales. El usuario puede cambiar todo.
+- Una plantilla no crea un visual para un dato que la tabla no tiene.
+
+**Criterios de aceptación**
+
+1. Un gráfico con año, trimestre y mes baja hasta los meses de un trimestre y vuelve. Los totales de los niveles son iguales.
+2. Los subtotales de una matriz son iguales a los de una consulta SQL, también con una medida que es una división.
+3. La selección de una marca abre otra página con ese filtro, y el usuario vuelve a la página inicial.
+4. El cambio frente al año anterior es igual al de una consulta SQL, con y sin un filtro de año.
+5. Con un último mes incompleto, la comparación usa los mismos días y lo dice.
+6. El mapa reconoce nombres de países en español y en inglés, y códigos ISO. Nombra los que no reconoce.
+7. Una alerta aparece en todas las vistas cuando un refresco cruza su límite.
+8. Cada plantilla crea un informe sin errores con una tabla de su área, y con el mínimo de columnas.
+9. Los informes de versiones anteriores se abren sin cambios.
+
+## 11. Etapas siguientes
 
 El alcance final de cada etapa se escribe en este documento antes de empezarla.
-
-**Etapa 20 — BI avanzado.** Jerarquías, drill-down, comparación con el periodo anterior, mapas, alertas y plantillas de ventas, finanzas, marketing, operaciones y personal.
 
 **Etapa 21 — Plataforma.** Copia y restauración, exportación de un proyecto completo, conectores de red restantes y actualizaciones firmadas.
 
 **Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
 
-## 11. Prueba final del producto
+## 12. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 
@@ -326,7 +368,7 @@ Datara está lista para trabajar cuando una persona completa estos escenarios si
 | --- | --- | --- |
 | Análisis de ventas | Importar, limpiar, analizar y entregar un informe | 16 |
 | Análisis financiero | Rentabilidad, tendencias, presupuesto y proyección | 20 |
-| Análisis de clientes | Segmentos, retención y patrones | 20 |
+| Análisis de clientes | Segmentos (Machine learning), retención (supervivencia) y patrones (plantilla de ventas) | 20 |
 | Análisis empresarial | Base SQL, dashboard y actualización | 14 |
 | Investigación estadística | Hipótesis, prueba y documento | 18 |
 | Ciencia de datos | Entrenar, evaluar y predecir | 19 |

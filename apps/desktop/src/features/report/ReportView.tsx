@@ -10,6 +10,7 @@ import {
   FilePlus2,
   Files,
   Hash,
+  LayoutTemplate,
   ListFilter,
   Maximize,
   PanelRight,
@@ -27,17 +28,17 @@ import {
   Zap,
 } from "lucide-react";
 import { useCallback, useState } from "react";
-import { useNavigate } from "react-router";
-import { Button, type MenuItem } from "../../components/ui";
+import { useLocation, useNavigate } from "react-router";
+import { Button, Menu, type MenuItem } from "../../components/ui";
 import { dataUrlBytes, useExportPng } from "./api";
 import { EmptyProject } from "../data/EmptyProject";
-import { columnRef } from "../model/doc";
+import { columnRef, type ModelMeasure } from "../model/doc";
 import { MeasureBar, type MeasureDraft } from "../model/MeasureBar";
 import { useWorkspace } from "../workspace/context";
 import { Ribbon, type RibbonTab } from "../workspace/Ribbon";
 import { StatusBar } from "../workspace/StatusBar";
 import { Canvas, useKeys, type Zoom } from "./Canvas";
-import { newId, VISUAL_KINDS, type Field, type Filter, type ReportDoc, type Visual, type VisualKind, type Well } from "./doc";
+import { newId, VISUAL_KINDS, type Field, type Filter, type Page, type ReportDoc, type Visual, type VisualKind, type Well } from "./doc";
 import { DragArea, type Dragged } from "./drag";
 import { chartImage } from "./EChart";
 import { updatePage, updateVisuals } from "./edit";
@@ -48,15 +49,18 @@ import { addField, autoTitle, convert, defaultKind, defaultWell, fieldLabel, fie
 import { FieldsPane } from "./FieldsPane";
 import { filtersOf, type Cross } from "./filters";
 import { FiltersPane, newFilter, type FilterLevel } from "./FiltersPane";
-import { formatGroup } from "./format";
+import { formatGroup, formatValue } from "./format";
 import { freePlace, GRID, moved } from "./geometry";
 import { addPage, duplicatePage, PageTabs } from "./PageTabs";
+import { readPrior, shiftOf } from "./compare";
 import { COLORS } from "./palette";
 import { Pane } from "./Pane";
-import { isNumberType } from "./query";
+import { isNumberType, type Question } from "./query";
 import { withMeasures, withPages } from "./quickReport";
 import { QuickReportDialog } from "./QuickReportDialog";
 import { shape } from "./shape";
+import { TemplateDialog } from "./TemplateDialog";
+import { AREAS, type Area } from "./templates";
 import { VisualBody } from "./VisualBody";
 import { VisualFrame, type FrameActions } from "./VisualFrame";
 import { VISUAL_ICONS, VisualPane } from "./VisualPane";
@@ -89,11 +93,28 @@ export function ReportView() {
   const [asTables, setAsTables] = useState<string[]>([]);
   const [presenting, setPresenting] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [template, setTemplate] = useState<Area | null>(null);
+  /** The mark that the user opened on another page, and the page of the mark. */
+  const [opened, setOpened] = useState<{ page: string; from: string; text: string; filters: Filter[] } | null>(null);
   /** The user can change the cover before the export starts. */
   const [asking, setAsking] = useState<ExportMode | null>(null);
   const [exporting, setExporting] = useState<ExportMode | null>(null);
 
+  // An alert opens its page with the address.
+  const location = useLocation();
+  const target = new URLSearchParams(location.search).get("page");
+  const [followed, setFollowed] = useState<string | null>(null);
+  if (target && followed !== location.key) {
+    setFollowed(location.key);
+    setPageId(target);
+    setChosen([]);
+    setCross(null);
+    setFocus(null);
+  }
+
   const page = doc.pages.find((p) => p.id === pageId) ?? doc.pages[0];
+  /** The page with the filters of the mark that the user opened. The report does not keep them. */
+  const shown = opened?.page === page.id ? { ...page, filters: [...page.filters, ...opened.filters] } : page;
   const selected = chosen.filter((id) => page.visuals.some((v) => v.id === id));
   const visual = selected.length === 1 ? (page.visuals.find((v) => v.id === selected[0]) ?? null) : null;
   const focused = page.visuals.find((v) => v.id === focus) ?? null;
@@ -103,6 +124,15 @@ export function ReportView() {
     setPageId(id);
     setChosen([]);
     setCross(null);
+    setOpened(null);
+  };
+  /** Opens another page with only the rows of the selected mark. */
+  const openMark = (id: string) => {
+    if (!cross) return;
+    const text = cross.filters.map((f) => `${fieldLabel(f.field)}: ${f.values.map((v) => formatValue(v, f.field.part)).join(", ")}`).join(" · ");
+    const filters = [...(opened?.page === page.id ? opened.filters : []), ...cross.filters];
+    openPage(id);
+    setOpened({ page: id, from: page.id, text, filters });
   };
 
   const makePage = (update: (doc: ReportDoc, id: string) => ReportDoc) => {
@@ -187,11 +217,13 @@ export function ReportView() {
   }
 
   async function copyData(v: Visual) {
-    const question = questionOf(v, filtersOf(doc, page, v, cross));
+    const question = questionOf(v, filtersOf(doc, shown, v, cross));
     if (!question) return;
-    const answer = await fetchAnswer(client, question, { tables, model: model.doc });
+    const ask = (q: Question) => fetchAnswer(client, q, { tables, model: model.doc });
+    const shift = shiftOf(v, question);
+    const [answer, prior] = await Promise.all([ask(question), shift && readPrior(ask, question, shift)]);
     const { groups, values } = question;
-    const rows = shape(answer, v, groups, values).map((row) => row.map((cell, i) => (i < groups.length && groups[i].part ? formatGroup(cell, groups[i].part) : (cell ?? ""))));
+    const rows = shape(answer, v, groups, values, prior).map((row) => row.map((cell, i) => (i < groups.length && groups[i].part ? formatGroup(cell, groups[i].part) : (cell ?? ""))));
     const text = [[...groups, ...values].map(fieldLabel), ...rows].map((row) => row.join("\t")).join("\n");
     await navigator.clipboard.writeText(text);
     notify({ kind: "info", text: `Copied ${rows.length.toLocaleString("en")} rows. Paste them in Excel or in another table.` });
@@ -254,6 +286,15 @@ export function ReportView() {
     event.preventDefault();
   });
 
+  /** Adds the pages and the measures of a quick report or of a template. */
+  const create = (pages: Page[], measures: ModelMeasure[]) => {
+    model.change((d) => withMeasures(d, measures));
+    change((d) => withPages(d, pages));
+    openPage(pages[0].id);
+    setQuickOpen(false);
+    setTemplate(null);
+  };
+
   const endExport = useCallback(() => setExporting(null), []);
 
   if (tables.length === 0) return <EmptyProject projectId={project.id} />;
@@ -280,6 +321,8 @@ export function ReportView() {
   ];
   const go = (view: string) => void navigate(`/projects/${project.id}/${view}`);
   const exportItems = (Object.keys(EXPORTS) as ExportMode[]).map((mode): MenuItem => ({ label: EXPORTS[mode], onSelect: () => setAsking(mode) }));
+
+  const templates = (Object.keys(AREAS) as Area[]).map((area): MenuItem => ({ label: AREAS[area], onSelect: () => setTemplate(area) }));
 
   const tabs: RibbonTab[] = [
     {
@@ -322,6 +365,7 @@ export function ReportView() {
           name: "Insert",
           items: [
             { label: "Quick report", icon: WandSparkles, onClick: () => setQuickOpen(true), hint: "Make pages with charts, filters and goals from your data" },
+            { label: "Templates", icon: LayoutTemplate, menu: templates, hint: "Make the report of an area, for example sales or finance" },
             { label: "New visual", icon: VISUAL_ICONS.column, menu: kinds(VISUAL_KINDS.filter((k) => k !== "text")) },
             { label: "Goal", icon: Target, onClick: () => insert("kpi"), hint: "A KPI compares a value with its goal" },
             { label: "Slicer", icon: ListFilter, onClick: () => insert("slicer") },
@@ -361,6 +405,7 @@ export function ReportView() {
             { label: "Trend", icon: VISUAL_ICONS.line, menu: kinds(["line", "area"]) },
             { label: "Parts", icon: VISUAL_ICONS.pie, menu: kinds(["donut", "pie", "treemap"]) },
             { label: "Distribution", icon: VISUAL_ICONS.histogram, menu: kinds(["histogram", "boxplot", "scatter", "heatmap"]) },
+            { label: "Map", icon: VISUAL_ICONS.map, onClick: () => insert("map"), hint: "Countries, or points with a latitude and a longitude" },
             { label: "Numbers", icon: Hash, menu: kinds(["card", "kpi", "gauge"]) },
             { label: "Tables", icon: VISUAL_ICONS.table, menu: kinds(["table", "matrix"]) },
           ],
@@ -444,11 +489,42 @@ export function ReportView() {
     },
   ];
 
+  const others = doc.pages.filter((p) => p.id !== page.id);
+  const markActions = cross && (
+    <>
+      {others.length > 0 && (
+        <Menu items={others.map((p) => ({ label: p.name, onSelect: () => openMark(p.id) }))}>
+          <button type="button" className="text-accent underline">
+            Open the mark on another page
+          </button>
+        </Menu>
+      )}
+      <button type="button" className="text-accent underline" onClick={() => setCross(null)}>
+        Clear the selected mark
+      </button>
+    </>
+  );
+  const from = opened?.page === page.id ? doc.pages.find((p) => p.id === opened.from) : undefined;
+  const banner = opened?.page === page.id && (
+    <p role="status" className="flex shrink-0 items-center gap-3 border-b border-border bg-accent-soft px-3 py-1 text-xs">
+      <span className="min-w-0 truncate">
+        This page shows only <strong>{opened.text}</strong>
+      </span>
+      {from && (
+        <button type="button" className="shrink-0 text-accent underline" onClick={() => openPage(from.id)}>
+          Back to {from.name}
+        </button>
+      )}
+      <button type="button" className="shrink-0 text-accent underline" onClick={() => setOpened(null)}>
+        Show all the rows
+      </button>
+    </p>
+  );
   const canvas = (
     <Canvas
       key={page.id}
       report={doc}
-      page={page}
+      page={shown}
       zoom={presenting ? "page" : zoom}
       selected={selected}
       onSelect={setChosen}
@@ -465,6 +541,7 @@ export function ReportView() {
   if (presenting) {
     return (
       <div className="fixed inset-0 z-40 flex flex-col bg-bg">
+        {banner}
         {canvas}
         <div className="flex h-9 shrink-0 items-center gap-1 border-t border-border bg-surface px-3 text-xs">
           {doc.pages.map((p) => (
@@ -472,6 +549,7 @@ export function ReportView() {
               {p.name}
             </Button>
           ))}
+          {markActions}
           <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setPresenting(false)}>
             End the presentation (Esc)
           </Button>
@@ -502,6 +580,7 @@ export function ReportView() {
       )}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
+          {banner}
           {focused ? (
             <div className="flex min-h-0 flex-1 flex-col gap-2 bg-surface-raised p-3">
               <Button variant="ghost" size="sm" className="self-start" onClick={() => setFocus(null)}>
@@ -510,7 +589,12 @@ export function ReportView() {
               </Button>
               <div data-visual={focused.id} className="min-h-0 flex-1">
                 <VisualFrame visual={focused}>
-                  <VisualBody visual={focused} filters={filtersOf(doc, page, focused, cross)} asTable={asTables.includes(focused.id)} />
+                  <VisualBody
+                    visual={focused}
+                    filters={filtersOf(doc, shown, focused, cross)}
+                    asTable={asTables.includes(focused.id)}
+                    onDrill={(drill) => change((d) => updateVisuals(d, page.id, [focused.id], (v) => ({ ...v, drill })), `levels ${focused.id}`)}
+                  />
                 </VisualFrame>
               </div>
             </div>
@@ -522,10 +606,18 @@ export function ReportView() {
                   <div className="flex max-w-md flex-col items-center gap-2 text-center">
                     <h2 className="text-lg font-semibold">Build visuals with your data</h2>
                     <p className="text-text-muted">Drag fields from the Data pane to this page, or select a visual in the Visualizations pane.</p>
-                    <Button className="pointer-events-auto mt-2" onClick={() => setQuickOpen(true)}>
-                      <WandSparkles size={16} aria-hidden />
-                      Make a quick report
-                    </Button>
+                    <div className="pointer-events-auto mt-2 flex gap-2">
+                      <Button onClick={() => setQuickOpen(true)}>
+                        <WandSparkles size={16} aria-hidden />
+                        Make a quick report
+                      </Button>
+                      <Menu items={templates}>
+                        <Button variant="secondary">
+                          <LayoutTemplate size={16} aria-hidden />
+                          Use a template
+                        </Button>
+                      </Menu>
+                    </div>
                   </div>
                 </div>
               )}
@@ -553,21 +645,13 @@ export function ReportView() {
           Page {doc.pages.indexOf(page) + 1} of {doc.pages.length}
         </span>
         <span>{page.visuals.length === 1 ? "1 visual" : `${page.visuals.length} visuals`}</span>
-        {cross && (
-          <button type="button" className="text-accent underline" onClick={() => setCross(null)}>
-            Clear the selected mark
-          </button>
-        )}
+        {markActions}
       </StatusBar>
+      {template && <TemplateDialog area={template} onClose={() => setTemplate(null)} onCreate={create} />}
       {quickOpen && (
         <QuickReportDialog
           onClose={() => setQuickOpen(false)}
-          onCreate={(pages, measures) => {
-            model.change((d) => withMeasures(d, measures));
-            change((d) => withPages(d, pages));
-            openPage(pages[0].id);
-            setQuickOpen(false);
-          }}
+          onCreate={create}
         />
       )}
       {asking && (

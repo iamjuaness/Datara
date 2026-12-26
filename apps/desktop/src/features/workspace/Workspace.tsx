@@ -23,6 +23,7 @@ import { ModelView } from "../model/ModelView";
 import { EMPTY_NOTEBOOKS, notebookDocSchema, type NotebookDoc } from "../notebook/doc";
 import { NotebookView } from "../notebook/NotebookView";
 import { useProject, type Project } from "../projects/api";
+import { AlertBell } from "../report/AlertBell";
 import { newId, reportSchema, type ReportDoc } from "../report/doc";
 import { initialReport } from "../report/migrate";
 import { ReportView } from "../report/ReportView";
@@ -362,6 +363,7 @@ function TitleBar({
       <span role="status" className={cn("text-xs", error ? "text-danger-text" : "text-text-muted")}>
         {error ? `Not saved: ${error.message}` : saved ? "Saved" : "Saving…"}
       </span>
+      <AlertBell className={icon} />
       <button
         type="button"
         className={icon}

@@ -4,7 +4,7 @@ Discover what data holds. Open a CSV file, analyze it and make a dashboard with 
 
 Datara is a free, local-first desktop app for data analysis. Its views work like the views of Power BI and Tableau. Stack: Tauri 2, Rust, React, TypeScript.
 
-Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-technical-spec.md` are complete, and also stages 14 and 15 of `docs/specifications/professional-evolution.md`. That document tells which functions are complete, partial or future, and the next stages.
+Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-technical-spec.md` are complete, and also stages 14 to 20 of `docs/specifications/professional-evolution.md`. That document tells which functions are complete, partial or future, and the next stages.
 
 ## Functions
 
@@ -18,6 +18,8 @@ Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-t
 - Get the best correction for each problem, with the reason. Split a column of names, parts or lists with a preview.
 - Connect tables in a model. Write measures with DAX or Excel formulas.
 - Make a quick report with goals, or drag fields to a page. Export HTML, PDF, PowerPoint or images.
+- Start from a template for sales, finance, marketing, operations or people. Datara finds the columns and makes the measures and the charts.
+- Compare with the year before, open the levels of a chart, show countries or points on an offline map, and get an alert when a value crosses a limit.
 - Ask a question, and get the statistics method, the size of the effect and its limits. Datara also makes forecasts, simulations and A/B tests.
 - Write Python and SQL in a notebook with all the tables of the project. Save a result as a table, and open or export Jupyter files.
 - Let Datara recommend what to predict, compare the models and tell you if you can use the best one. It also finds segments and unusual rows.

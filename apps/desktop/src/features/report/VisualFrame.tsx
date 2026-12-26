@@ -29,7 +29,7 @@ const PLACES: Record<Handle, string> = {
   w: "top-1/2 -left-1 -translate-y-1/2 cursor-ew-resize",
 };
 
-const CHARTS = ["column", "bar", "line", "area", "combo", "pie", "donut", "treemap", "funnel", "scatter", "histogram", "boxplot", "heatmap"];
+const CHARTS = ["column", "bar", "line", "area", "combo", "pie", "donut", "treemap", "funnel", "scatter", "histogram", "boxplot", "heatmap", "map"];
 
 /** The box of a visual on the page: title, menu and the handles that change the size. */
 export function VisualFrame({

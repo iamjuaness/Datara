@@ -1,3 +1,4 @@
+import { before, type Prior } from "./compare";
 import type { Field, Filter, Visual } from "./doc";
 import { compareCells, isDateType, isNumberType, type Answer, type Cell } from "./query";
 
@@ -16,8 +17,17 @@ function keepTop(rows: Rows, at: number, value: number, count: number): Rows {
   return rows.filter((row) => kept.has(row[at]));
 }
 
+type YearCalc = "yearChange" | "yearGrowth";
+const isYearCalc = (calc: Field["calc"]): calc is YearCalc => calc === "yearChange" || calc === "yearGrowth";
+
+/** The change of a value. Without a value before, there is no change. */
+function changeOf(now: Cell | undefined, then: Cell | undefined, share: boolean): number | null {
+  if (typeof now !== "number" || typeof then !== "number" || (share && then === 0)) return null;
+  return share ? (now - then) / Math.abs(then) : now - then;
+}
+
 /** Changes the values of a column to a share, a running total, a change or a rank. */
-export function calculate(rows: Rows, value: number, calc: NonNullable<Field["calc"]>, series: number | null): Rows {
+export function calculate(rows: Rows, value: number, calc: Exclude<NonNullable<Field["calc"]>, YearCalc>, series: number | null): Rows {
   const bySeries = new Map<Cell, Rows>();
   for (const row of rows) {
     const key = series === null ? null : row[series];
@@ -30,13 +40,13 @@ export function calculate(rows: Rows, value: number, calc: NonNullable<Field["ca
     let running = 0;
     const sorted = list.map((r) => number(r) ?? -Infinity).sort((a, b) => b - a);
     list.forEach((row, i) => {
-      const [now, before] = [number(row), number(list[i - 1])];
+      const [now, last] = [number(row), number(list[i - 1])];
       running += now ?? 0;
       const answer = {
         percent: () => (now === null || total === 0 ? null : now / total),
         running: () => running,
-        change: () => (now === null || before === null ? null : now - before),
-        growth: () => (now === null || !before ? null : (now - before) / Math.abs(before)),
+        change: () => changeOf(now, last, false),
+        growth: () => changeOf(now, last, true),
         rank: () => (now === null ? null : sorted.indexOf(now) + 1),
       }[calc]();
       result.set(row, answer);
@@ -47,9 +57,9 @@ export function calculate(rows: Rows, value: number, calc: NonNullable<Field["ca
 
 /**
  * Puts the rows of a visual in order, keeps the largest groups and does the quick calculations.
- * The groups are the first `groups.length` cells of a row.
+ * The groups are the first `groups.length` cells of a row. `prior` has the values of the year before.
  */
-export function shape(answer: Answer, visual: Visual, groups: Field[], values: Field[]): Rows {
+export function shape(answer: Answer, visual: Visual, groups: Field[], values: Field[], prior?: Prior | null): Rows {
   const first = groups.length;
   let rows = answer.rows;
   for (const filter of visual.filters.filter((f): f is Filter => f.mode === "top")) {
@@ -74,7 +84,10 @@ export function shape(answer: Answer, visual: Visual, groups: Field[], values: F
     });
   }
   values.forEach((field, i) => {
-    if (field.calc) rows = calculate(rows, first + i, field.calc, first > 1 ? 1 : null);
+    const { calc } = field;
+    if (isYearCalc(calc)) {
+      rows = rows.map((row) => row.with(first + i, changeOf(row[first + i], before(prior, row.slice(0, first))?.[i], calc === "yearGrowth")));
+    } else if (calc) rows = calculate(rows, first + i, calc, first > 1 ? 1 : null);
   });
   return rows;
 }

@@ -81,6 +81,18 @@ describe("compile", () => {
     });
   });
 
+  it("reads the column of a table and not a measure of a table without a relationship with the same name", () => {
+    const measures = [...doc.measures, { name: "Sales", formula: "SUM('Goals'[goal])", dataset: "g" }, { name: "Twice", formula: "SUM([sales]) * 2", dataset: "o" }];
+    const value: Field = { dataset: "o", column: "Twice", measure: true };
+    const [query] = compile({ groups: [], values: [value], filters: [] }, { ...model, model: { ...doc, measures } });
+    expect(query.steps[0]).toMatchObject({ op: "aggregate", measures: [{ name: "Twice" }] });
+    // A related table can have the measure, and the engine reads the right one from its place in the formula.
+    const total = { name: "Region", formula: "COUNTROWS()", dataset: "c" };
+    const each: Field = { dataset: "c", column: "Each", measure: true };
+    const [related] = compile({ groups: [], values: [each], filters: [] }, { ...model, model: { ...doc, measures: [total, { name: "Each", formula: "DISTINCTCOUNT([region]) / [Region]", dataset: "c" }] } });
+    expect(related.steps[0]).toMatchObject({ op: "aggregate", measures: [{ name: "Each" }, { name: "Region" }] });
+  });
+
   it("makes one query for each table with values and merges the rows by group", () => {
     const question = {
       groups: [region],

@@ -4,5 +4,5 @@ export { Dialog, DialogClose, DialogContent, DialogTrigger, type DialogContentPr
 export { TextField, type TextFieldProps } from "./TextField";
 export { cn } from "./cn";
 export { Menu, type MenuItem } from "./Menu";
-export { Popover } from "./Popover";
+export { Popover, PopoverClose } from "./Popover";
 export { Select } from "./Select";

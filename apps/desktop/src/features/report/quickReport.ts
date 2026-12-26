@@ -116,7 +116,7 @@ export function shareMeasure(value: Value, facts: TableFacts, dataset: string): 
 }
 
 /** A name that no column and no other measure has. An equal measure keeps its name. */
-function freeName(name: string, formula: string, table: Table, model: ModelDoc): string {
+export function freeName(name: string, formula: string, table: Table, model: ModelDoc): string {
   const used = (text: string) =>
     model.measures.some((m) => m.name.toLowerCase() === text.toLowerCase() && !(m.formula === formula && m.dataset === table.id)) || table.columns.some((c) => c.name.toLowerCase() === text.toLowerCase());
   let result = name;
@@ -242,9 +242,15 @@ export function quickReport({ table, value, date, groups, goal, lowerIsBetter }:
   return { pages, measures: [...share, goalMeasure, progressMeasure] };
 }
 
-/** Adds pages to a report. The first pages replace the empty page. */
+/** Adds pages to a report. The first pages replace the empty page. A page with the name of another page gets a number. */
 export function withPages(doc: ReportDoc, pages: Page[]): ReportDoc {
-  return { ...doc, pages: doc.pages.every((p) => p.visuals.length === 0) ? pages : [...doc.pages, ...pages] };
+  const result = doc.pages.every((p) => p.visuals.length === 0) ? [] : [...doc.pages];
+  for (const page of pages) {
+    let name = page.name;
+    for (let n = 2; result.some((p) => p.name === name); n++) name = `${page.name} ${n}`;
+    result.push({ ...page, name });
+  }
+  return { ...doc, pages: result };
 }
 
 /** Adds measures to the model. A measure with the same name changes. */

@@ -14,8 +14,10 @@ export function listFilter(field: Field, values: (string | null)[]): Filter {
 /** The cross filter of a mark. The same mark again removes the filter. */
 export function crossOf(current: Cross | null, visual: Visual, cells: Cell[]): Cross | null {
   if (current?.visual === visual.id && JSON.stringify(current.cells) === JSON.stringify(cells)) return null;
-  const groups = questionOf(visual, [])?.groups ?? [];
-  const filters = cells.flatMap((cell, i) => (groups[i] ? [listFilter(groups[i], [cell === null ? null : String(cell)])] : []));
+  const question = questionOf(visual, []);
+  const groups = question?.groups ?? [];
+  // A mark of an open level is a part of the marks above it.
+  const filters = [...(question?.filters ?? []), ...cells.flatMap((cell, i) => (groups[i] ? [listFilter(groups[i], [cell === null ? null : String(cell)])] : []))];
   return filters.length > 0 ? { visual: visual.id, cells, filters } : null;
 }
 
