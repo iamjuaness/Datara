@@ -22,7 +22,7 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 19. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 20. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ El estado se comprobó con el código al terminar la Etapa 19. **Hecho** tiene p
 | C. Estadística | Grupos y pares con medias o rangos, correlación de Pearson, Spearman y Kendall, chi-cuadrado y Fisher, regresión lineal y logística, componentes principales, A/B, supervivencia, simulación, pronóstico, segmentos, filas raras, tamaño de efecto, supuestos y límites | — | Inferencia causal sin experimento |
 | D. Machine learning | Comparación automática, validación cruzada, búsqueda de ajustes, matriz de confusión, curvas ROC y PR, límite según el costo, importancia, explicación de cada predicción, aviso de sobreajuste y de fuga de datos, comprobación con datos posteriores | — | Paso de limpieza dentro del modelo, series con muchos grupos |
 | E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel, notebook de Python y SQL con variables, paquetes propios, archivos de Jupyter | Registro de experimentos: solo de los modelos | R |
-| F. BI | Páginas, 21 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica | Comparación de periodos con fórmulas | Jerarquías, drill-down, mapas, plantillas, alertas |
+| F. BI | Páginas, 22 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica con subtotales, jerarquías, marca que abre otra página, comparación con el año anterior, mapa sin conexión, alertas, plantillas de cinco áreas | Alertas: solo con el proyecto abierto | Mapas de estados y ciudades con su forma, tooltips propios |
 | G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
 | H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
 | I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
@@ -368,7 +368,7 @@ Datara está lista para trabajar cuando una persona completa estos escenarios si
 | --- | --- | --- |
 | Análisis de ventas | Importar, limpiar, analizar y entregar un informe | 16 |
 | Análisis financiero | Rentabilidad, tendencias, presupuesto y proyección | 20 |
-| Análisis de clientes | Segmentos, retención y patrones | 20 |
+| Análisis de clientes | Segmentos (Machine learning), retención (supervivencia) y patrones (plantilla de ventas) | 20 |
 | Análisis empresarial | Base SQL, dashboard y actualización | 14 |
 | Investigación estadística | Hipótesis, prueba y documento | 18 |
 | Ciencia de datos | Entrenar, evaluar y predecir | 19 |

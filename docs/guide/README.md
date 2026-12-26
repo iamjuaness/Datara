@@ -18,6 +18,7 @@ The report has three pages:
 - **Details**: a matrix, a table and the distribution of the values.
 
 To change a visual, select it. Then drag fields to the wells of the **Visualizations** pane.
+For sales, finance, marketing, operations or people, a template gives more. Read [Start from a template](#start-from-a-template).
 To share the report, select **Home > Export**. Read [Give the report to another person](#give-the-report-to-another-person).
 
 ## Follow the guide
@@ -113,6 +114,60 @@ The **Data** pane of the report shows a description when you keep the pointer on
 
 **Caution:** your file and the earlier versions of the table keep the original values. Do not give the project folder to another person.
 
+## Start from a template
+
+A template makes the report of an area: the measures, two pages of charts, and the filters.
+
+1. In the **Report** view, select **Home > Templates**. Then select the area.
+2. Select the table with the rows, for example one row for each order.
+3. Read the column that Datara selected for each datum. Datara finds it by its name, in English or in Spanish.
+4. Correct the columns that are wrong. Select **Not in this table** for a datum that you do not have.
+5. Select **Make the report**.
+
+| Area | The table needs | More columns give more charts |
+| --- | --- | --- |
+| Sales | An amount | Date, order, customer, category, product, country, units, cost or profit |
+| Finance | An income, an expense, or an amount with its type or its sign | Date, account, department, budget |
+| Marketing | Two of these: cost, impressions, clicks, conversions | Date, channel, campaign, revenue, audience |
+| Operations | Units, a date or a time | Defects, promised date, finished date, line, status, place |
+| People | A department, a job, a salary or a date | Employee number, who left, age, satisfaction, gender |
+
+Datara makes no chart for a datum that the table does not have.
+The pages and the measures are normal. You can change or remove each one.
+
+## Compare with the year before
+
+- **KPI**: open **Format > Comparison**. Select the period before, or the same period of the year before.
+- **Column, bar, line and area**: put a date on the axis. Then select **Compare with the year before** in **Format**.
+- **Table**: open the menu of a value, then select **Show value as > Percent change from the year before**.
+
+If the last period is not complete, Datara compares the same days and tells you. A period without data before it has no change.
+The filters on the date move with the comparison. If you select 2024, the comparison reads 2023.
+
+## Go from the total to the detail
+
+- **Levels of a chart**: put two to five fields on the axis, for example year, quarter and month. Double-click a mark to open it, or use the menu above the chart. The names above the chart take you back.
+- **Levels of a date**: open the menu of a date on the axis, then select **Levels: year, quarter, month, day**.
+- **Matrix**: put two or more fields in the rows. Each group has a subtotal, and you can close it. A subtotal reads the data again, so it is also correct for a ratio.
+- **Another page**: select a mark. At the bottom of the window, select **Open the mark on another page**. The page shows only the rows of that mark. Select **Back** to return.
+
+## Show the data on a map
+
+The map works without a connection.
+
+- **Countries**: drag a column of countries to **Country**, and a number to **Values**. Datara knows the names in English, Spanish, Portuguese, French, German and Italian, and the ISO codes.
+- **Points**: drag the columns to **Latitude** and **Longitude**. Use points for cities, stores or states.
+
+The map names the places that it does not know. To correct a name, use **Replace values** in the **Data** view.
+
+## Get a warning
+
+1. Select a card, a KPI or a gauge.
+2. Open **Format > Alert**. Select **Above a limit** or **Below a limit**, then type the limit.
+
+The bell at the top of the window shows the active alerts in all the views. When new data cross a limit, Datara shows a notice.
+Select an alert to open its page. Datara checks the alerts only while the project is open.
+
 ## Give the report to another person
 
 1. In the **Report** view, select **Export**. Then select the type of file.
@@ -192,6 +247,12 @@ The check finds wrong numbers. It does not find a wrong interpretation, so read 
 | Wells **X axis**, **Y axis**, **Legend** | The same wells | Columns, Rows, Color |
 | **Slicer** | Slicer | Filter card |
 | **Goal** | KPI | Reference line |
+| **Templates** | Template app | Accelerator |
+| Levels of the axis | Drill down | Hierarchy |
+| **Open the mark on another page** | Drill through | Action that goes to a sheet |
+| **Compare with the year before** | `SAMEPERIODLASTYEAR` | Year over Year Growth |
+| **Alert** | Data alert | Data-driven alert |
+| **Map** | Filled map, Map | Map |
 | Measure | Measure (DAX) | Aggregate calculated field |
 | Formula column | Calculated column | Row-level calculated field |
 | Click on a mark | Cross-filter | Filter action |
@@ -230,6 +291,7 @@ Datara counts each row of `Goals` one time, although many sales use it.
 A goal with no sales is not in this measure. To see all the goals, put `SUM(Goals[Goal])` in its own measure.
 
 Datara does not have the time intelligence functions of DAX, for example `TOTALYTD`, and does not have `USERELATIONSHIP`.
+To compare with the year before, use the [options of the visual](#compare-with-the-year-before). For a total that grows, use **Show value as > Running total**.
 
 ## Analyze without a formula
 
