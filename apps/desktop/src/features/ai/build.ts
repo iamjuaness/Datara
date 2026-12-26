@@ -17,7 +17,7 @@ import { compareCells } from "../report/query";
 import { isOrdered, shape } from "../report/shape";
 import { requestConclusions, requestPlan, type AiPlan, type Provider } from "./api";
 import { checkPlan, errorsOf, type CheckedPlan, type Engine, type Project } from "./plan";
-import { hasNumber, resultsText, unverified, type ChartResult, type Evidence } from "./verify";
+import { hasNumber, resultsText, unverified, withTitles, type ChartResult, type Evidence } from "./verify";
 
 /** A request that the user can stop. */
 export type Ask = { provider: Provider; model: string; goal: string };
@@ -206,13 +206,14 @@ export const newWork = (): AiWork => ({ phase: null, error: null, project: null,
 export async function conclusionsOf<E extends Evidence>(ask: Ask, results: E[], intro = ""): Promise<{ conclusions: Conclusion<E>[]; nextSteps: string[] }> {
   const { findings, next_steps } = await requestConclusions({ ...ask, results: intro + resultsText(results) });
   return {
-    conclusions: findings.map(({ title, text, chart }) => {
-      const source = results.find((r) => r.chart === chart);
+    conclusions: findings.map((finding) => {
+      const [title, text] = [finding.title, finding.text].map((t) => withTitles(t, results));
+      const source = results.find((r) => r.chart === finding.chart);
       const missing = unverified(`${title}\n${text}`, results, source);
-      const problem = missing.length > 0 ? `Not found: ${missing.join(", ")}` : hasNumber(text) ? null : "It has no number to check.";
+      const problem = missing.length > 0 ? `Not found: ${missing.join(", ")}` : hasNumber(withTitles(finding.text, results, () => "")) ? null : "It has no number to check.";
       return { title, text, source: source ?? null, problem };
     }),
-    nextSteps: next_steps.filter((s) => unverified(s, results).length === 0),
+    nextSteps: next_steps.map((s) => withTitles(s, results)).filter((s) => unverified(s, results).length === 0),
   };
 }
 

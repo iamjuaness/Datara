@@ -28,6 +28,13 @@ export function resultsText(results: Evidence[]): string {
     .join("\n\n");
 }
 
+/** Puts the title in the place of "Chart 2". The user does not see the numbers of the charts, and they are not values to check. */
+export const withTitles = (text: string, results: Evidence[], name = (r: Evidence) => `“${r.title.replace(/\.$/, "")}”`) =>
+  text.replace(/\b(?:chart|gr[áa]fic[oa])\s+(\d+)\b/gi, (reference, chart) => {
+    const result = results.find((r) => r.chart === Number(chart));
+    return result ? name(result) : reference;
+  });
+
 /** A number with its separators, and a percent sign or a word for a scale. */
 const NUMBER = /\d(?:[\d.,\u00a0\u202f]*\d)?/g;
 const SCALE = /^\s*(%|mil millones|millones|millón|million|millions|mill\.?|mil|thousand|billion|k\b|m\b|b\b)/i;

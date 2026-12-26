@@ -99,6 +99,6 @@ Write three to five findings that answer the goal, the most important first. Wri
 - Say what the number means for the goal. Do not only repeat the chart.
 - Do not say that one thing causes another. The data show only that they occur together.
 - If the results do not answer a part of the goal, say it.
-- `chart` is the number of the chart that shows the finding.
+- `chart` is the number of the chart that shows the finding. Do not write this number in the text, because the user sees only the titles.
 
 Then write one to three next steps: a decision, or something to check. Do not write numbers in them.";

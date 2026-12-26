@@ -109,6 +109,7 @@ describe("the verdict of a hypothesis", () => {
     const answered = [{ idea, analysis: result, verdict: verdictOf(result, 0.012) }];
     const [evidence] = evidenceOf(answered, new Set(["t other"]), "t");
     expect(evidence.rows).toEqual([["Café", 3], ["Té", 4]]);
+    expect(evidence.facts[0]).toBe("Relation found. p = 0.012 < 0.05: the means of Café and Té are different.");
     // A number of the conclusion is correct, and an invented number is not.
     expect(unverified("The means are different (p = 0.012), by 2.1.", [evidence], evidence)).toEqual([]);
     expect(unverified("Café costs 35% more.", [evidence], evidence)).toEqual(["35%"]);

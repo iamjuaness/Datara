@@ -177,13 +177,17 @@ export type Answered = { idea: Idea; analysis: Analysis; verdict: Verdict };
 export function evidenceOf(answered: Answered[], personal: Set<string>, datasetId: string): Evidence[] {
   return answered
     .filter(({ idea }) => idea.check.kind === "test" && !idea.check.columns.some((c) => personal.has(`${datasetId} ${c}`)))
-    .map(({ idea, analysis, verdict }, i) => ({
-      chart: i + 1,
-      title: idea.hypothesis,
-      columns: analysis.result.table?.columns ?? [],
-      rows: (analysis.result.table?.rows ?? []).map((row) => row.map((cell) => (cell.trim() === "" || Number.isNaN(Number(cell)) ? plain(cell) : Number(cell)))),
-      facts: [`${verdict.label}. ${verdict.text}`.trim(), ...findingText(analysis).split("\n")],
-    }));
+    .map(({ idea, analysis, verdict }, i) => {
+      const [conclusion, ...rest] = findingText(analysis).split("\n");
+      return {
+        chart: i + 1,
+        title: idea.hypothesis,
+        columns: analysis.result.table?.columns ?? [],
+        rows: (analysis.result.table?.rows ?? []).map((row) => row.map((cell) => (cell.trim() === "" || Number.isNaN(Number(cell)) ? plain(cell) : Number(cell)))),
+        // The screen shows the first fact as the source of a text, so it has the direction of the relation.
+        facts: [`${verdict.label}. ${conclusion}`, ...(verdict.text ? [verdict.text] : []), ...rest],
+      };
+    });
 }
 
 /** The note of the report with all the hypotheses. The ones without a relation are results too. */
