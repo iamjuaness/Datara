@@ -236,9 +236,48 @@ Datara does not have the time intelligence functions of DAX, for example `TOTALY
 Open **Analyze** and select a table.
 
 - **Profile and quality** shows the blanks, the duplicates and the outliers of each column.
-- **Statistics** finds patterns, makes a forecast and runs tests. The first run downloads Python and its packages.
+- **Statistics** answers a question about the table, and tells the method and its limits. The first run downloads Python and its packages.
 - **Machine learning** recommends what to predict, compares the models and tells you if you can use the best one.
 - **Add to report** puts a result on the page **Findings**.
+
+### Statistics
+
+You do not need to know the names of the tests. You select a question, and Datara selects the method.
+
+1. Open **Analyze > Statistics**.
+2. Select a **Question**, for example **Is a number different between groups?**
+3. Check the columns. Datara suggests the ones that fit the question.
+4. Write what you expect. This step is optional, but it helps you to be honest with the result.
+5. Select **Get the answer**.
+
+| Question | Example |
+| -------- | ------- |
+| What patterns does a measure have? | The groups and the months that explain the sales |
+| Is a number different between groups? | The price in each city |
+| Did a number change? | The weight before and after a treatment |
+| Which variant of an experiment is better? | The sales with the old page and with the new page |
+| Are two categories related? | The plan and the city of each client |
+| Do two numbers go up together? | The price and the quantity |
+| What changes a number? | The effect of the size and the city on the price |
+| What changes a yes or no? | The clients that leave |
+| What are the next values? | The sales of the next 12 months |
+| What is the chance to get to a target? | The chance to sell 50,000 in the next 3 months |
+| How long until something happens? | The months until a client leaves |
+
+Read the result in this order:
+
+1. The first line is the answer.
+2. The next line is the **effect**: how large the difference is, with its 95% interval. With many rows, a very small difference can have a small p-value. The effect tells you if the difference is important.
+3. A yellow line is a caution, for example a group with few rows.
+4. **Method, assumptions and limits** tells why Datara used the method, and what you must check.
+
+A difference between groups is not a cause. Only an experiment with random variants shows a cause.
+
+If you make many tests, some of them find a difference by chance. Datara corrects the p-values and tells you when a result is not sufficient.
+
+For an experiment, open **Plan an experiment** before you start. It gives the number of rows that each variant needs.
+
+**Add to report** puts the answer, the effect, the method, the cautions and the main limit on the page **Findings**.
 
 ### Machine learning
 

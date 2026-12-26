@@ -22,13 +22,13 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 17. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 18. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
 | A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas | REST, Google Sheets, BigQuery, Snowflake |
 | B. Automatización | Receta que se repite en cada refresco, orden de dependencias, reintentos, registro por tabla, cambios de columnas, exportación CSV, XLSX y Parquet | Programación: solo con Datara abierto | Avisos por correo, refresco con Datara cerrado |
-| C. Estadística | t-test, ANOVA, chi-cuadrado, normalidad, regresión lineal, pronóstico, segmentos, filas raras | Correlación de Pearson, tamaños de efecto | Pruebas no paramétricas, Spearman, Kendall, logística, A/B, supervivencia, causal, Monte Carlo, PCA |
+| C. Estadística | Grupos y pares con medias o rangos, correlación de Pearson, Spearman y Kendall, chi-cuadrado y Fisher, regresión lineal y logística, A/B, supervivencia, simulación, pronóstico, segmentos, filas raras, tamaño de efecto, supuestos y límites | — | Inferencia causal sin experimento, PCA |
 | D. Machine learning | Comparación automática, validación cruzada, matriz de confusión, importancia, predicción | Aviso de fuga de datos, modelos guardados | Curvas ROC y PR, ajustes de cada algoritmo, SHAP, versiones, drift |
 | E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel, notebook de Python y SQL con variables, paquetes propios, archivos de Jupyter | — | Registro de experimentos, R |
 | F. BI | Páginas, 21 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica | Comparación de periodos con fórmulas | Jerarquías, drill-down, mapas, plantillas, alertas |
@@ -226,7 +226,8 @@ Objetivo: responder una pregunta con un método que otra persona puede revisar y
 - Comparaciones por pares después de una prueba con más de dos grupos.
 - Una calculadora del número de filas que necesita un experimento A/B.
 - Un aviso cuando el usuario hace muchas pruebas, con la corrección de Holm.
-- Gráficos: grupos, supervivencia y simulación.
+- Gráficos: grupos, relación, supervivencia y simulación.
+- Una simulación repite el mismo pronóstico desde fechas anteriores. Si el error real es mayor, el rango es más ancho.
 
 **Métodos**
 
