@@ -166,7 +166,8 @@ def close(kind: str, connection) -> None:
 def explain(kind: str, error: Exception, password: str | None) -> DatabaseError:
     """The message of the driver in one line, with the next step for a frequent cause."""
     message = " ".join(str(a) for a in error.args if a) or type(error).__name__
-    message = " ".join(message.split())[:400]
+    # The driver then tells again about each address of the server.
+    message = " ".join(message.split()).split(" Multiple connection attempts failed")[0][:400]
     if password:
         message = message.replace(password, "***")
     if re.search(r"certificate|\bssl\b|\btls\b|encrypt", message, re.IGNORECASE):
@@ -312,6 +313,14 @@ def write(parts: Parts, output: str) -> None:
             writer.write_table(table.cast(schema, safe=False))
 
 
+def plain(table):
+    """The same table with ordinary text. Datara writes `string_view`, and some functions of Arrow do not read it."""
+    import pyarrow as pa
+
+    views = (pa.string_view(), pa.large_string())
+    return table.cast(pa.schema([(f.name, pa.string() if f.type in views else f.type) for f in table.schema]))
+
+
 def last_value(path: str, sync: dict[str, Any]) -> Any:
     """The highest value of the column that shows the new rows. `None` if a complete read is necessary."""
     import pyarrow.compute as pc
@@ -319,7 +328,7 @@ def last_value(path: str, sync: dict[str, Any]) -> Any:
 
     if sync["column"] not in pq.read_schema(path).names:
         return None
-    return pc.max(pq.read_table(path, columns=[sync["column"]])[sync["column"]]).as_py()
+    return pc.max(plain(pq.read_table(path, columns=[sync["column"]]))[sync["column"]]).as_py()
 
 
 def with_previous(path: str, sync: dict[str, Any], last: Any, new: Parts, folder: str) -> Parts | None:
@@ -333,15 +342,15 @@ def with_previous(path: str, sync: dict[str, Any], last: Any, new: Parts, folder
         return None
     key, changed = sync.get("key"), None
     if key:
-        changed = pa.concat_arrays([c for t in new.tables() for c in t[key].cast(file.schema_arrow.field(key).type).chunks])
-        known = file.read(columns=[key])[key]
+        known = plain(file.read(columns=[key]))[key]
+        changed = pa.concat_arrays([c for t in new.tables() for c in t[key].cast(known.type).chunks])
         for keys in (known, changed):
             if keys.null_count or pc.count_distinct(keys).as_py() != len(keys):
                 raise DatabaseError(f"The column `{key}` has blank or repeated values, so it cannot identify a row. Select another key.")
     merged = Parts(os.path.join(folder, "merged"))
     os.makedirs(merged.folder, exist_ok=True)
     for batch in file.iter_batches(BATCH_ROWS * 5):
-        table = pa.Table.from_batches([batch])
+        table = plain(pa.Table.from_batches([batch]))
         if key:
             keep = pc.invert(pc.is_in(table[key], value_set=changed))
         else:

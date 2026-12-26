@@ -11,6 +11,7 @@ import sqlite3
 from decimal import Decimal
 
 import pyarrow as pa
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -99,10 +100,18 @@ def test_a_preview_reads_only_some_rows_and_an_empty_result_has_columns(shop, tm
     assert pq.read_table(output).column_names == ["id", "city", "total", "updated"]
 
 
+def saved_by_datara(path):
+    """The app saves each read again, and Polars writes the texts as `string_view`."""
+    table = pq.read_table(path)
+    types = [(f.name, pa.string_view() if f.type == pa.string() else f.type) for f in table.schema]
+    pq.write_table(table.cast(pa.schema(types)), path)
+
+
 @pytest.mark.parametrize("sync", [{"column": "updated", "key": "id"}, {"column": "updated", "key": None}])
 def test_an_incremental_read_gives_the_rows_of_a_complete_read(shop, tmp_path, sync):
     query = "SELECT * FROM orders WHERE city <> '%d' OR city IS NULL"
     _, first = read(tmp_path, "a", query, sync=sync)
+    saved_by_datara(first)
     with sqlite3.connect(shop) as db:
         # A new row with the last value, a newer row, and a changed row if the key can find it.
         db.execute("INSERT INTO orders VALUES (50, 'new', 1, 4), (51, 'new', 2, 9)")
@@ -118,6 +127,7 @@ def test_an_incremental_read_gives_the_rows_of_a_complete_read(shop, tmp_path, s
 def test_a_changed_source_gives_a_complete_read_and_a_bad_key_is_refused(shop, tmp_path):
     sync = {"column": "updated", "key": "id"}
     _, first = read(tmp_path, "a", "SELECT * FROM orders", sync=sync)
+    saved_by_datara(first)
     response, second = read(tmp_path, "b", "SELECT id, updated FROM orders", first, sync=sync)
     assert response["result"] == {"read": 50, "rows": 50}
     assert pq.read_table(second).column_names == ["id", "updated"]

@@ -22,17 +22,17 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código de la versión `27505ff` (Etapa 13). **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 14. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
-| A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins | Refresco manual que lee todo el origen | Bases SQL de red, REST, Google Sheets, BigQuery, Snowflake, carga incremental, credenciales |
+| A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas | REST, Google Sheets, BigQuery, Snowflake |
 | B. Automatización | Receta que se repite en cada refresco, exportación CSV, XLSX y Parquet | Registro de trabajos, tablas derivadas | Programación, reintentos, orden de dependencias, control de esquemas |
 | C. Estadística | t-test, ANOVA, chi-cuadrado, normalidad, regresión lineal, pronóstico, segmentos, filas raras | Correlación de Pearson, tamaños de efecto | Pruebas no paramétricas, Spearman, Kendall, logística, A/B, supervivencia, causal, Monte Carlo, PCA |
 | D. Machine learning | Comparación automática, validación cruzada, matriz de confusión, importancia, predicción | Aviso de fuga de datos, modelos guardados | Curvas ROC y PR, ajustes de cada algoritmo, SHAP, versiones, drift |
 | E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel | — | Notebook de Python, explorador de variables, registro de experimentos |
 | F. BI | Páginas, 21 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica | Comparación de periodos con fórmulas | Jerarquías, drill-down, mapas, plantillas, alertas |
-| G. Calidad y gobierno | Perfil, problemas con corrección, versiones, pasos con filas | Linaje de cada tabla en el paso Check | Reglas de calidad, catálogo, diccionario, datos sensibles, enmascaramiento |
+| G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas | Linaje de cada tabla en el paso Check | Catálogo, diccionario, datos sensibles, enmascaramiento |
 | H. Entregables | HTML sin conexión, imágenes PNG, hallazgos en texto | PDF con la impresión del navegador | Informe con portada y metodología, PowerPoint, plantillas de empresa |
 | I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
 | J. Empresa | Proyectos separados, registro de decisiones, hashes y SBOM | — | Copia y exportación de un proyecto, actualización firmada, permisos |
@@ -58,6 +58,8 @@ Cada etapa es un pull request con pruebas, documentación y una página de acept
 Los siete espacios de trabajo de la visión no son siete aplicaciones. Son las vistas actuales, que crecen con cada etapa: Data, SQL, Analyze, Notebook, Report, Flows y Deliver.
 
 ## 4. Etapa 14 — Bases de datos y reglas de calidad
+
+Estado: terminada (2026-12-25). La prueba de cada criterio está en `docs/development/stage-14-acceptance.md`.
 
 Objetivo: una persona se conecta a la base de su empresa, trae solo lo que necesita y sabe si los datos son correctos.
 

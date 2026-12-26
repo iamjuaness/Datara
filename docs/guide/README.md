@@ -73,9 +73,9 @@ Ask the owner of the database for a user that can only read.
 
 | On each refresh | Use it for |
 | --- | --- |
-| Read all the rows again | A small table, or a table where rows disappear |
-| Add the new rows | A table that only gets new rows, for example a log |
-| Add the new rows and replace the changed rows | A large table with a date of the last change and an identifier |
+| Read all the rows | A small table, or a table where rows disappear |
+| Read the new rows | A table that only gets new rows, for example a log |
+| Read the new and changed rows | A large table with a date of the last change and an identifier |
 
 Datara does not see the rows that the server deleted. To remove them, open the menu of the table and select **Refresh all the rows**.
 

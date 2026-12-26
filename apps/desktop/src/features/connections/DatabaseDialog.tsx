@@ -245,9 +245,9 @@ function DeleteConnection({ connection, onDone }: { connection: Connection; onDo
 }
 
 const UPDATES = {
-  all: "Read all the rows again",
-  new: "Add the new rows",
-  changed: "Add the new rows and replace the changed rows",
+  all: "Read all the rows",
+  new: "Read the new rows",
+  changed: "Read the new and changed rows",
 };
 
 function QueryForm({ projectId, connection, onDone }: { projectId: string; connection: Connection; onDone: () => void }) {
