@@ -4,6 +4,7 @@ import { z } from "zod";
 import { invokeCommand } from "../../lib/ipc";
 import { datasetQuery, datasetsQuery, type Step } from "../datasets/api";
 import { completed, jobSchema } from "../jobs/api";
+import { loggedSchema } from "../models/logged";
 import { outputSchema, type Output } from "./doc";
 
 // Keep in sync with crates/domain/src/notebook.rs.
@@ -18,6 +19,8 @@ const resultSchema = z.object({
   milliseconds: z.number(),
   variables: z.array(variableSchema),
   saved: z.array(savedSchema),
+  /** The results of `log_model`. */
+  logged: z.array(loggedSchema).default([]),
 });
 
 const stateSchema = z.object({ started: z.boolean(), running: z.boolean(), variables: z.array(variableSchema), folder: z.string() });

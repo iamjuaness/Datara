@@ -10,6 +10,7 @@ import { useCheckModel, useDeleteModel, useModels, usePredict, useTrainModel, ty
 import { Experiments } from "./Experiments";
 import { algorithmsOf, featuresOf, goalsOf, hasTarget, metricsOf, PACKAGES, type ModelTask } from "./goals";
 import { ModelItem } from "./ModelItem";
+import { NotebookResults } from "./NotebookResults";
 
 const TASKS: Record<ModelTask, string> = {
   regression: "Predict a number",
@@ -222,6 +223,8 @@ export function ModelsCard({
         </form>
 
         <Experiments models={models} disabled={running} onAgain={(m) => start(() => train.mutate({ datasetId: m.dataset_id, versionId: null, steps: m.steps, name: m.name, spec: m.spec }))} />
+
+        <NotebookResults projectId={projectId} />
 
         {models.length > 0 && (
           <ul aria-label="Models" className="flex flex-col gap-3">

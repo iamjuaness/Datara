@@ -9,6 +9,7 @@ import { pythonText, sourceOf, type Cell, type Notebook, type Output, type Run }
  */
 function setup(notebook: Notebook, tables: string[]): string {
   const hasSql = notebook.cells.some((c) => c.kind === "sql");
+  const logs = notebook.cells.some((c) => c.source.includes("log_model("));
   const lines = [
     "# Datara made this cell. Export each table from Datara to this folder as a Parquet or CSV file.",
     "from pathlib import Path",
@@ -29,6 +30,7 @@ function setup(notebook: Notebook, tables: string[]): string {
     "def save(data, name):",
     '    data.to_parquet(f"{name}.parquet")',
   ];
+  if (logs) lines.push("", "", "def log_model(name, **result):", '    print(f"Result of {name}: {result}")');
   if (hasSql) {
     lines.push(
       "",

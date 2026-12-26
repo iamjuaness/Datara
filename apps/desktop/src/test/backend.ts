@@ -174,6 +174,7 @@ type Args = {
   names?: string[];
   input?: Record<string, unknown>;
   spec?: unknown;
+  package?: string;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null; area?: object | null };
 };
 
@@ -525,7 +526,10 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         // The outputs arrive after the answer, like the large outputs of the real backend.
         setTimeout(() => [...outputs, null].forEach((o) => onOutput.onmessage(o)), 0);
         const variables = [{ name: cell.variable ?? "ventas", kind: "DataFrame", detail: "2 rows × 2 columns", table: true, columns: ["producto"] }];
-        return { ok: !failed, milliseconds: 12, variables, saved };
+        const logged = cell.code?.includes("log_model(")
+          ? [{ name: "Forest", metric: "F1 score", score: 0.81, train: 0.85, test: 0.79, lower_is_better: false, target: "producto", columns: 3, settings: [["depth", "4"]] }]
+          : [];
+        return { ok: !failed, milliseconds: 12, variables, saved, logged };
       }
       case "notebook_interrupt":
       case "notebook_stop":

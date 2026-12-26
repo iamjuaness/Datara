@@ -1,5 +1,5 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, FileDown, FolderOpen, Package, Play, Plus, RotateCcw, Square, SquareTerminal, StepForward, TableProperties, Type } from "lucide-react";
+import { BrainCircuit, ChevronDown, FileDown, FolderOpen, Package, Play, Plus, RotateCcw, Square, SquareTerminal, StepForward, TableProperties, Type } from "lucide-react";
 import { Activity, useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { quoted, type Insert, type Names } from "../../components/CodeEditor";
@@ -14,7 +14,9 @@ import { StatusBar } from "../workspace/StatusBar";
 import { saveFile, useNotebookState } from "./api";
 import { CellCard, KIND } from "./CellCard";
 import { cellKinds, pythonText, starter, variableName, type Cell, type CellKind, type Notebook } from "./doc";
+import { ExplainDialog } from "./ExplainDialog";
 import { PackagesDialog } from "./PackagesDialog";
+import { TemplateDialog } from "./TemplateDialog";
 import { useRunner, type Runner } from "./useRunner";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -54,7 +56,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = cells.find((c) => c.id === selectedId) ?? cells.at(0);
   const [editing, setEditing] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"packages" | "rename" | { variable: string } | null>(null);
+  const [dialog, setDialog] = useState<"packages" | "rename" | "template" | { variable: string } | { explain: string } | null>(null);
   /** The function of each editor that puts a text in it. */
   const editors = useRef(new Map<string, Insert>());
   const insert = (text: string) => selected && editors.current.get(selected.id)?.(text);
@@ -163,6 +165,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
                 name: "Notebook",
                 items: [
                   { label: "New", icon: Plus, onClick: () => addNotebook({ id: newId(), name: `Notebook ${notebooks.length + 1}`, cells: starter(table.name, newId) }) },
+                  { label: "Template", icon: BrainCircuit, onClick: () => setDialog("template"), hint: "Make a notebook with the complete flow of machine learning" },
                   { label: "Open", icon: FolderOpen, onClick: () => file.current?.click(), hint: "Open a Jupyter notebook (.ipynb)" },
                   {
                     label: "Export",
@@ -252,6 +255,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
                   })
                 }
                 onClear={() => runner.clear([cell.id])}
+                onExplain={() => setDialog({ explain: cell.id })}
                 onDelete={() => setCells((list) => list.filter((c) => c.id !== cell.id))}
               />
             ))}
@@ -324,7 +328,28 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
           }}
         />
       )}
-      {dialog !== null && typeof dialog === "object" && (
+      {dialog === "template" && (
+        <TemplateDialog
+          tables={tables}
+          tableId={table.id}
+          onClose={() => setDialog(null)}
+          onCreate={(made) => {
+            addNotebook(made);
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog !== null && typeof dialog === "object" && "explain" in dialog && (
+        <ExplainDialog
+          outputs={runs[dialog.explain]?.outputs ?? []}
+          onClose={() => setDialog(null)}
+          onText={(source) => {
+            setCells((list) => list.toSpliced(list.findIndex((c) => c.id === dialog.explain) + 1, 0, { id: newId(), kind: "text", source, variable: "result" }));
+            setDialog(null);
+          }}
+        />
+      )}
+      {dialog !== null && typeof dialog === "object" && "variable" in dialog && (
         <NameDialog
           title="Save as table"
           description="The table is for the report and the other views. Save it with the same name again to change its rows."
