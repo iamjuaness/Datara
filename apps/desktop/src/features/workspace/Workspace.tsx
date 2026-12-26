@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ChartColumn, FlaskConical, Home, ListChecks, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints } from "lucide-react";
+import { ChartColumn, FlaskConical, Home, ListChecks, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints, Workflow } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -9,8 +9,10 @@ import { setTheme, useTheme } from "../../lib/theme";
 import { AnalyzeView } from "../analyze/AnalyzeView";
 import { DatabaseDialog } from "../connections/DatabaseDialog";
 import { DataView } from "../data/DataView";
-import { datasetQuery, useApplyRecipe, useDatasets, useRefreshDataset, type DatasetDetail, type Step } from "../datasets/api";
+import { datasetQuery, useApplyRecipe, useDatasets, type DatasetDetail, type Step } from "../datasets/api";
 import { ImportDialog } from "../datasets/ImportDialog";
+import { describeChange, flowQuery, useRefreshFlow } from "../flow/api";
+import { FlowView } from "../flow/FlowView";
 import { newWork } from "../ai/build";
 import { GuideView } from "../guide/GuideView";
 import { useJobEvents, useJobs, type Job } from "../jobs/api";
@@ -32,11 +34,14 @@ const VIEWS = [
   { id: "report", label: "Report", icon: ChartColumn, Component: ReportView },
   { id: "data", label: "Data", icon: Table2, Component: DataView },
   { id: "model", label: "Model", icon: Waypoints, Component: ModelView },
+  { id: "flow", label: "Flow", icon: Workflow, Component: FlowView },
   { id: "sql", label: "SQL", icon: SquareTerminal, Component: SqlView },
   { id: "analyze", label: "Analyze", icon: FlaskConical, Component: AnalyzeView },
 ] as const;
 
-/** Loads a project, then shows its guide, report, data, model, SQL and analysis views (spec 11.20). */
+const REFRESHES = ["dataset.refresh", "project.refresh"];
+
+/** Loads a project, then shows its guide, report, data, model, flow, SQL and analysis views (spec 11.20). */
 export function Workspace() {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
@@ -44,8 +49,8 @@ export function Workspace() {
   const details = useQueries({ queries: (datasets.data ?? []).map((d) => datasetQuery(d.id)) });
   const model = useDocument<ModelDoc>(projectId, "model", modelSchema, () => EMPTY_MODEL);
   const report = useDocument<ReportDoc>(projectId, "report", reportSchema, () => initialReport(projectId));
-  const [failed, setFailed] = useState<Job | null>(null);
-  useJobEvents(projectId, setFailed);
+  const [finished, setFinished] = useState<Job | null>(null);
+  useJobEvents(projectId, setFinished);
 
   const loaded = details.flatMap((d) => (d.data ? [d.data] : []));
   const error = project.error ?? datasets.error ?? details.find((d) => d.error)?.error ?? null;
@@ -80,7 +85,7 @@ export function Workspace() {
       datasets={current}
       model={{ ...model, doc: modelDoc }}
       report={{ ...report, doc: reportDoc }}
-      failed={failed}
+      finished={finished}
     />
   );
 }
@@ -90,14 +95,14 @@ function Loaded({
   datasets,
   model,
   report,
-  failed,
+  finished,
 }: {
   project: Project;
   datasets: DatasetDetail[];
   model: WorkspaceState["model"];
   report: WorkspaceState["report"];
-  /** The last job that failed while the project is open. */
-  failed: Job | null;
+  /** The last job that ended while the project is open. */
+  finished: Job | null;
 }) {
   // A project without charts opens the guide. The view stays when the user adds the first chart.
   const [home] = useState(report.doc.pages.some((p) => p.visuals.length > 0) ? "report" : "guide");
@@ -119,7 +124,7 @@ function Loaded({
   /** The code that waits for each job. */
   const waiting = useRef(new Map<string, (done: boolean) => void>());
   const apply = useApplyRecipe(project.id);
-  const refresh = useRefreshDataset(project.id);
+  const refresh = useRefreshFlow(project.id);
 
   // A reload of the window must not open the import again.
   useEffect(() => {
@@ -143,14 +148,25 @@ function Loaded({
     return () => clearTimeout(timer);
   }, [notice]);
 
-  // An import or a refresh has no place of its own in the views for its failure.
+  // An import or a refresh has no place of its own in the views for its result.
   useEffect(() => {
-    if (failed && ["dataset.import", "dataset.refresh"].includes(failed.operation)) {
+    if (!finished || !["dataset.import", ...REFRESHES].includes(finished.operation)) return;
+    if (finished.status === "failed") {
       // The backend sends the state of a job as an event, so this is not a value of the render.
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setNotice({ kind: "error", text: `${failed.label}: ${failed.message ?? "The job stopped."}` });
+      setNotice({ kind: "error", text: `${finished.label}: ${finished.message ?? "The job stopped."}` });
+    } else if (REFRESHES.includes(finished.operation)) {
+      const start = Date.parse(finished.started_at ?? finished.created_at);
+      client
+        .fetchQuery(flowQuery(project.id))
+        .then(({ runs }) => {
+          const changes = runs.filter((r) => Date.parse(r.started_at) >= start).flatMap((r) => r.changes.map(describeChange));
+          if (changes.length > 0) setNotice({ kind: "info", text: `The source changed its columns. ${changes.join(". ")}. See the Flow view.` });
+        })
+        // The Flow view shows the same error.
+        .catch(() => undefined);
     }
-  }, [failed]);
+  }, [finished, client, project.id]);
 
   // A finished job drops the draft that it saved. A failed job keeps the draft, so the user can correct it.
   useEffect(() => {
@@ -216,9 +232,7 @@ function Loaded({
     getDatabase: () => setConnecting(true),
     enterData: () => setEntering(true),
     refreshAll: () => {
-      for (const dataset of datasets) {
-        refresh.mutate({ datasetId: dataset.id }, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
-      }
+      refresh.mutate(undefined, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
       setNotice({ kind: "info", text: "Datara reads the files and the databases again." });
     },
     notify: setNotice,
