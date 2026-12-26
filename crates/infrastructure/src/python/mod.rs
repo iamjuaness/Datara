@@ -543,7 +543,7 @@ mod tests {
         let err = DatabaseReader::test(&worker, &server, Some("test-1"))
             .await
             .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::ValidationFailed);
+        assert_eq!(err.code(), ErrorCode::SourceUnavailable);
         assert!(
             err.message().starts_with("PostgreSQL: "),
             "{}",
