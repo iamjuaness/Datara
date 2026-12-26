@@ -135,6 +135,7 @@ function Loaded({
   const [applying, setApplying] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
   const [aiWork, setAiWork] = useState(newWork);
+  const [research, setResearch] = useState<WorkspaceState["research"]>({});
   /** The code that waits for each job. */
   const waiting = useRef(new Map<string, (done: boolean) => void>());
   const apply = useApplyRecipe(project.id);
@@ -254,6 +255,8 @@ function Loaded({
     notify: setNotice,
     aiWork,
     setAiWork,
+    research,
+    setResearch,
   };
   // Undo changes the document of the view.
   const history = view.id === "report" ? report : view.id === "model" ? model : inNotebook ? notebook : null;

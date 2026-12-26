@@ -1,4 +1,4 @@
-import { Bot, ChartScatter, ClipboardCheck, FlaskConical, type LucideIcon } from "lucide-react";
+import { Bot, ChartScatter, ClipboardCheck, FlaskConical, Lightbulb, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { cn, Select } from "../../components/ui";
@@ -7,17 +7,20 @@ import { EmptyProject } from "../data/EmptyProject";
 import { useVersions, type DatasetDetail, type Step } from "../datasets/api";
 import { lineage } from "../datasets/lineage";
 import { ProfileCard } from "../datasets/ProfileCard";
+import type { Table } from "../model/doc";
 import { ModelsCard } from "../models/ModelsCard";
 import { newId } from "../report/doc";
 import { addFinding, FINDINGS } from "../report/edit";
 import { useFacts } from "../report/facts";
 import { StatisticsCard } from "../statistics/StatisticsCard";
+import { ResearchCard } from "../research/ResearchCard";
 import { useWorkspace } from "../workspace/context";
 import { StatusBar } from "../workspace/StatusBar";
 import { rolesOf, type Roles } from "./roles";
 
 const TOOLS: { id: string; label: string; text: string; icon: LucideIcon }[] = [
   { id: "profile", label: "Profile and quality", text: "Columns, blanks, duplicates, outliers", icon: ClipboardCheck },
+  { id: "research", label: "Research", text: "Hypotheses that Datara tests for you", icon: Lightbulb },
   { id: "statistics", label: "Statistics", text: "Questions, experiments, forecast", icon: ChartScatter },
   { id: "models", label: "Machine learning", text: "Predict, find segments and unusual rows", icon: FlaskConical },
   { id: "ai", label: "Ask AI", text: "Questions in your words, optional", icon: Bot },
@@ -92,6 +95,7 @@ export function AnalyzeView() {
               key={`${dataset.id}-${dataset.version_number}`}
               id={toolId}
               dataset={dataset}
+              table={table}
               // The tools also work without the facts, but they suggest no columns.
               roles={facts.isPending ? null : rolesOf(table, facts.data ?? null)}
               onStep={addStep}
@@ -113,6 +117,7 @@ export function AnalyzeView() {
 function Tool({
   id,
   dataset,
+  table,
   roles,
   onStep,
   onOpenSql,
@@ -120,6 +125,7 @@ function Tool({
 }: {
   id: string;
   dataset: DatasetDetail;
+  table: Table;
   /** `null` while Datara reads the columns. */
   roles: Roles | null;
   onStep: (dataset: DatasetDetail, steps: Step[], step: Step) => void;
@@ -127,9 +133,11 @@ function Tool({
   onFinding: (title: string, text: string) => void;
 }) {
   const applied = useAppliedSteps(dataset.id);
-  if (!roles && (id === "statistics" || id === "models")) return <p className="text-text-muted">Datara reads the columns…</p>;
+  if (!roles && ["research", "statistics", "models"].includes(id)) return <p className="text-text-muted">Datara reads the columns…</p>;
   const props = { projectId: dataset.project_id, datasetId: dataset.id, versionId: null, steps: NO_STEPS, roles: roles as Roles, onFinding };
   switch (id) {
+    case "research":
+      return <ResearchCard table={table} roles={props.roles} onOpenSql={onOpenSql} onFinding={onFinding} />;
     case "statistics":
       return <StatisticsCard {...props} />;
     case "models":

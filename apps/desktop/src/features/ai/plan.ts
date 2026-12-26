@@ -50,7 +50,7 @@ function findTable(tables: Table[], name: string): Table | undefined {
 }
 
 /** A column by its name, first in `home` and then in the other tables. */
-function findColumn(tables: Table[], home: Table | undefined, name: string): { field: Field; type: string } | null {
+export function findColumn(tables: Table[], home: Table | undefined, name: string): { field: Field; type: string } | null {
   const list = home ? [home, ...tables.filter((t) => t !== home)] : tables;
   for (const wanted of [name, bare(name), name.slice(name.indexOf(".") + 1)]) {
     for (const table of list) {

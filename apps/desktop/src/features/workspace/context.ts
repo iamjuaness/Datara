@@ -7,6 +7,7 @@ import type { Project } from "../projects/api";
 import type { NotebookDoc } from "../notebook/doc";
 import type { ReportDoc } from "../report/doc";
 import type { Recipes } from "../report/engine";
+import type { Research } from "../research/work";
 
 export type Notice = { kind: "info" | "error"; text: string };
 
@@ -45,6 +46,9 @@ export type Workspace = {
   notify: (notice: Notice) => void;
   aiWork: AiWork;
   setAiWork: Dispatch<SetStateAction<AiWork>>;
+  /** The research of each table. */
+  research: Record<string, Research>;
+  setResearch: Dispatch<SetStateAction<Record<string, Research>>>;
   /** The steps that a preview runs before each query. The project has none. */
   recipes?: Recipes;
 };

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, ClipboardCheck, ChartColumn, WandSparkles, X } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { Button, Card } from "../../components/ui";
 import { withFindings } from "../guide/findings";
@@ -9,9 +9,10 @@ import { VISUAL_NAMES } from "../report/fields";
 import { withMeasures, withPages } from "../report/quickReport";
 import { VisualBody } from "../report/VisualBody";
 import { useWorkspace, WorkspaceContext } from "../workspace/context";
-import { conclusionsOf, currentRecipes, engineOf, makePlan, resultsOf, type AiResult, type AiWork, type Made } from "./build";
+import { conclusionsOf, currentRecipes, doWork, engineOf, makePlan, resultsOf, stopWork, type AiResult, type Conclusion, type Made } from "./build";
 import { ErrorText, INFO, ModelError, ModelSelect, ProviderPicker, useAiChoice } from "./ModelPicker";
 import { arrange, chartsOf, checkPlan, errorsOf, without, type Checked, type CheckedPlan, type Project } from "./plan";
+import type { Evidence } from "./verify";
 
 /** Makes the complete analysis with a model: it proposes, Datara calculates and checks, the user approves (spec 11.21). */
 export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, TableProfile>; onCheck: () => void }) {
@@ -27,34 +28,18 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
   const ask = { provider: choice.provider, model: choice.model, goal };
   const waiting = datasets.some((d) => !profiles[d.id]?.profile && !profiles[d.id]?.error);
 
-  /** Runs some work that changes the state, and ignores its result if the user stopped it. */
-  async function work(first: string, job: (onPhase: (text: string) => void) => Promise<Partial<AiWork>>) {
-    const run = Symbol("work");
-    const change = (part: Partial<AiWork>) => setAiWork((w) => (w.run === run ? { ...w, ...part } : w));
-    setAiWork((w) => ({ ...w, run, error: null, phase: first }));
-    try {
-      const part = await job((phase) => change({ phase }));
-      change({ ...part, phase: null });
-    } catch (e) {
-      change({ error: (e as { message?: string }).message ?? "The work failed.", phase: null });
-    }
-  }
-
   /** Makes a plan. With `earlier`, the model corrects the errors of that plan. */
   const start = (earlier: Made | null) =>
-    void work(
-      "Datara reads the tables…",
-      async (onPhase) => {
-        const recipes = await currentRecipes(client, tables, drafts);
-        const before: Project = { tables, recipes, model: model.doc, profiles: Object.fromEntries(datasets.map((d) => [d.id, profiles[d.id]?.profile ?? null])) };
-        return { project: before, plan: await makePlan(client, ask, before, earlier, onPhase), result: null };
-      },
-    );
+    void doWork(setAiWork, "Datara reads the tables…", async (change) => {
+      const recipes = await currentRecipes(client, tables, drafts);
+      const before: Project = { tables, recipes, model: model.doc, profiles: Object.fromEntries(datasets.map((d) => [d.id, profiles[d.id]?.profile ?? null])) };
+      return { project: before, plan: await makePlan(client, ask, before, earlier, (phase) => change({ phase })), result: null };
+    });
 
   const remove = (item: Checked<unknown>["source"]) => {
     if (!plan || !project) return;
     const next = without(plan.plan, item);
-    void work("Datara runs the plan on the data…", async () => ({ plan: { plan: next, checked: await checkPlan(next, project, engineOf(client)) } }));
+    void doWork(setAiWork, "Datara runs the plan on the data…", async () => ({ plan: { plan: next, checked: await checkPlan(next, project, engineOf(client)) } }));
   };
 
   async function create({ checked }: { checked: CheckedPlan }, onPhase: (text: string) => void): Promise<AiResult> {
@@ -128,7 +113,7 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => setAiWork((w) => ({ ...w, run: null, phase: null }))}
+                    onClick={() => stopWork(setAiWork, aiWork)}
                   >
                     Stop
                   </Button>
@@ -167,7 +152,7 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
             </label>
             <Button
               disabled={phase !== null || chartsOf(plan.checked).length === 0}
-              onClick={() => void work("Datara makes the dashboard…", async (onPhase) => ({ result: await create(plan, onPhase) }))}
+              onClick={() => void doWork(setAiWork, "Datara makes the dashboard…", async (change) => ({ result: await create(plan, (phase) => change({ phase })) }))}
             >
               <ChartColumn size={16} aria-hidden />
               Create the dashboard
@@ -292,50 +277,62 @@ function Failure({ item }: { item: Checked<unknown> }) {
   );
 }
 
+/** The conclusions of a model: first the ones whose numbers are in the results, then the others with their cause. */
+export function Conclusions<E extends Evidence>({ list, source }: { list: Conclusion<E>[]; source: (source: E) => ReactNode }) {
+  const good = list.filter((c) => !c.problem);
+  const bad = list.filter((c) => c.problem);
+  return (
+    <>
+      {good.length > 0 && (
+        <section aria-label="Verified conclusions">
+          <h3 className="font-medium">Conclusions with verified numbers</h3>
+          <p className="text-text-muted">Datara found each number in the results. A model can still explain a correct number in a wrong way, so compare each text with its source.</p>
+          <ul className="mt-3 flex flex-col gap-3">
+            {good.map((c, i) => (
+              <li key={i} className="grid gap-4 rounded-md border border-border p-3 md:grid-cols-2">
+                <div className="flex gap-3">
+                  <Check size={16} aria-label="Verified" className="mt-0.5 shrink-0 text-accent" />
+                  <div>
+                    <p className="font-medium">{c.title}</p>
+                    <p>{c.text}</p>
+                  </div>
+                </div>
+                {c.source && source(c.source)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {bad.length > 0 && (
+        <section aria-label="Conclusions left out">
+          <h3 className="font-medium">Left out: Datara could not verify these conclusions</h3>
+          <ul className="mt-2 flex flex-col gap-2 text-text-muted">
+            {bad.map((c, i) => (
+              <li key={i}>
+                {c.title}. {c.text} <span className="text-danger-text">{c.problem}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
 function Done({ result, onReport, onCheck }: { result: AiResult; onReport: () => void; onCheck: () => void }) {
-  const good = result.conclusions.filter((c) => !c.problem);
-  const bad = result.conclusions.filter((c) => c.problem);
   return (
     <Card title="The dashboard is ready" description={`Datara made the pages ${result.pages.join(", ")}.`}>
       <div className="flex flex-col gap-4">
         {result.problem && <ErrorText message={`The dashboard has no conclusions. ${result.problem}`} />}
-        {good.length > 0 && (
-          <section aria-label="Verified conclusions">
-            <h3 className="font-medium">Conclusions with verified numbers</h3>
-            <p className="text-text-muted">Datara found each number in the results. A model can still explain a correct number in a wrong way, so compare each text with its chart.</p>
-            <ul className="mt-3 flex flex-col gap-3">
-              {good.map((c, i) => (
-                <li key={i} className="grid gap-4 rounded-md border border-border p-3 md:grid-cols-2">
-                  <div className="flex gap-3">
-                    <Check size={16} aria-label="Verified" className="mt-0.5 shrink-0 text-accent" />
-                    <div>
-                      <p className="font-medium">{c.title}</p>
-                      <p>{c.text}</p>
-                    </div>
-                  </div>
-                  {c.source && (
-                    <figure className="flex h-44 min-h-0 flex-col">
-                      <figcaption className="text-xs text-text-muted">Source: {c.source.title}</figcaption>
-                      <VisualBody visual={c.source.visual} filters={c.source.visual.filters} />
-                    </figure>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {bad.length > 0 && (
-          <section aria-label="Conclusions left out">
-            <h3 className="font-medium">Left out: Datara could not verify these conclusions</h3>
-            <ul className="mt-2 flex flex-col gap-2 text-text-muted">
-              {bad.map((c, i) => (
-                <li key={i}>
-                  {c.title}. {c.text} <span className="text-danger-text">{c.problem}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+        <Conclusions
+          list={result.conclusions}
+          source={({ title, visual }) => (
+            <figure className="flex h-44 min-h-0 flex-col">
+              <figcaption className="text-xs text-text-muted">Source: {title}</figcaption>
+              <VisualBody visual={visual} filters={visual.filters} />
+            </figure>
+          )}
+        />
         <div className="flex gap-2">
           <Button onClick={onReport}>
             <ChartColumn size={16} aria-hidden />

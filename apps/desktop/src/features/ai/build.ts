@@ -17,7 +17,7 @@ import { compareCells } from "../report/query";
 import { isOrdered, shape } from "../report/shape";
 import { requestConclusions, requestPlan, type AiPlan, type Provider } from "./api";
 import { checkPlan, errorsOf, type CheckedPlan, type Engine, type Project } from "./plan";
-import { hasNumber, resultsText, unverified, type ChartResult } from "./verify";
+import { hasNumber, resultsText, unverified, type ChartResult, type Evidence } from "./verify";
 
 /** A request that the user can stop. */
 export type Ask = { provider: Provider; model: string; goal: string };
@@ -112,14 +112,14 @@ const SUMMARIES = ["card", "kpi", "line", "area", "column", "bar", "donut", "hea
  * Makes the profile of the current version of a table, if it has none. A plan makes new versions, and only
  * the profile finds personal data in the values.
  */
-async function completeProfile(client: QueryClient, datasetId: string) {
+export async function completeProfile(client: QueryClient, datasetId: string) {
   if (await client.fetchQuery({ ...profileQuery(datasetId, null), staleTime: 0 })) return;
   const job = await invokeCommand("dataset_profile_run", jobSchema, { datasetId, versionId: null });
   await completed(job, "Datara could not look for personal data, so it sent nothing to the model.");
 }
 
 /** The columns whose values never go to a model, as `<table> <column>`. */
-async function personalColumns(client: QueryClient, tables: Table[]): Promise<Set<string>> {
+export async function personalColumns(client: QueryClient, tables: Table[]): Promise<Set<string>> {
   const found = await Promise.all(
     tables.map(async (t) => {
       await completeProfile(client, t.id);
@@ -161,28 +161,50 @@ export async function resultsOf(client: QueryClient, visuals: Visual[], tables: 
   return results;
 }
 
-export type Conclusion = { title: string; text: string; source: ChartResult | null; problem: string | null };
+export type Conclusion<E extends Evidence = Evidence> = { title: string; text: string; source: E | null; problem: string | null };
 
-export type AiResult = { pages: string[]; conclusions: Conclusion[]; nextSteps: string[]; problem: string | null };
+export type AiResult = { pages: string[]; conclusions: Conclusion<ChartResult>[]; nextSteps: string[]; problem: string | null };
 
-/** The work of the AI view. The workspace keeps it, because a plan can take minutes and the user can open other views. */
-export type AiWork = {
+/** Some work that takes time. The user can stop it. */
+export type Work = {
   /** What Datara or the model does now. */
   phase: string | null;
   error: string | null;
+  /** The current work. A stopped work is not the current work, so it cannot change the state. */
+  run: AbortController | null;
+};
+
+/** The work of the AI view. The workspace keeps it, because a plan can take minutes and the user can open other views. */
+export type AiWork = Work & {
   /** The project that the plan read. */
   project: Project | null;
   plan: Made | null;
   result: AiResult | null;
-  /** The current work. A stopped work is not the current work, so it cannot change this state. */
-  run: symbol | null;
 };
+
+/** Does some work that changes the state, and ignores its changes after the user stopped it. */
+export async function doWork<T extends Work>(set: (update: (work: T) => T) => void, first: string, job: (change: (part: Partial<T>) => void, signal: AbortSignal) => Promise<Partial<T>>) {
+  const run = new AbortController();
+  const change = (part: Partial<T>) => set((w) => (w.run === run ? { ...w, ...part } : w));
+  set((w) => ({ ...w, run, error: null, phase: first }));
+  try {
+    const part = await job(change, run.signal);
+    change({ ...part, phase: null });
+  } catch (e) {
+    change({ error: (e as { message?: string }).message ?? "The work failed.", phase: null } as Partial<T>);
+  }
+}
+
+export function stopWork<T extends Work>(set: (update: (work: T) => T) => void, work: T) {
+  work.run?.abort();
+  set((w) => ({ ...w, run: null, phase: null }));
+}
 
 export const newWork = (): AiWork => ({ phase: null, error: null, project: null, plan: null, result: null, run: null });
 
-/** Asks what the results say, and looks for each number of the text in the results. */
-export async function conclusionsOf(ask: Ask, results: ChartResult[]): Promise<{ conclusions: Conclusion[]; nextSteps: string[] }> {
-  const { findings, next_steps } = await requestConclusions({ ...ask, results: resultsText(results) });
+/** Asks what the results say, and looks for each number of the text in the results. `intro` tells what the results are. */
+export async function conclusionsOf<E extends Evidence>(ask: Ask, results: E[], intro = ""): Promise<{ conclusions: Conclusion<E>[]; nextSteps: string[] }> {
+  const { findings, next_steps } = await requestConclusions({ ...ask, results: intro + resultsText(results) });
   return {
     conclusions: findings.map(({ title, text, chart }) => {
       const source = results.find((r) => r.chart === chart);
