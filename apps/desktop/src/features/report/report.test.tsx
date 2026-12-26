@@ -1,9 +1,10 @@
+import { invoke } from "@tauri-apps/api/core";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { dataset, mockBackend, project } from "../../test/backend";
 import { renderApp } from "../../test/render-app";
-import { reportSchema, type Page, type ReportDoc } from "./doc";
+import { emptyReport, reportSchema, type Page, type ReportDoc } from "./doc";
 import { reportFile } from "./exportFile";
 import { newVisual } from "./fields";
 import { crossOf, filtersOf, listFilter } from "./filters";
@@ -77,11 +78,37 @@ describe("the Report view", () => {
   });
 });
 
+describe("the export", () => {
+  it("adds a cover, the method, the dictionary and the limits to the file", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    const catalog = { description: "One row for each sale.", columns: [{ name: "precio", description: "In dollars.", personal: null }] };
+    await invoke("dataset_save_catalog", { datasetId: dataset.id, catalog });
+    renderApp(`/projects/${project.id}/report`);
+    fireEvent.click(within(await screen.findByRole("region", { name: "Data" })).getByLabelText("Use precio"));
+    fireEvent.pointerDown((await screen.findAllByRole("button", { name: "Export" }))[0], { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "HTML file" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Export the report" }));
+    fireEvent.change(dialog.getByLabelText("Author"), { target: { value: "Ana" } });
+    fireEvent.change(dialog.getByLabelText("Conclusions"), { target: { value: "Coffee sells the most.\nTea is second." } });
+    fireEvent.change(dialog.getByLabelText("Other limits"), { target: { value: "Only one shop." } });
+    fireEvent.click(dialog.getByRole("button", { name: "Export" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "report_save")).toBe(true), { timeout: 4000 });
+    const file = new DOMParser().parseFromString(calls.find((c) => c.cmd === "report_save")?.args.html ?? "", "text/html");
+    const names = [...file.querySelectorAll("body > section > h2")].map((h) => h.textContent);
+    expect(names).toEqual(["Cover", "Page 1", "Method and sources"]);
+    const [cover, , method] = [...file.querySelectorAll("body > section")].map((s) => s.textContent);
+    for (const text of [project.name, "Ana", "Coffee sells the most.", "Tea is second."]) expect(cover).toContain(text);
+    for (const text of ["Only one shop.", "Later changes of", "Calculation of each chart", "Dictionary of ventas", "One row for each sale.", "In dollars."]) expect(method).toContain(text);
+    // The texts stay in the report for the next export.
+    await waitFor(() => expect((calls.filter((c) => c.cmd === "document_save").pop()?.args.body as ReportDoc).about.author).toBe("Ana"));
+  });
+});
+
 describe("the filters of a visual", () => {
   const region = { dataset: "o", column: "region" };
   const slicer = { ...newVisual("slicer", 0, 0), id: "s", wells: { field: [region] }, selection: listFilter(region, ["North"]) };
   const chart = { ...newVisual("column", 0, 0), id: "c", wells: { axis: [region], values: [{ dataset: "o", column: "", fn: "count" as const }] } };
-  const doc: ReportDoc = { version: 1, palette: "datara", filters: [], pages: [{ ...page, visuals: [slicer, chart] }] };
+  const doc: ReportDoc = { ...emptyReport(), pages: [{ ...page, visuals: [slicer, chart] }] };
 
   it("come from the slicers of the page and from the selected mark of another visual", () => {
     const cross = crossOf(null, chart, ["Coast"]);

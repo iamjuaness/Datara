@@ -81,6 +81,32 @@ impl<R: VisualRepository, S: StorageProvider> VisualService<R, S> {
         self.storage.write_export(target, html.as_bytes())
     }
 
+    /// Writes a PowerPoint presentation to a file that the user selected. An existing file is
+    /// replaced only when the write succeeds.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a path that is not a full `.pptx` path, or bytes that are not a ZIP
+    /// file or are too large. A storage error code if the write fails.
+    pub fn write_presentation(&self, target: &Path, bytes: &[u8]) -> Result<(), DomainError> {
+        let is_pptx = target
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pptx"));
+        if !target.is_absolute() || !is_pptx {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Select a full file path that ends with .pptx.",
+            ));
+        }
+        if !bytes.starts_with(b"PK\x03\x04") || bytes.len() > MAX_REPORT_BYTES {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "The report is not a presentation of 50 MB or less.",
+            ));
+        }
+        self.storage.write_export(target, bytes)
+    }
+
     /// Returns the charts of a project, the chart changed last first.
     ///
     /// # Errors

@@ -170,6 +170,7 @@ pub fn run() {
             commands::visuals::document_save,
             commands::visuals::chart_export_png,
             commands::visuals::report_save,
+            commands::visuals::report_save_pptx,
             commands::statistics::statistics_status,
             commands::statistics::statistics_run,
             commands::statistics::analysis_list,

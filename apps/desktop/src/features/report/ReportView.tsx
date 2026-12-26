@@ -42,6 +42,7 @@ import { DragArea, type Dragged } from "./drag";
 import { chartImage } from "./EChart";
 import { updatePage, updateVisuals } from "./edit";
 import { fetchAnswer } from "./engine";
+import { EXPORTS, ExportReportDialog, type ExportMode } from "./ExportReportDialog";
 import { ExportStage } from "./ExportStage";
 import { addField, autoTitle, convert, defaultKind, defaultWell, fieldLabel, fieldType, newVisual, questionOf, VISUAL_NAMES } from "./fields";
 import { FieldsPane } from "./FieldsPane";
@@ -88,7 +89,9 @@ export function ReportView() {
   const [asTables, setAsTables] = useState<string[]>([]);
   const [presenting, setPresenting] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
-  const [exporting, setExporting] = useState<"html" | "print" | null>(null);
+  /** The user can change the cover before the export starts. */
+  const [asking, setAsking] = useState<ExportMode | null>(null);
+  const [exporting, setExporting] = useState<ExportMode | null>(null);
 
   const page = doc.pages.find((p) => p.id === pageId) ?? doc.pages[0];
   const selected = chosen.filter((id) => page.visuals.some((v) => v.id === id));
@@ -276,10 +279,7 @@ export function ReportView() {
     { label: "Count of rows", onSelect: () => setMeasure({ name: null, dataset: home.id, formula: `COUNTROWS(${name})` }) },
   ];
   const go = (view: string) => void navigate(`/projects/${project.id}/${view}`);
-  const exportItems: MenuItem[] = [
-    { label: "PDF file or printer", onSelect: () => setExporting("print") },
-    { label: "HTML file", onSelect: () => setExporting("html") },
-  ];
+  const exportItems = (Object.keys(EXPORTS) as ExportMode[]).map((mode): MenuItem => ({ label: EXPORTS[mode], onSelect: () => setAsking(mode) }));
 
   const tabs: RibbonTab[] = [
     {
@@ -567,6 +567,17 @@ export function ReportView() {
             change((d) => withPages(d, pages));
             openPage(pages[0].id);
             setQuickOpen(false);
+          }}
+        />
+      )}
+      {asking && (
+        <ExportReportDialog
+          mode={asking}
+          onClose={() => setAsking(null)}
+          onExport={(about) => {
+            change((d) => ({ ...d, about }));
+            setExporting(asking);
+            setAsking(null);
           }}
         />
       )}

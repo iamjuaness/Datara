@@ -80,4 +80,28 @@
   .export-stage {
     position: static;
   }
+
+  /* The last pages are paper pages, because their length depends on the data. */
+  @page annex {
+    size: A4;
+    margin: 14mm;
+  }
+
+  .export-annex {
+    page: annex;
+    display: block;
+    width: auto;
+  }
+
+  .export-annex > section {
+    margin-top: 16px;
+  }
+
+  .export-annex :is(tr, li) {
+    break-inside: avoid;
+  }
+
+  .export-annex h2 {
+    break-after: avoid;
+  }
 }

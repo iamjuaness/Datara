@@ -155,6 +155,7 @@ type Args = {
   password?: string | null;
   schedule?: unknown;
   catalog?: Catalog;
+  html?: string;
   rules?: { check: string }[];
   jobId?: string;
   kind?: string;

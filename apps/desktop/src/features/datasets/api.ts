@@ -418,6 +418,7 @@ const ruleResultSchema = z.object({ passed: z.boolean(), message: text, examples
 
 /** What the data of a table must meet. `blocks` stops a refresh that does not meet the rule. */
 export type QualityRule = z.infer<typeof ruleSchema>;
+export type RuleResult = z.infer<typeof ruleResultSchema>;
 
 export function useRules(datasetId: string) {
   return useQuery({

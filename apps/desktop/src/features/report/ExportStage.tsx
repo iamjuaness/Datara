@@ -2,15 +2,20 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { setTheme } from "../../lib/theme";
-import { useSaveReport } from "./api";
+import { useSavePresentation, useSaveReport } from "./api";
 import { useWorkspace } from "../workspace/context";
 import { chartImage } from "./EChart";
+import type { ExportMode } from "./ExportReportDialog";
 import { reportFile } from "./exportFile";
 import { filtersOf } from "./filters";
 import { COLORS } from "./palette";
+import { deckOf, writeDeck } from "./presentation";
+import { ReportAnnex, ReportCover } from "./ReportCover";
 import { VisualBody } from "./VisualBody";
 import { VisualFrame } from "./VisualFrame";
 
+/** The size of the cover in pixels. */
+const COVER = { width: 1280, height: 720 };
 const PAUSE = 150;
 /** The longest wait for the data of all pages. */
 const MAX_WAIT = 60_000;
@@ -51,11 +56,14 @@ function styles(): string {
   return [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)).join("\n");
 }
 
-/** Draws all pages of the report on a hidden stage, then prints them or saves them as one HTML file. */
-export function ExportStage({ mode, onDone }: { mode: "html" | "print"; onDone: () => void }) {
+/** Draws all pages of the report on a hidden stage, then prints them or saves them as one file. */
+export function ExportStage({ mode, onDone }: { mode: ExportMode; onDone: () => void }) {
   const { project, report, notify } = useWorkspace();
   const stage = useRef<HTMLDivElement>(null);
   const file = useSaveReport();
+  const presentation = useSavePresentation();
+  const { about, pages } = report.doc;
+  const title = about.title.trim() || project.name;
   const started = useRef(false);
 
   // Paper is light, so the export always uses the light theme.
@@ -75,8 +83,16 @@ export function ExportStage({ mode, onDone }: { mode: "html" | "print"; onDone: 
         window.print();
         return;
       }
-      const pages = [...element.querySelectorAll<HTMLElement>("[data-page]")].map((page, i) => ({ name: report.doc.pages[i].name, html: snapshot(page) }));
-      const html = reportFile(project.name, pages, styles(), new Date());
+      if (mode === "pptx") {
+        const bytes = await writeDeck(deckOf(element, title, about.author.trim()));
+        const path = await save({ defaultPath: `${project.name}.pptx`, filters: [{ name: "PowerPoint presentation", extensions: ["pptx"] }] });
+        if (!path) return;
+        await presentation.mutateAsync({ path, bytes: Array.from(bytes) });
+        notify({ kind: "info", text: "The presentation is saved. You can change its texts and tables in PowerPoint." });
+        return;
+      }
+      const sections = [...element.querySelectorAll<HTMLElement>("[data-page]")].map((page) => ({ name: page.dataset.name ?? "", html: snapshot(page) }));
+      const html = reportFile(title, sections, styles(), new Date());
       const path = await save({ defaultPath: `${project.name}.html`, filters: [{ name: "HTML report", extensions: ["html"] }] });
       if (!path) return;
       await file.mutateAsync({ path, html });
@@ -85,7 +101,7 @@ export function ExportStage({ mode, onDone }: { mode: "html" | "print"; onDone: 
     run()
       .catch((error: unknown) => notify({ kind: "error", text: error instanceof Error ? error.message : "The export failed." }))
       .finally(onDone);
-  }, [mode, file, notify, onDone, project.name, report.doc.pages]);
+  }, [mode, file, presentation, notify, onDone, project.name, title, about.author]);
 
   return createPortal(
     <>
@@ -93,9 +109,14 @@ export function ExportStage({ mode, onDone }: { mode: "html" | "print"; onDone: 
         Preparing the report…
       </div>
       <div ref={stage} aria-hidden className="export-stage">
-        <style>{report.doc.pages.map((p, i) => `@page p${i} { size: ${p.width}px ${p.height}px; margin: 0; }`).join("\n")}</style>
-        {report.doc.pages.map((page, i) => (
-          <div key={page.id} data-page={page.id} className="relative bg-surface" style={{ width: page.width, height: page.height, page: `p${i}`, breakAfter: "page" }}>
+        <style>{[...pages, COVER].map((p, i) => `@page p${i} { size: ${p.width}px ${p.height}px; margin: 0; }`).join("\n")}</style>
+        {about.cover && (
+          <div data-page="cover" data-name="Cover" className="bg-surface" style={{ ...COVER, page: `p${pages.length}`, breakAfter: "page" }}>
+            <ReportCover />
+          </div>
+        )}
+        {pages.map((page, i) => (
+          <div key={page.id} data-page={page.id} data-name={page.name} className="relative bg-surface" style={{ width: page.width, height: page.height, page: `p${i}`, breakAfter: "page" }}>
             {page.visuals.map((visual) => (
               <div key={visual.id} className="absolute" style={{ left: visual.x, top: visual.y, width: visual.w, height: visual.h }}>
                 <VisualFrame visual={visual}>
@@ -105,6 +126,11 @@ export function ExportStage({ mode, onDone }: { mode: "html" | "print"; onDone: 
             ))}
           </div>
         ))}
+        {about.annex && (
+          <div data-page="annex" data-name="Method and sources" data-flow className="export-annex flex w-[1080px] flex-col gap-4 bg-surface text-sm">
+            <ReportAnnex />
+          </div>
+        )}
       </div>
     </>,
     document.body,

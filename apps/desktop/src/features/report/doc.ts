@@ -152,12 +152,26 @@ export const pageSchema = z.object({
 });
 export type Page = z.infer<typeof pageSchema>;
 
+/** What the cover and the last pages of an exported report tell the reader. */
+const aboutSchema = z.object({
+  /** An empty title shows the name of the project. */
+  title: z.string().default(""),
+  author: z.string().default(""),
+  conclusions: z.string().default(""),
+  limits: z.string().default(""),
+  cover: z.boolean().default(true),
+  /** The pages with the method, the sources, the dictionary and the limits. */
+  annex: z.boolean().default(true),
+});
+export type About = z.infer<typeof aboutSchema>;
+
 /** The report of a project (spec 11.20): pages with visuals. */
 export const reportSchema = z.object({
   version: z.literal(1),
   pages: z.array(pageSchema).min(1),
   filters: z.array(filterSchema).default([]),
   palette: z.string().default("datara"),
+  about: aboutSchema.prefault({}),
 });
 export type ReportDoc = z.infer<typeof reportSchema>;
 
@@ -170,5 +184,5 @@ export function newPage(name: string): Page {
 }
 
 export function emptyReport(): ReportDoc {
-  return { version: 1, pages: [newPage("Page 1")], filters: [], palette: "datara" };
+  return reportSchema.parse({ version: 1, pages: [newPage("Page 1")] });
 }
