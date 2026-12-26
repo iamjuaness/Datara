@@ -2276,6 +2276,10 @@ Objetivo: Datara dice qué limpiar, cómo hacerlo y qué modelo entrenar con cad
 7\. Obtener segmentos con su descripción.\
 8\. Mejorar los tiempos medidos con un millón de filas, sin cambiar los resultados.
 
+\## \*\*11.23. Etapas 14 y siguientes\*\*
+
+La \[especificación de evolución profesional\](professional-evolution.md) define las etapas nuevas y el estado real de cada capacidad.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.

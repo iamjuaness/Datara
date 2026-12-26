@@ -1,0 +1,133 @@
+# Especificación de evolución profesional
+
+Estado: aprobada (2026-12-25). Versión 1.0.
+
+Este documento define el camino de Datara desde la beta 1.0 hasta un laboratorio profesional de análisis de datos.
+La [especificación técnica](functional-technical-spec.md) sigue vigente para las Etapas 0 a 13. Las etapas nuevas están aquí.
+
+## 1. Visión
+
+> Datara es un entorno donde un analista investiga, prepara, transforma, explora, modela, interpreta y comunica datos sin cambiar de aplicación.
+
+Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida, experimenta, documenta y entrega resultados que otra persona puede comprobar.
+
+### Principios
+
+1. La base es gratuita y local. Un servicio externo o de pago es siempre opcional.
+2. La confianza en los datos va antes que la IA.
+3. La IA propone, Datara calcula y el usuario valida.
+4. Cada resultado se puede seguir hasta su origen, sus pasos y sus cálculos.
+5. Cada función tiene un camino con botones. SQL y Python son otra forma de hacer el mismo trabajo.
+6. Las funciones por área de negocio son plantillas sobre el mismo motor, no aplicaciones separadas.
+
+## 2. Estado real de las capacidades
+
+El estado se comprobó con el código de la versión `27505ff` (Etapa 13). **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+
+| Área | Hecho | Parcial | Futuro |
+| --- | --- | --- | --- |
+| A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins | Refresco manual que lee todo el origen | Bases SQL de red, REST, Google Sheets, BigQuery, Snowflake, carga incremental, credenciales |
+| B. Automatización | Receta que se repite en cada refresco, exportación CSV, XLSX y Parquet | Registro de trabajos, tablas derivadas | Programación, reintentos, orden de dependencias, control de esquemas |
+| C. Estadística | t-test, ANOVA, chi-cuadrado, normalidad, regresión lineal, pronóstico, segmentos, filas raras | Correlación de Pearson, tamaños de efecto | Pruebas no paramétricas, Spearman, Kendall, logística, A/B, supervivencia, causal, Monte Carlo, PCA |
+| D. Machine learning | Comparación automática, validación cruzada, matriz de confusión, importancia, predicción | Aviso de fuga de datos, modelos guardados | Curvas ROC y PR, ajustes de cada algoritmo, SHAP, versiones, drift |
+| E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel | — | Notebook de Python, explorador de variables, registro de experimentos |
+| F. BI | Páginas, 21 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica | Comparación de periodos con fórmulas | Jerarquías, drill-down, mapas, plantillas, alertas |
+| G. Calidad y gobierno | Perfil, problemas con corrección, versiones, pasos con filas | Linaje de cada tabla en el paso Check | Reglas de calidad, catálogo, diccionario, datos sensibles, enmascaramiento |
+| H. Entregables | HTML sin conexión, imágenes PNG, hallazgos en texto | PDF con la impresión del navegador | Informe con portada y metodología, PowerPoint, plantillas de empresa |
+| I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
+| J. Empresa | Proyectos separados, registro de decisiones, hashes y SBOM | — | Copia y exportación de un proyecto, actualización firmada, permisos |
+
+El motor de SQL es Polars. DuckDB no está en la aplicación, porque Polars cubre las consultas y evita una compilación larga.
+
+## 3. Mapa de etapas
+
+Cada etapa es un pull request con pruebas, documentación y una página de aceptación.
+
+| Etapa | Nombre | Fase | Resultado |
+| --- | --- | --- | --- |
+| 14 | Bases de datos y reglas de calidad | 1. Profesionalización | Analizar la base de una empresa sin exportar a Excel |
+| 15 | Flujos y automatización | 1. Profesionalización | Un proceso de limpieza que se repite solo |
+| 16 | Catálogo, linaje y entregables | 1. Profesionalización | Un informe que un cliente puede comprobar |
+| 17 | Notebook de Python y SQL | 2. Laboratorio | Análisis con código sobre las mismas tablas |
+| 18 | Estadística de investigación | 2. Laboratorio | Hipótesis, método, supuestos, resultado y límites |
+| 19 | Ciencia de datos | 2. Laboratorio | Experimentos que se comparan y modelos que se vigilan |
+| 20 | BI avanzado y plantillas | 3. Inteligencia empresarial | Dashboards por área con comparación de periodos y alertas |
+| 21 | Plataforma | 4. Plataforma empresarial | Copias, proyectos portables, más conectores, versión firmada |
+| 22 | Laboratorio inteligente | 5. Innovación | Investigación con IA que el usuario supervisa |
+
+Los siete espacios de trabajo de la visión no son siete aplicaciones. Son las vistas actuales, que crecen con cada etapa: Data, SQL, Analyze, Notebook, Report, Flows y Deliver.
+
+## 4. Etapa 14 — Bases de datos y reglas de calidad
+
+Objetivo: una persona se conecta a la base de su empresa, trae solo lo que necesita y sabe si los datos son correctos.
+
+**Alcance**
+
+- Conexiones a PostgreSQL, MySQL y MariaDB, SQL Server y Oracle.
+- Un gestor de conexiones que todos los proyectos usan.
+- Lista de tablas y vistas, y consulta SQL directa con vista previa.
+- Actualización completa, solo filas nuevas, o filas nuevas y cambiadas.
+- Reglas de calidad por tabla: sin vacíos, sin repetidos, rango, lista de valores, patrón, número de filas, columnas y fecha reciente.
+- Una regla puede detener un refresco. En ese caso, la versión anterior sigue en uso.
+
+**Fuera de alcance**
+
+- Escribir en la base de datos.
+- Autenticación con Microsoft Entra, Kerberos o wallets de Oracle.
+- Túneles SSH.
+- BigQuery, Snowflake, REST y Google Sheets. Van en la Etapa 21.
+
+**Reglas**
+
+- La contraseña está solo en el almacén de credenciales del sistema operativo. Ningún comando la devuelve.
+- Datara ejecuta una sola consulta de lectura por petición, en una transacción que siempre termina con `ROLLBACK`.
+- Por defecto, la conexión se cifra y Datara comprueba el certificado. El usuario puede cambiarlo, y la pantalla dice el riesgo.
+- Los datos van de la base al computador del usuario. No pasan por otro servicio.
+- Una carga incremental lee desde el valor más alto de una columna. Con una clave, una fila nueva reemplaza a la anterior.
+- Una carga incremental no ve las filas que la base borró. La pantalla lo dice.
+- Una regla de calidad no cambia los datos. Cuenta las filas que fallan y muestra ejemplos.
+
+**Criterios de aceptación**
+
+1. Importar una tabla y una consulta de cada una de las cuatro bases, con texto, número, decimal, fecha, hora y vacíos.
+2. Rechazar una consulta que cambia datos.
+3. Ver un mensaje útil con una contraseña incorrecta, un servidor que no responde y un certificado que no es de confianza.
+4. Refrescar con filas nuevas y cambiadas, y obtener el mismo resultado que una carga completa.
+5. Aplicar otra vez los pasos de limpieza después de cada refresco.
+6. Detener un refresco con una regla y conservar la versión anterior.
+7. Borrar una conexión y su contraseña. Las tablas que usó siguen en el proyecto.
+
+## 5. Etapas siguientes
+
+El alcance final de cada etapa se escribe en este documento antes de empezarla.
+
+**Etapa 15 — Flujos y automatización.** Una vista de flujo muestra las tablas y sus dependencias. Un refresco sigue ese orden, reintenta los errores de red y registra duración y filas. El usuario programa el refresco. Datara avisa si el origen cambia sus columnas.
+
+**Etapa 16 — Catálogo, linaje y entregables.** Cada tabla y cada columna tienen una descripción. Datara reconoce datos personales y los puede enmascarar. El informe tiene portada, método, resultados, límites y fuentes. Se exporta a PDF y PowerPoint.
+
+**Etapa 17 — Notebook.** Celdas de Python, SQL y texto sobre las tablas del proyecto, con un proceso de Python por proyecto. Exporta `.ipynb`, `.py` y HTML.
+
+**Etapa 18 — Estadística de investigación.** Cada análisis guarda hipótesis, método, supuestos, resultado, tamaño de efecto y límites. Añade pruebas no paramétricas, regresión logística, experimentos A/B, supervivencia y simulación.
+
+**Etapa 19 — Ciencia de datos.** Curvas ROC y PR, búsqueda de ajustes, explicación de cada predicción, registro de experimentos, evaluación con datos posteriores y aviso de drift.
+
+**Etapa 20 — BI avanzado.** Jerarquías, drill-down, comparación con el periodo anterior, mapas, alertas y plantillas de ventas, finanzas, marketing, operaciones y personal.
+
+**Etapa 21 — Plataforma.** Copia y restauración, exportación de un proyecto completo, conectores de red restantes y actualizaciones firmadas.
+
+**Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
+
+## 6. Prueba final del producto
+
+Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
+
+| Escenario | Resultado | Etapa que lo completa |
+| --- | --- | --- |
+| Análisis de ventas | Importar, limpiar, analizar y entregar un informe | 16 |
+| Análisis financiero | Rentabilidad, tendencias, presupuesto y proyección | 20 |
+| Análisis de clientes | Segmentos, retención y patrones | 20 |
+| Análisis empresarial | Base SQL, dashboard y actualización | 14 |
+| Investigación estadística | Hipótesis, prueba y documento | 18 |
+| Ciencia de datos | Entrenar, evaluar y predecir | 19 |
+| Automatización | Un proceso que se ejecuta de forma periódica | 15 |
+| Consultoría | Varios clientes con proyectos portables | 21 |

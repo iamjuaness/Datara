@@ -4,7 +4,7 @@ Discover what data holds. Open a CSV file, analyze it and make a dashboard with 
 
 Datara is a free, local-first desktop app for data analysis. Its views work like the views of Power BI and Tableau. Stack: Tauri 2, Rust, React, TypeScript.
 
-Status: beta of version 1.0. All stages of `docs/specifications/functional-technical-spec.md` are complete.
+Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-technical-spec.md` are complete. `docs/specifications/professional-evolution.md` tells which functions are complete, partial or future, and the next stages.
 
 ## Functions
 

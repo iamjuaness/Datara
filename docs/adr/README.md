@@ -27,6 +27,7 @@ The specification (`docs/specifications/functional-technical-spec.md`, section 9
 | ADR-019 | No microservices at first | Accepted |
 | [ADR-020](0020-no-datasets-over-json.md) | No complete datasets through JSON | Accepted |
 | [ADR-021](0021-package-prefix.md) | Package prefix `datara` | Accepted |
+| [ADR-022](0022-databases-in-the-python-worker.md) | Network databases in the Python worker | Accepted |
 
 ## Template
 
