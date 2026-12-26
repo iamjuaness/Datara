@@ -193,8 +193,17 @@ where
     async fn table_summary(&self, id: DatasetId) -> Result<Value, DomainError> {
         let detail = self.datasets.get(id).await?;
         let profile = self.datasets.profile(id, None).await?;
+        let (_, personal) = self.datasets.catalog(id).await?;
+        let kind = |name: &str| personal.iter().find(|p| p.column == name).map(|p| p.kind);
         let statistics = |name: &str| {
             let column = profile.as_ref()?.columns.iter().find(|c| c.name == name)?;
+            if let Some(kind) = kind(name) {
+                return Some(json!({
+                    "blanks": column.null_count,
+                    "different": column.distinct_count,
+                    "personal_data": kind,
+                }));
+            }
             let bounds = column.data_type != "String";
             let values: Vec<String> = column
                 .top_values
@@ -223,6 +232,8 @@ where
         let issues: Vec<_> = profile
             .iter()
             .flat_map(quality::issues)
+            // The message of an issue can have examples of the values.
+            .filter(|i| i.column.as_deref().and_then(kind).is_none())
             .map(|i| json!({ "kind": i.kind, "column": i.column, "message": i.message, "hint": i.hint }))
             .collect();
         Ok(json!({
@@ -261,10 +272,23 @@ where
         } else {
             None
         };
+        let (catalog, _) = self.datasets.catalog(dataset_id).await?;
+        let personal = profile
+            .as_ref()
+            .map(|p| catalog.personal(p.columns.iter().map(Into::into)))
+            .unwrap_or_default();
         let statistics: Vec<_> = profile
             .iter()
             .flat_map(|p| &p.columns)
             .map(|c| {
+                if let Some(found) = personal.iter().find(|p| p.column == c.name) {
+                    return json!({
+                        "name": c.name,
+                        "nulls": c.null_count,
+                        "distinct": c.distinct_count,
+                        "personal_data": found.kind,
+                    });
+                }
                 json!({
                     "name": c.name,
                     "nulls": c.null_count,

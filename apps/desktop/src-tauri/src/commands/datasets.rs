@@ -5,6 +5,7 @@
 use datara_application::datasets::{
     DERIVE_OPERATION, DatasetService, EXPORT_OPERATION, PROFILE_OPERATION, TRANSFORM_OPERATION,
 };
+use datara_domain::dataset::catalog::{Catalog, PersonalColumn};
 use datara_domain::dataset::quality::{self, QualityIssue};
 use datara_domain::dataset::rules::{QualityRule, RuleResult};
 use datara_domain::dataset::transform::{Step, StepInputs};
@@ -345,6 +346,32 @@ pub async fn dataset_profile(
         issues: quality::issues(&profile),
         profile,
     }))
+}
+
+/// The data dictionary of a dataset, and the columns with personal data.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DictionaryDto {
+    pub catalog: Catalog,
+    pub personal: Vec<PersonalColumn>,
+}
+
+#[tauri::command]
+pub async fn dataset_catalog(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+) -> Result<DictionaryDto, IpcError> {
+    let (catalog, personal) = datasets.catalog(dataset_id).await?;
+    Ok(DictionaryDto { catalog, personal })
+}
+
+/// Replaces the data dictionary of a dataset.
+#[tauri::command]
+pub async fn dataset_save_catalog(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+    catalog: Catalog,
+) -> Result<(), IpcError> {
+    Ok(datasets.save_catalog(dataset_id, &catalog).await?)
 }
 
 /// Returns the quality rules of a dataset.

@@ -49,6 +49,7 @@ export const OPS: Record<Op, string> = {
   drop_nulls: "Remove rows with blanks",
   trim: "Trim white space",
   change_case: "Change case",
+  mask: "Hide personal data",
   replace: "Replace a value",
   remove_outliers: "Remove outliers",
   split: "Split a column",
@@ -65,6 +66,14 @@ export const OPS: Record<Op, string> = {
   unify: "Give one spelling to equal values",
   remove_totals: "Remove rows with totals",
   sql: "SQL query",
+};
+
+type MaskHow = Extract<Step, { op: "mask" }>["how"];
+
+/** How a step hides the values of a column. */
+export const MASKS: Record<MaskHow, string> = {
+  code: "A code: equal values get the same code",
+  partial: "Asterisks: the last characters stay",
 };
 
 const ARROW = " → ";
@@ -86,6 +95,7 @@ function fieldsOf(step: Step | undefined) {
     otherColumn: "",
     strategy: "value" as FillStrategy,
     textCase: "lower" as TextCase,
+    mask: "code" as MaskHow,
     format: "%d/%m/%Y",
   };
   if (!step) return fields;
@@ -122,6 +132,8 @@ function fieldsOf(step: Step | undefined) {
       return { ...fields, strategy: step.strategy, text: step.value ?? "" };
     case "change_case":
       return { ...fields, textCase: step.case };
+    case "mask":
+      return { ...fields, mask: step.how };
     case "replace":
       return { ...fields, text: step.from, newText: step.to ?? "" };
     case "blank_values":
@@ -182,6 +194,7 @@ export function StepForm({
   const [otherColumn, setOtherColumn] = useState(first.otherColumn);
   const [strategy, setStrategy] = useState(first.strategy);
   const [textCase, setTextCase] = useState(first.textCase);
+  const [mask, setMask] = useState(first.mask);
   const [newText, setNewText] = useState(first.newText);
   const [format, setFormat] = useState(first.format);
   const [error, setError] = useState<string | null>(null);
@@ -280,6 +293,8 @@ export function StepForm({
         return { op, column: selected };
       case "change_case":
         return { op, column: selected, case: textCase };
+      case "mask":
+        return { op, column: selected, how: mask };
       case "replace":
         if (text === "") return "Enter the value to replace.";
         // An empty new value makes the cells null.
@@ -459,6 +474,12 @@ export function StepForm({
             {strategy === "value" && (
               <TextField label="Value" value={text} onChange={(e) => setText(e.target.value)} className="w-40" />
             )}
+          </>
+        )}
+        {op === "mask" && (
+          <>
+            {columnSelect}
+            <Select label="Replace each value with" value={mask} options={MASKS} onChange={setMask} />
           </>
         )}
         {op === "change_case" && (

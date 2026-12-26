@@ -22,7 +22,7 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 15. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 16. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
@@ -32,8 +32,8 @@ El estado se comprobó con el código al terminar la Etapa 15. **Hecho** tiene p
 | D. Machine learning | Comparación automática, validación cruzada, matriz de confusión, importancia, predicción | Aviso de fuga de datos, modelos guardados | Curvas ROC y PR, ajustes de cada algoritmo, SHAP, versiones, drift |
 | E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel | — | Notebook de Python, explorador de variables, registro de experimentos |
 | F. BI | Páginas, 21 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica | Comparación de periodos con fórmulas | Jerarquías, drill-down, mapas, plantillas, alertas |
-| G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas | Linaje de cada tabla en el paso Check | Catálogo, diccionario, datos sensibles, enmascaramiento |
-| H. Entregables | HTML sin conexión, imágenes PNG, hallazgos en texto | PDF con la impresión del navegador | Informe con portada y metodología, PowerPoint, plantillas de empresa |
+| G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
+| H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
 | I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
 | J. Empresa | Proyectos separados, registro de decisiones, hashes y SBOM | — | Copia y exportación de un proyecto, actualización firmada, permisos |
 
@@ -137,11 +137,46 @@ Objetivo: un proceso de limpieza que se repite solo, en el orden correcto, y que
 6. Un refresco programado se ejecuta a su hora. Si Datara estaba cerrado, se ejecuta una vez al abrir.
 7. Un refresco sin cambios no crea una versión. Una versión que hizo el usuario nunca se borra.
 
-## 6. Etapas siguientes
+## 6. Etapa 16 — Catálogo, linaje y entregables
+
+Objetivo: que otra persona entienda cada dato, y que el resultado se pueda entregar a un cliente o a un jefe.
+
+**Alcance**
+
+- Un diccionario de datos: una descripción para cada tabla y cada columna.
+- Reconocimiento de datos personales: correo, teléfono, documento, tarjeta, dirección IP, nombre de persona, dirección y fecha de nacimiento.
+- Un paso que oculta datos personales con códigos o con asteriscos.
+- El origen de cada columna, y las medidas y los gráficos que la usan.
+- Un informe con portada, objetivo, resultados, conclusiones, método, límites, fuentes y diccionario.
+- Exportación a PowerPoint, además de HTML y PDF.
+
+**Fuera de alcance**
+
+- Permisos por usuario. Datara tiene un solo usuario.
+- Exportar a Word. El archivo HTML se abre en Word.
+- Cifrar los archivos del proyecto. Windows lo hace con BitLocker.
+
+**Reglas**
+
+- Los valores de una columna con datos personales nunca se envían a un proveedor de IA.
+- El usuario puede corregir el reconocimiento: marcar una columna o quitar la marca.
+- El mismo valor da el mismo código en todas las tablas del proyecto. Así las relaciones siguen válidas.
+- El paso no cambia el origen. Los valores originales siguen en el equipo del usuario, y Datara lo dice.
+- El método y las fuentes del informe salen de los pasos reales. El usuario no los escribe.
+
+**Criterios de aceptación**
+
+1. Una descripción aparece en el diccionario, en la lista de campos y en el informe.
+2. Datara reconoce los ocho tipos de dato personal con nombres de columna en español y en inglés.
+3. La información que se envía a la IA no contiene valores de una columna personal.
+4. Dos tablas con la misma columna oculta con códigos se pueden unir. Un refresco oculta también las filas nuevas.
+5. Cada columna muestra su origen y sus usos.
+6. El HTML, el PDF y el PowerPoint tienen portada, resultados, método, límites y fuentes.
+7. PowerPoint abre el archivo sin reparar, y los textos y las tablas se pueden editar.
+
+## 7. Etapas siguientes
 
 El alcance final de cada etapa se escribe en este documento antes de empezarla.
-
-**Etapa 16 — Catálogo, linaje y entregables.** Cada tabla y cada columna tienen una descripción. Datara reconoce datos personales y los puede enmascarar. El informe tiene portada, método, resultados, límites y fuentes. Se exporta a PDF y PowerPoint.
 
 **Etapa 17 — Notebook.** Celdas de Python, SQL y texto sobre las tablas del proyecto, con un proceso de Python por proyecto. Exporta `.ipynb`, `.py` y HTML.
 
@@ -155,7 +190,7 @@ El alcance final de cada etapa se escribe en este documento antes de empezarla.
 
 **Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
 
-## 7. Prueba final del producto
+## 8. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 

@@ -1,5 +1,6 @@
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 
+use super::catalog::Catalog;
 use super::rules::QualityRule;
 use super::{DataSource, Dataset, DatasetDetail, DatasetProfile, DatasetVersion};
 use crate::error::DomainError;
@@ -68,6 +69,16 @@ pub trait DatasetRepository: Send + Sync {
         &self,
         id: DatasetId,
         rules: &[QualityRule],
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Returns the data dictionary of a dataset. It is empty if the user wrote nothing.
+    fn catalog(&self, id: DatasetId) -> impl Future<Output = Result<Catalog, DomainError>> + Send;
+
+    /// Replaces the data dictionary of a dataset.
+    fn save_catalog(
+        &self,
+        id: DatasetId,
+        catalog: &Catalog,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     /// Gives a dataset a new name.

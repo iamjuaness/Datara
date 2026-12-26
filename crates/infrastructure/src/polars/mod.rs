@@ -6,6 +6,7 @@ mod detect;
 mod explorer;
 mod export;
 mod formula;
+mod mask;
 mod profile;
 mod split;
 mod transform;

@@ -1,5 +1,5 @@
 //! Report commands: `document_get` and `document_save` (spec 11.20), `chart_export_png`,
-//! `report_save`, and `chart_list` and `dashboard_list` for the data of older versions.
+//! `report_save`, `report_save_pptx`, and `chart_list` and `dashboard_list` for the data of older versions.
 
 use std::path::PathBuf;
 
@@ -97,6 +97,16 @@ pub async fn report_save(
     Ok(visuals.write_report(&path, &html)?)
 }
 
+/// Writes the report as a PowerPoint presentation. `path` comes from the save dialog.
+#[tauri::command]
+pub async fn report_save_pptx(
+    visuals: State<'_, Visuals>,
+    path: PathBuf,
+    bytes: Vec<u8>,
+) -> Result<(), IpcError> {
+    Ok(visuals.write_presentation(&path, &bytes)?)
+}
+
 #[tauri::command]
 pub async fn dashboard_list(
     visuals: State<'_, Visuals>,
@@ -180,7 +190,8 @@ mod tests {
                 document_get,
                 document_save,
                 chart_export_png,
-                report_save
+                report_save,
+                report_save_pptx
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -240,6 +251,18 @@ mod tests {
             )
             .unwrap_err();
             assert_eq!(err["code"], "VALIDATION_FAILED");
+        }
+
+        let slides = dir.path().join("report.pptx");
+        let zip = b"PK\x03\x04slides".to_vec();
+        let save = |path: &std::path::Path, bytes: &[u8]| {
+            let args = json!({ "path": path, "bytes": bytes });
+            invoke(&webview, "report_save_pptx", args)
+        };
+        save(&slides, &zip).unwrap();
+        assert_eq!(std::fs::read(&slides).unwrap(), zip);
+        for (path, bytes) in [(&report, zip.as_slice()), (&slides, b"slides")] {
+            assert_eq!(save(path, bytes).unwrap_err()["code"], "VALIDATION_FAILED");
         }
     }
 }

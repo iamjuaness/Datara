@@ -6,14 +6,24 @@ This page tells what Datara protects, how it does it, and what it does not do.
 
 | Feature | Data | Destination |
 | --- | --- | --- |
-| AI Analyst | The question, the column names and types, the row count and the profile statistics. The statistics can include frequent values and the smallest and largest values. Never the rows. | The provider that the user selects, only when the user asks a question: OpenRouter, the Anthropic API, or Ollama on the same computer |
-| AI plan of an analysis | The question, the column names and types, the row counts, the profile statistics, the quality issues, the measures and the relationships of all tables. The frequent values are only values that occur two or more times. Never the rows. | The provider that the user selects, only when the user selects **Make a plan** |
-| AI conclusions | The question, and the groups and the values of the charts of the plan. Never the rows. | The same provider, only when the user creates the dashboard with **Write the conclusions too** |
+| AI Analyst | The question, the column names and types, the row count and the profile statistics. The statistics can include frequent values and the smallest and largest values. Never the rows, and never a value of a column with personal data. | The provider that the user selects, only when the user asks a question: OpenRouter, the Anthropic API, or Ollama on the same computer |
+| AI plan of an analysis | The question, the column names and types, the row counts, the profile statistics, the quality issues, the measures and the relationships of all tables. The frequent values are only values that occur two or more times. Never the rows, and never a value of a column with personal data. | The provider that the user selects, only when the user selects **Make a plan** |
+| AI conclusions | The question, and the groups and the values of the charts of the plan. Never the rows, and never a chart with groups of personal data. | The same provider, only when the user creates the dashboard with **Write the conclusions too** |
 | AI Analyst, list of models | No user data | OpenRouter, only when the user selects it and has a key |
 | Database connections | The query, the user name and the password. The rows come from the server to this computer. | The server that the user entered, only when the user connects, sees a table, imports it or refreshes it |
 | First run of the Python Worker | No user data. It downloads Python, if the computer does not have it, and the locked packages. | GitHub and PyPI |
 
 No other feature uses the network. Datara has no telemetry and no auto-update.
+
+## Personal data
+
+Datara looks for emails, phones, identity documents, payment cards, IP addresses, names of persons, addresses and dates of birth. It reads the names of the columns in Spanish and in English, and the frequent values of the profile. The search can fail, so the user can mark a column in **Data > Dictionary**.
+
+The step **Hide personal data** replaces the values with codes or asterisks:
+
+- The code comes from a hash of the value and the ID of the project. The exported reports do not contain this ID.
+- **Caution:** a person with the project folder can try values and find the one of a code. The codes protect a report, not the project folder.
+- The file of the user and the versions before the step keep the original values on this computer.
 
 ## Controls
 
@@ -21,6 +31,7 @@ No other feature uses the network. Datara has no telemetry and no auto-update.
 | --- | --- | --- |
 | The web page runs strange code | The CSP permits only the scripts of the app. The window has only the core, open and save permissions. | `tauri.conf.json`, `capabilities/default.json` |
 | The web page writes any file | Each export command checks the full path and the extension. The chart and report commands also check the content. | IPC tests in `commands/visuals.rs` and `commands/imports.rs` |
+| Personal data goes to an AI provider | Datara leaves out the values of the columns with personal data. Before the conclusions, it makes the profile of each new version. If the profile fails, it sends nothing. | `personal_data_stays_out_of_the_ai_and_can_be_hidden`, `ai.test.tsx` |
 | An API key leaks | Each key stays in the credential store of the operating system. No command returns it. | `the_ai_analyst_gets_a_summary_without_rows` |
 | A password of a database leaks | The password stays in the credential store of the operating system. It goes to the worker through `stdin`. No command, log or error text has it. Another server or user needs the password again. | `only_a_connection_that_works_is_saved`, `a_query_of_a_server_is_imported_and_refreshed`, `test_an_error_of_the_driver_has_no_password` |
 | A query changes a database | The worker accepts one `SELECT` query. The transaction is read-only where the server permits it, and it always ends with a rollback. | `test_databases.py` |

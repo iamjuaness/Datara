@@ -2,6 +2,7 @@ import {
   ArrowDownAZ,
   ArrowDownNarrowWide,
   ArrowUpAZ,
+  BookOpenText,
   CalendarDays,
   CaseSensitive,
   Check,
@@ -9,6 +10,7 @@ import {
   Copy,
   Database,
   Eraser,
+  EyeOff,
   Filter,
   FunctionSquare,
   Group,
@@ -47,6 +49,7 @@ import { useWorkspace } from "../workspace/context";
 import { Ribbon, type RibbonTab } from "../workspace/Ribbon";
 import { StatusBar } from "../workspace/StatusBar";
 import { DataGrid } from "./DataGrid";
+import { DictionaryDialog } from "./DictionaryDialog";
 import { EmptyProject } from "./EmptyProject";
 import { RulesDialog } from "./RulesDialog";
 import { TablesPane } from "./TablesPane";
@@ -96,6 +99,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
   const [rows, setRows] = useState<number[]>([]);
   const [dialog, setDialog] = useState<StepDialog | null>(null);
   const [rules, setRules] = useState(false);
+  const [dictionary, setDictionary] = useState(false);
   const [values, setValues] = useState<string | null>(null);
   const [formula, setFormula] = useState<ColumnDraft | null>(null);
   const [measure, setMeasure] = useState<MeasureDraft | null>(null);
@@ -198,6 +202,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       { label: "Change type", icon: Hash, items: types },
       { label: "Replace values…", icon: Replace, onSelect: () => ask("replace", name) },
       { label: "Fill blanks", icon: PaintBucket, items: fillItems(name, isNumberType(data_type)) },
+      { label: "Hide personal data…", icon: EyeOff, onSelect: () => ask("mask", name) },
       ...specific,
       "separator",
       { label: "Group by…", icon: Group, onSelect: () => ask("aggregate", name) },
@@ -302,7 +307,10 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
         },
         {
           name: "Quality",
-          items: [{ label: "Quality rules", icon: ShieldCheck, onClick: () => setRules(true), hint: "Set what the data must meet, and check it on each refresh" }],
+          items: [
+            { label: "Quality rules", icon: ShieldCheck, onClick: () => setRules(true), hint: "Set what the data must meet, and check it on each refresh" },
+            { label: "Dictionary", icon: BookOpenText, onClick: () => setDictionary(true), hint: "Tell what each column means, and hide personal data" },
+          ],
         },
         {
           name: "Combine",
@@ -606,6 +614,18 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
         </Dialog>
       )}
       {rules && <RulesDialog dataset={dataset} onClose={() => setRules(false)} />}
+      {dictionary && (
+        <DictionaryDialog
+          dataset={dataset}
+          steps={line.steps}
+          baseId={line.base.id}
+          onStep={(step) => {
+            add(step);
+            setDictionary(false);
+          }}
+          onClose={() => setDictionary(false)}
+        />
+      )}
       {values !== null && (
         <ValuesDialog
           datasetId={dataset.id}

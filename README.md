@@ -11,11 +11,13 @@ Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-t
 - Import CSV, TSV, Excel, Parquet and SQLite files. Plugins add more file types.
 - Connect to PostgreSQL, MySQL, SQL Server and Oracle. Import a table or a query, and refresh it with the new rows only.
 - Set quality rules for a table. A rule can stop a refresh, and then the table keeps its last data.
+- Write a data dictionary, see the origin and the uses of each column, and hide personal data with codes.
+- Give a report with a cover, conclusions, the method, the sources and the limits. Datara writes the method from the real steps.
 - See the flow of the data from the sources to the tables. Refresh all of it in the correct order, or schedule it. Datara keeps a record.
 - Clean and transform data with buttons, formulas or SQL. Each result is a new version.
 - Get the best correction for each problem, with the reason. Split a column of names, parts or lists with a preview.
 - Connect tables in a model. Write measures with DAX or Excel formulas.
-- Make a quick report with goals, or drag fields to a page. Export HTML, PDF or images.
+- Make a quick report with goals, or drag fields to a page. Export HTML, PDF, PowerPoint or images.
 - Run statistics tests, forecasts and opportunity discovery.
 - Let Datara recommend what to predict, compare the models and tell you if you can use the best one. It also finds segments and unusual rows.
 - Follow the guide from a question to a verified report. Datara finds the tables in a disordered file, and it recommends the corrections and the charts.

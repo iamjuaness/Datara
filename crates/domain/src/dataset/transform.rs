@@ -119,6 +119,16 @@ pub enum Step {
     Trim { column: String },
     /// Changes the text values of a column to lowercase or uppercase.
     ChangeCase { column: String, case: TextCase },
+    /// Hides the values of a column, for example the names of persons. The result is text, and a
+    /// null value stays null.
+    Mask {
+        column: String,
+        how: MaskMode,
+        /// The secret of the codes. The service sets it, so all the tables of a project make the
+        /// same code for the same value.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
     /// Replaces the cells of a column that are equal to `from` with `to`. A `None` `to` makes them null.
     Replace {
         column: String,
@@ -423,6 +433,16 @@ pub enum ColumnType {
     Boolean,
     Date,
     Datetime,
+}
+
+/// How a step hides a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskMode {
+    /// A code. Equal values get equal codes, so the column can still join and count.
+    Code,
+    /// Asterisks. The last characters stay, and an email keeps its first character and its host.
+    Partial,
 }
 
 /// The condition of a filter step.

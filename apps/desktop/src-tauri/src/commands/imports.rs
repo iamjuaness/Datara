@@ -298,6 +298,8 @@ mod tests {
                 datasets::dataset_export,
                 datasets::dataset_rules,
                 datasets::dataset_save_rules,
+                datasets::dataset_catalog,
+                datasets::dataset_save_catalog,
                 datasets::dataset_check_rules,
                 datasets::dataset_profile,
                 datasets::dataset_profile_run,
@@ -1488,6 +1490,121 @@ mod tests {
         );
         assert_eq!(rows(&other), json!([["1"], ["2"]]));
         assert_eq!(rows(&by_city), json!([["N", "11"], ["S", "20"]]));
+    }
+
+    #[test]
+    fn personal_data_stays_out_of_the_ai_and_can_be_hidden() {
+        let app = app();
+        let project_id = create_project(&app);
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let clients = app.data.path().join("clients.csv");
+        let table = |name: &str, text: &str| {
+            let path = app.data.path().join(name);
+            fs::write(&path, text).unwrap();
+            import(&app, &project_id, &path, csv.clone())["id"].clone()
+        };
+        let run = |cmd: &str, args: Value| {
+            let job = finished(&app, &invoke(&app, cmd, args).unwrap());
+            assert_eq!(job["status"], "completed", "{job}");
+            job
+        };
+        let first = "correo,salario,city\nana@example.com,10,Cali\nluis@example.com,20,Cali\nluis@example.com,20,Cali\n";
+        let people = table("clients.csv", first);
+        let orders = table(
+            "orders.csv",
+            "buyer,total\nANA@example.com,5\nluis@example.com,7\n",
+        );
+        let one = json!({ "datasetId": people });
+        let dictionary = || invoke(&app, "dataset_catalog", one.clone()).unwrap();
+        assert_eq!(dictionary()["catalog"]["description"], "");
+        // Before the profile, the names of the columns tell the kind.
+        let email = json!([{ "column": "correo", "kind": "email" }]);
+        assert_eq!(dictionary()["personal"], email);
+        run(
+            "dataset_profile_run",
+            json!({ "datasetId": people, "versionId": null }),
+        );
+        assert_eq!(dictionary()["personal"], email);
+
+        // The user adds a description and marks another column.
+        let catalog = json!({
+            "description": "One row for each client.",
+            "columns": [{ "name": "salario", "description": "Monthly, in dollars.", "personal": true }],
+        });
+        let save = |catalog: &Value| {
+            let args = json!({ "datasetId": people, "catalog": catalog });
+            invoke(&app, "dataset_save_catalog", args)
+        };
+        save(&catalog).unwrap();
+        assert_eq!(dictionary()["catalog"], catalog);
+        assert_eq!(
+            dictionary()["personal"][1],
+            json!({ "column": "salario", "kind": "other" })
+        );
+        let long = json!({ "description": "a".repeat(2_001), "columns": [] });
+        assert_eq!(save(&long).unwrap_err()["code"], "VALIDATION_FAILED");
+
+        // The analyst of the test answers with the text that leaves the app.
+        invoke(
+            &app,
+            "ai_set_key",
+            json!({ "provider": "anthropic", "key": "sk-test-1" }),
+        )
+        .unwrap();
+        let ask = json!({
+            "datasetId": people, "versionId": null, "steps": [],
+            "provider": "anthropic", "model": "m", "question": "Who?",
+        });
+        let plan = json!({
+            "datasetIds": [people], "notes": "", "provider": "anthropic", "model": "m", "goal": "Who?",
+        });
+        for sent in [
+            invoke(&app, "ai_ask", ask).unwrap()["answer"].clone(),
+            invoke(&app, "ai_plan", plan).unwrap()["summary"].clone(),
+        ] {
+            let sent = sent.as_str().unwrap();
+            assert!(sent.contains("correo") && sent.contains("Cali"), "{sent}");
+            assert!(
+                !sent.contains("example.com") && !sent.contains("20"),
+                "{sent}"
+            );
+        }
+
+        // The codes of the two tables are equal, so the tables join. The refresh hides new rows too.
+        let hide = |id: &Value, column: &str| {
+            let steps = json!([{ "op": "mask", "column": column, "how": "code" }]);
+            run(
+                "dataset_apply_recipe",
+                json!({ "datasetId": id, "steps": steps }),
+            );
+        };
+        hide(&people, "correo");
+        hide(&orders, "buyer");
+        let more = format!("{first}eva@example.com,30,Pasto\n");
+        fs::write(&clients, more).unwrap();
+        run("dataset_refresh", one.clone());
+        let page = |id: &Value, steps: Value| {
+            let page = json!({ "offset": 0, "limit": 10, "steps": steps });
+            let args = json!({ "datasetId": id, "page": page });
+            invoke(&app, "dataset_preview", args).unwrap()["rows"].clone()
+        };
+        let hidden = page(&people, json!([]));
+        assert_eq!(hidden.as_array().unwrap().len(), 4);
+        assert!(!hidden.to_string().contains('@'), "{hidden}");
+        assert_eq!(hidden[1][0], hidden[2][0]);
+        assert_ne!(hidden[0][0], hidden[3][0]);
+        let join = json!([{ "op": "join", "dataset_id": people, "how": "inner", "on": [{ "left": "buyer", "right": "correo" }] }]);
+        assert_eq!(page(&orders, join).as_array().unwrap().len(), 3);
+        // A hidden column is not personal data.
+        run(
+            "dataset_profile_run",
+            json!({ "datasetId": people, "versionId": null }),
+        );
+        assert_eq!(
+            dictionary()["personal"],
+            json!([{ "column": "salario", "kind": "other" }])
+        );
     }
 
     #[test]

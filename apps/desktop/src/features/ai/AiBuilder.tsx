@@ -112,7 +112,7 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
           {choice.ready && <ModelSelect choice={choice} />}
           {choice.ready && <ModelError choice={choice} />}
           <p className="text-xs text-text-muted">
-            {choice.provider === "ollama" ? "The model on this computer receives" : `${INFO[choice.provider].name} receives`} the names and types of the columns, their statistics, their frequent values and your question. It does not receive the rows.
+            {choice.provider === "ollama" ? "The model on this computer receives" : `${INFO[choice.provider].name} receives`} the names and types of the columns, their statistics, their frequent values and your question. It does not receive the rows, or the values of a column with personal data.
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={phase !== null || waiting || tables.length === 0 || goal.trim() === "" || choice.model === ""} onClick={() => start(null)}>

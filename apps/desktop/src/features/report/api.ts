@@ -60,6 +60,13 @@ export function useSaveReport() {
   });
 }
 
+/** Writes a PowerPoint presentation to a file that the user selected. */
+export function useSavePresentation() {
+  return useMutation({
+    mutationFn: (args: { path: string; bytes: number[] }) => invokeCommand("report_save_pptx", z.null(), args),
+  });
+}
+
 /** Writes a PNG image to a file that the user selected. */
 export function useExportPng() {
   return useMutation({

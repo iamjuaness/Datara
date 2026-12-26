@@ -1,3 +1,9 @@
 packages:
   - "apps/*"
   - "packages/*"
+# The browser build of pptxgenjs imports only jszip. These packages are for Node.js, and one has known
+# security problems.
+overrides:
+  "pptxgenjs>image-size": "-"
+  "pptxgenjs>https": "-"
+  "pptxgenjs>@types/node": "-"

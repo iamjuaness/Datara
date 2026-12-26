@@ -2,6 +2,7 @@
 
 use std::str::FromStr;
 
+use datara_domain::dataset::catalog::Catalog;
 use datara_domain::dataset::profile::PROFILE_VERSION;
 use datara_domain::dataset::rules::QualityRule;
 use datara_domain::dataset::{
@@ -248,6 +249,32 @@ impl DatasetRepository for SqliteDatasetRepository {
         sqlx::query(
             "INSERT INTO quality_rules (dataset_id, rules) VALUES (?, ?) \
              ON CONFLICT (dataset_id) DO UPDATE SET rules = excluded.rules",
+        )
+        .bind(id.to_string())
+        .bind(text)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        Ok(())
+    }
+
+    async fn catalog(&self, id: DatasetId) -> Result<Catalog, DomainError> {
+        let text: Option<String> =
+            sqlx::query_scalar("SELECT catalog FROM dataset_catalogs WHERE dataset_id = ?")
+                .bind(id.to_string())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| storage_error(&e))?;
+        text.map_or(Ok(Catalog::default()), |text| {
+            serde_json::from_str(&text).map_err(|e| storage_error(&e))
+        })
+    }
+
+    async fn save_catalog(&self, id: DatasetId, catalog: &Catalog) -> Result<(), DomainError> {
+        let text = serde_json::to_string(catalog).map_err(|e| storage_error(&e))?;
+        sqlx::query(
+            "INSERT INTO dataset_catalogs (dataset_id, catalog) VALUES (?, ?) \
+             ON CONFLICT (dataset_id) DO UPDATE SET catalog = excluded.catalog",
         )
         .bind(id.to_string())
         .bind(text)
