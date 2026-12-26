@@ -36,6 +36,8 @@ MAX_CURVE_POINTS = 100
 # An explanation starts from these training rows.
 BACKGROUND_ROWS = 40
 MIN_CHECK_ROWS = 30
+# With fewer rows, a check finds only the large changes.
+SAFE_CHECK_ROWS = 300
 # The usual limits of the population stability index.
 SOME_CHANGE, LARGE_CHANGE = 0.1, 0.25
 SCORE_NAMES = {"r2": "R²", "accuracy": "Accuracy", "f1_macro": "F1 score"}
@@ -309,14 +311,16 @@ def reference_of(column) -> dict[str, Any]:
 def change_of(column, reference: dict[str, Any]) -> tuple[float, str]:
     """How much a column changed after the training: the population stability index without its usual noise."""
     import numpy as np
+    from scipy.stats import chi2
 
     before, now = reference["counts"], counts_of(column, reference)
     used = (before + now) > 0
     before, now = before[used] + 0.5, now[used] + 0.5
     p, q = before / before.sum(), now / now.sum()
-    # Two samples of the same data also have a small index. This is its mean.
-    noise = (len(p) - 1) * (1 / before.sum() + 1 / now.sum())
-    value = max(0.0, float(((q - p) * np.log(q / p)).sum()) - noise)
+    index, unit = float(((q - p) * np.log(q / p)).sum()), 1 / before.sum() + 1 / now.sum()
+    # Two samples of the same data also have an index: a chi-square value by this unit. With few rows,
+    # it can be large. Only a larger index is a change, and the mean of the noise is not part of it.
+    value = index - (len(p) - 1) * unit if index > chi2.ppf(0.999, max(1, len(p) - 1)) * unit else 0.0
     if "edges" in reference:
         detail = f"Mean {text(column.mean())}. In the training: {text(reference['mean'])}."
     else:
@@ -785,6 +789,8 @@ def check(parameters: dict[str, Any], path: str):
             notes.append(f"{f'Only {len(newer)}' if len(newer) else 'No'} rows are after {saved['until']:%Y-%m-%d}, the last date of the training, so Datara used all the rows.")
     if len(frame) < MIN_CHECK_ROWS:
         raise UserError(f"A check needs {MIN_CHECK_ROWS} or more rows.")
+    if len(frame) < SAFE_CHECK_ROWS:
+        notes.append(f"With only {len(frame)} rows, Datara finds only the large changes.")
     if len(frame) > TRAIN_ROWS:
         notes.append(f"Datara used {TRAIN_ROWS:,} of the {len(frame):,} rows, at random.")
         frame = frame.sample(TRAIN_ROWS, random_state=SEED)

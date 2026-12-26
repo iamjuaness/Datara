@@ -22,7 +22,7 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 18. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 19. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
@@ -300,7 +300,7 @@ Objetivo: saber si un modelo sirve, por qué decide así y cuándo deja de servi
 
 1. La curva ROC da el mismo AUC que scikit-learn. El límite cambia los cuatro números de la tabla.
 2. Con costos distintos, el límite propuesto tiene el costo menor de la curva.
-3. La búsqueda de ajustes no termina con un modelo peor que el de los ajustes normales, según la validación cruzada.
+3. La búsqueda de ajustes no termina con un modelo peor que el de los ajustes normales. Una diferencia dentro del error de la validación cruzada no cuenta.
 4. Los aportes de una explicación suman la predicción. Con un modelo lineal, son iguales a los valores exactos.
 5. Con datos iguales, la comprobación no avisa. Con una columna que cambió, la nombra.
 6. Con fecha, la comprobación usa solo las filas posteriores al entrenamiento.

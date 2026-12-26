@@ -32,7 +32,7 @@ A model is a `.joblib` file with the pipeline and with the data that a check and
 
 - The search of settings stops after 30 tries or 60 seconds for each algorithm.
 - An explanation has the Shapley values, from 80 runs that start at 40 training rows. The parts add up to the prediction.
-- A check uses the population stability index without its usual noise. The limits are 0.1 and 0.25.
+- A check uses the population stability index without its usual noise. A change must be larger than the chance (99.9%). The limits are 0.1 and 0.25.
 - `tests/test_models.py` compares the numbers with scikit-learn.
 
 ## Databases

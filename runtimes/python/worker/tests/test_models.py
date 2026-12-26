@@ -154,6 +154,18 @@ def test_a_check_names_the_columns_that_changed(tmp_path, random):
     assert "does not have the columns `plan`" in call("models.check", save(tmp_path, frame.drop(columns="plan")), model_path=model)
 
 
+def test_the_change_of_a_column_is_not_only_chance(random):
+    def changes(rows, move):
+        found = []
+        for _ in range(200):
+            reference = models.reference_of(pd.Series(random.normal(0, 1, 1000)))
+            found.append(models.change_of(pd.Series(random.normal(move, 1, rows)), reference)[0])
+        return (np.array(found) >= models.SOME_CHANGE).mean()
+
+    assert changes(40, 0) <= 0.02 and changes(1000, 0) == 0
+    assert changes(300, 0.5) >= 0.95
+
+
 def test_a_check_with_a_date_uses_the_later_rows(tmp_path, random):
     frame = clients(random, 1000)
     frame["day"] = pd.date_range("2024-01-01", periods=1000)
@@ -187,4 +199,7 @@ def test_the_components_are_equal_to_scikit_learn(tmp_path, random):
     weight = float(result["study"]["details"]["rows"][0][1])
     place = expected.transform((frame - frame.mean()) / frame.std(ddof=0))[:, 0]
     assert abs(weight) == pytest.approx(abs(np.corrcoef(frame["a"], place)[0, 1]), abs=0.01)
+    apart = pd.DataFrame(random.normal(0, 1, (500, 3)), columns=["a", "b", "c"])
+    result = call("statistics.test", save(tmp_path, apart), test="components", columns=["a", "b", "c"])
+    assert result["conclusion"].startswith("The columns do not change together") and "joins" not in result["conclusion"]
     assert "All the values of `e` are equal" in call("statistics.test", save(tmp_path, frame.assign(e=1.0)), test="components", columns=["a", "e"])

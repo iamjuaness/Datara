@@ -579,7 +579,9 @@ def components(frame, columns: list[str]):
         return ", ".join(f"`{columns[i]}`" for i in found[:5])
 
     together, against = members(1), members(-1)
-    first = f" Component 1 joins {together}{f'. It goes down when {against} goes up' if against else ''}." if together else ""
+    related = strongest >= 0.3
+    # Without relations, the weights are only chance.
+    first = "" if not related else f" Component 1 joins {together}{f'. It goes down when {against} goes up' if against else ''}." if together else ""
     places = scaled @ directions.T[:, :2]
     sample = np.random.default_rng(0).permutation(n)[:MAX_CURVE_POINTS]
     shown = min(k, 5)
@@ -587,14 +589,15 @@ def components(frame, columns: list[str]):
         method="Principal component analysis (PCA)",
         reason="It changes many columns into some components. Each component joins the columns that change together. All the columns have the same scale.",
         assumptions=[
-            assumption("The columns are related", strongest >= 0.3, f"The strongest correlation between two columns is {text(strongest, 2)}. Without relations, the components do not help."),
+            assumption("The columns are related", related, f"The strongest correlation between two columns is {text(strongest, 2)}. Without relations, the components do not help."),
             assumption("A straight line", None, "The components read only straight relations."),
         ],
         limits=[*blank_limit(len(frame), n), f"The map shows {percent(shares[:2].sum())} of the variation. Two points that are near on the map can be different in the other components.", NOT_A_CAUSE],
         metrics=[*[metric(f"Component {i + 1}", shares[i]) for i in range(shown)], metric("Components for 80% of the variation", needed), metric("Rows", n)],
         table={"columns": ["Component 1", "Component 2"], "rows": [[text(a, 4), text(b, 4)] for a, b in places[sample]]},
         details={"columns": ["Column", *[f"Component {i + 1}" for i in range(shown)]], "rows": [[name, *[text(w, 2) for w in weights[i, :shown]]] for i, name in enumerate(columns)]},
-        conclusion=f"{needed} of {k} components have {percent(shares[:needed].sum())} of the variation.{first}",
+        conclusion=("" if related else "The columns do not change together, so the components do not make the table simpler. ")
+        + f"{needed} of {k} components have {percent(shares[:needed].sum())} of the variation.{first}",
     )
 
 
