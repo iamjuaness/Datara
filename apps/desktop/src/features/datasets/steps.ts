@@ -212,6 +212,8 @@ export function describe(step: Step, names?: Map<string, string>): string {
       return `Remove the white space at the start and end of ${step.column}`;
     case "change_case":
       return `Change ${step.column} to ${TEXT_CASES[step.case]}`;
+    case "mask":
+      return step.how === "code" ? `Hide the values of ${step.column} with codes` : `Hide the values of ${step.column} with asterisks`;
     case "replace":
       return `Replace "${step.from}" with ${step.to == null ? "blank" : `"${step.to}"`} in ${step.column}`;
     case "remove_outliers":

@@ -1,8 +1,10 @@
 import { ChevronDown, ChevronRight, EllipsisVertical, Pencil, Plus, Sigma, Trash2 } from "lucide-react";
+import { useQueries } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { cn, Menu } from "../../components/ui";
 import { TypeIcon } from "../data/DataGrid";
+import { dictionaryQuery } from "../datasets/api";
 import type { MeasureDraft } from "../model/MeasureBar";
 import { useWorkspace } from "../workspace/context";
 import type { Field, Visual } from "./doc";
@@ -24,6 +26,9 @@ export function FieldsPane({
   const drag = useDrag();
   const [search, setSearch] = useState("");
   const [closed, setClosed] = useState<string[]>(() => (tables.length > 3 ? tables.slice(1).map((t) => t.id) : []));
+  // The dictionary tells what each column means.
+  const notes = useQueries({ queries: tables.map((t) => dictionaryQuery(t.id)) });
+  const descriptions = new Map(tables.flatMap((t, i) => (notes[i].data?.catalog.columns ?? []).map((n) => [`${t.id} ${n.name}`, n.description] as const)));
   const text = search.trim().toLowerCase();
   const used = new Set(Object.values(visual?.wells ?? {}).flatMap((list) => list ?? []).map((f) => `${f.measure ? "m" : f.dataset} ${f.column}`));
   const row = "group flex items-center gap-1.5 rounded px-1 py-0.5 text-xs hover:bg-surface-raised";
@@ -40,7 +45,7 @@ export function FieldsPane({
           className="accent-accent"
         />
         <span
-          title="Drag this field to the page, to a visual or to a well"
+          title={[descriptions.get(`${field.dataset} ${field.column}`), "Drag this field to the page, to a visual or to a well"].filter(Boolean).join("\n")}
           onPointerDown={(e) => drag(e, { field }, field.column)}
           className="flex min-w-0 flex-1 cursor-grab touch-none items-center gap-1.5 select-none"
         >

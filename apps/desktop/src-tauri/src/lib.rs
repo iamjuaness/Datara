@@ -156,6 +156,8 @@ pub fn run() {
             commands::datasets::dataset_export,
             commands::datasets::dataset_rules,
             commands::datasets::dataset_save_rules,
+            commands::datasets::dataset_catalog,
+            commands::datasets::dataset_save_catalog,
             commands::datasets::dataset_check_rules,
             commands::datasets::dataset_profile,
             commands::datasets::dataset_profile_run,

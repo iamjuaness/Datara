@@ -1,5 +1,6 @@
 //! Datasets: data sources, dataset identities and dataset versions (spec 5.3, 5.4).
 
+pub mod catalog;
 mod entity;
 mod explorer;
 pub mod profile;

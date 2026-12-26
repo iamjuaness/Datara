@@ -1,5 +1,6 @@
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { Catalog } from "../features/datasets/api";
 
 export const project = {
   id: "019b2c4e-0000-7000-8000-000000000001",
@@ -153,6 +154,7 @@ const savedProfile = {
 type Args = {
   password?: string | null;
   schedule?: unknown;
+  catalog?: Catalog;
   rules?: { check: string }[];
   jobId?: string;
   kind?: string;
@@ -270,6 +272,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
   let hasKey = false;
   let rules: { check: string }[] = [];
   let connections: (typeof connection)[] = [];
+  let catalog: Catalog = { description: "", columns: [] };
   let flow: Record<string, unknown> = { inputs: {}, runs, schedule: null, next_at: null };
   const documents: Record<string, unknown> = {};
   // The import job completes after the command returns, like the real backend.
@@ -312,6 +315,11 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         jobs = [job];
         setTimeout(() => void completeImport(), 0);
         return job;
+      case "dataset_catalog":
+        return { catalog, personal: catalog.columns.filter((c) => c.personal).map((c) => ({ column: c.name, kind: "name" })) };
+      case "dataset_save_catalog":
+        catalog = (args as Args).catalog ?? catalog;
+        return null;
       case "dataset_rules":
         return rules;
       case "dataset_save_rules":

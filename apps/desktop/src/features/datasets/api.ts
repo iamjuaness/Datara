@@ -138,6 +138,7 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("drop_nulls"), columns: z.array(z.string()) }),
   z.object({ op: z.literal("trim"), column: z.string() }),
   z.object({ op: z.literal("change_case"), column: z.string(), case: z.enum(["lower", "upper"]) }),
+  z.object({ op: z.literal("mask"), column: z.string(), how: z.enum(["code", "partial"]), key: z.string().nullable().optional() }),
   z.object({ op: z.literal("replace"), column: z.string(), from: z.string(), to: z.string().nullable().optional() }),
   z.object({ op: z.literal("remove_outliers"), column: z.string() }),
   z.object({
@@ -440,6 +441,43 @@ export function useSaveRules(datasetId: string) {
   return useMutation({
     mutationFn: (rules: QualityRule[]) => invokeCommand("dataset_save_rules", z.null(), { datasetId, rules }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["datasets", datasetId, "rules"] }),
+  });
+}
+
+const personalSchema = z.enum(["email", "phone", "document", "card", "ip", "name", "address", "birth_date", "other"]);
+
+// Keep in sync with crates/domain/src/dataset/catalog.rs.
+const catalogSchema = z.object({
+  description: z.string(),
+  /** `personal` is `null` when Datara decides. */
+  columns: z.array(z.object({ name: z.string(), description: z.string(), personal: z.boolean().nullable() })),
+});
+const dictionarySchema = z.object({
+  catalog: catalogSchema,
+  /** The columns with personal data. Datara needs the profile of the table to find them. */
+  personal: z.array(z.object({ column: z.string(), kind: personalSchema })),
+});
+export type PersonalKind = z.infer<typeof personalSchema>;
+export type Catalog = z.infer<typeof catalogSchema>;
+export type Dictionary = z.infer<typeof dictionarySchema>;
+
+export function dictionaryQuery(datasetId: string) {
+  return {
+    queryKey: ["datasets", datasetId, "catalog"],
+    queryFn: () => invokeCommand("dataset_catalog", dictionarySchema, { datasetId }),
+  };
+}
+
+/** The descriptions of a table and of its columns, and the columns with personal data. */
+export function useDictionary(datasetId: string) {
+  return useQuery(dictionaryQuery(datasetId));
+}
+
+export function useSaveCatalog(datasetId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (catalog: Catalog) => invokeCommand("dataset_save_catalog", z.null(), { datasetId, catalog }),
+    onSuccess: () => client.invalidateQueries({ queryKey: dictionaryQuery(datasetId).queryKey }),
   });
 }
 

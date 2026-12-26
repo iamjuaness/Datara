@@ -5,15 +5,15 @@
 use std::borrow::Cow;
 
 use datara_domain::dataset::transform::{
-    AggregateFunction, ColumnType, Condition, FillStrategy, JoinKind, Step, StepInputs, TextCase,
-    split_names,
+    AggregateFunction, ColumnType, Condition, FillStrategy, JoinKind, MaskMode, Step, StepInputs,
+    TextCase, split_names,
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_shared::ids::DatasetVersionId;
 use polars::prelude::*;
 
 use super::formula::Related;
-use super::{detect, split};
+use super::{detect, mask, split};
 
 /// The temporary column with the position of each row.
 const ROW: &str = "__datara_row";
@@ -560,6 +560,22 @@ pub(super) fn apply(
                 frame.with_column(split::map_text(col(column.as_str()), move |text| {
                     let blank = blanks.contains(text.trim().to_lowercase().as_str());
                     (!blank).then_some(Cow::Borrowed(text))
+                }))
+            }
+            Step::Mask { column, how, key } => {
+                dtype(column)?;
+                let text = col(column.as_str()).cast(DataType::String);
+                let hide: Box<dyn Fn(&str) -> String + Send + Sync> = match how {
+                    MaskMode::Partial => Box::new(mask::partial),
+                    MaskMode::Code => {
+                        let key = key
+                            .clone()
+                            .ok_or_else(|| invalid("the codes need a key.".to_owned()))?;
+                        Box::new(move |value| mask::code(&key, value))
+                    }
+                };
+                frame.with_column(split::map_text(text, move |value| {
+                    Some(Cow::Owned(hide(value)))
                 }))
             }
             Step::MapValues { column, pairs } => {

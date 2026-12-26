@@ -3,6 +3,7 @@
 
 mod rules;
 
+use datara_domain::dataset::catalog::{Catalog, PersonalColumn};
 use datara_domain::dataset::profile::MAX_PROFILE_COLUMNS;
 use datara_domain::dataset::rules::{self as domain_rules, QualityRule, RuleResult};
 use datara_domain::dataset::transform::{self, Step, StepInputs};
@@ -295,6 +296,11 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         let mut inputs = StepInputs::new();
         for (index, step) in steps.iter_mut().enumerate() {
             let number = index + 1;
+            // The ID of a project is random, and no export contains it. All the tables of the
+            // project use it, so the hidden columns can still join.
+            if let Step::Mask { key, .. } = step {
+                key.get_or_insert_with(|| project_id.to_string());
+            }
             for (dataset_id, version_id) in step.inputs() {
                 let not_found = |what: &str| {
                     DomainError::new(
@@ -648,6 +654,33 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             }
         }
         Ok(inputs)
+    }
+
+    /// Returns the data dictionary of a dataset, and the columns of its current version with
+    /// personal data. Without a profile, Datara does not know the columns.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND` or `STORAGE_ERROR`.
+    pub async fn catalog(
+        &self,
+        id: DatasetId,
+    ) -> Result<(Catalog, Vec<PersonalColumn>), DomainError> {
+        let profile = self.profile(id, None).await?;
+        let catalog = self.datasets.catalog(id).await?;
+        let personal = profile.map_or(vec![], |p| catalog.personal(&p));
+        Ok((catalog, personal))
+    }
+
+    /// Replaces the data dictionary of a dataset.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` for a text that is too long, or `STORAGE_ERROR`.
+    pub async fn save_catalog(&self, id: DatasetId, catalog: &Catalog) -> Result<(), DomainError> {
+        self.get(id).await?;
+        catalog.validate()?;
+        self.datasets.save_catalog(id, catalog).await
     }
 
     /// Returns the quality rules of a dataset.

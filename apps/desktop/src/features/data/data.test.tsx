@@ -31,6 +31,42 @@ async function command(name: string, command: string) {
 
 afterEach(() => clearMocks());
 
+describe("the data dictionary", () => {
+  it("saves what a column means and hides its personal data", async () => {
+    const { calls } = setup();
+    const saves = () => calls.filter((c) => c.cmd === "dataset_save_catalog").map((c) => c.args.catalog);
+    const open = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Dictionary" }));
+      const dialog = within(await screen.findByRole("dialog", { name: "Data dictionary of ventas" }));
+      await dialog.findByLabelText("Description of producto");
+      return dialog;
+    };
+    let dialog = await open();
+    fireEvent.change(dialog.getByLabelText("What is this table?"), { target: { value: "One row for each sale." } });
+    fireEvent.change(dialog.getByLabelText("Description of precio"), { target: { value: "In dollars." } });
+    fireEvent.change(dialog.getByLabelText("Personal data in producto"), { target: { value: "yes" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(saves()).toEqual([
+      {
+        description: "One row for each sale.",
+        columns: [
+          { name: "precio", description: "In dollars.", personal: null },
+          { name: "producto", description: "", personal: true },
+        ],
+      },
+    ]);
+
+    dialog = await open();
+    expect(await dialog.findByDisplayValue("In dollars.")).toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "Hide precio" })).not.toBeInTheDocument();
+    openMenu(dialog.getByRole("button", { name: "Hide producto" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Replace with codes" }));
+    const steps = await screen.findByRole("list", { name: "Applied steps" });
+    expect(await within(steps).findByText("Hide the values of producto with codes")).toBeInTheDocument();
+  });
+});
+
 describe("the quality rules", () => {
   it("adds rules, shows which one fails, and can stop the refresh", async () => {
     const { calls } = setup();

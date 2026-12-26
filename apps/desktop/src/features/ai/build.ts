@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { versionsQuery, type Step } from "../datasets/api";
+import { dictionaryQuery, versionsQuery, type Step } from "../datasets/api";
 import { lineage } from "../datasets/lineage";
 import { isNameMode } from "../datasets/steps";
 import { corrections, stepsOf } from "../guide/cleaning";
@@ -70,9 +70,11 @@ export async function notesOf(client: QueryClient, { tables, model, profiles }: 
   const name = (id: string) => tables.find((t) => t.id === id)?.name ?? id;
   const lines = model.relationships.map((r) => `Relationship: many rows of ${name(r.from)} have one row of ${name(r.to)}, with ${r.fromColumn} = ${r.toColumn}. A chart can use the columns of the two tables.`);
   lines.push(...model.measures.map((m) => `Measure that exists: ${m.name} = ${m.formula}`));
+  const personal = await personalColumns(client, tables);
   for (const table of tables) {
     const profile = profiles[table.id] ?? null;
-    const list = profile ? corrections(profile) : [];
+    // A correction can have values of the column in its text.
+    const list = profile ? corrections(profile).filter((c) => !c.issue.column || !personal.has(`${table.id} ${c.issue.column}`)) : [];
     lines.push(...stepsOf(list, (i) => (list[i].recommended ? 0 : null)).map((s) => `Recommended correction of ${table.name}: ${inPlanWords(s)}`));
     // A split is a decision of the goal, so the model only knows that it is possible.
     lines.push(...list.filter((c) => c.issue.kind === "split").map((c) => `Possible step of ${table.name}, only if the goal needs it: ${inPlanWords(c.steps[0])}`));
@@ -104,12 +106,22 @@ export async function makePlan(client: QueryClient, ask: Ask, project: Project, 
 /** The charts that have groups with values. The other charts show the rows, and rows do not go to a model. */
 const SUMMARIES = ["card", "kpi", "line", "area", "column", "bar", "donut", "heatmap", "table", "matrix"];
 
-/** The results of the charts with the facts that the rules calculate from them. */
+/** The columns whose values never go to a model, as `<table> <column>`. */
+async function personalColumns(client: QueryClient, tables: Table[]): Promise<Set<string>> {
+  const found = await Promise.all(tables.map(async (t) => (await client.fetchQuery(dictionaryQuery(t.id))).personal.map((p) => `${t.id} ${p.column}`)));
+  return new Set(found.flat());
+}
+
+/**
+ * The results of the charts with the facts that the rules calculate from them. It leaves out a chart
+ * whose groups are personal data.
+ */
 export async function resultsOf(client: QueryClient, visuals: Visual[], tables: Table[], model: ModelDoc): Promise<ChartResult[]> {
   const results: ChartResult[] = [];
+  const personal = await personalColumns(client, tables);
   for (const visual of visuals.filter((v) => SUMMARIES.includes(v.kind))) {
     const question = questionOf(visual, visual.filters);
-    if (!question) continue;
+    if (!question || question.groups.some((g) => personal.has(`${g.dataset} ${g.column}`))) continue;
     const answer = await fetchAnswer(client, question, { tables, model });
     const { axis, values, legend } = visual.wells;
     const facts: string[] = [];
