@@ -558,8 +558,8 @@ def train(parameters: dict[str, Any], path: str):
             "level": level,
             "score_name": SCORE_NAMES[scoring],
             "score": float(score),
-            # The position is in the mark, because two samples can have the same number of each class.
-            "test_rows": f"{int(hash_pandas_object(y_test.reset_index(drop=True)).sum()):016x}",
+            # The mark has the position of each row in the table, because the sample keeps the part of each class.
+            "test_rows": f"{int(hash_pandas_object(y_test).sum()):016x}",
             "candidates": candidates,
             "notes": notes,
             "confusion": confusion,

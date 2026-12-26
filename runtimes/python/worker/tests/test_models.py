@@ -64,7 +64,7 @@ def test_the_curve_is_equal_to_scikit_learn(tmp_path, random):
     # The same rows with other columns have comparable scores. Other rows do not.
     frame = pd.read_parquet(tmp_path / "training.parquet")
     same, _ = fit(tmp_path, frame.assign(prediction="x"), "left", ["age"])
-    other, _ = fit(tmp_path, frame.iloc[::-1], "left", ["age"])
+    other, _ = fit(tmp_path, frame.iloc[::-1].reset_index(drop=True), "left", ["age"])
     assert same["report"]["test_rows"] == report["test_rows"] != other["report"]["test_rows"]
     _, model = fit(tmp_path, frame, "left", ["age", "plan", "noise"])
 
