@@ -73,6 +73,13 @@ describe("the check of an idea", () => {
     expect(sameCheck(test("regression", ["Age", "TicketPrice"]))).not.toBe(sameCheck(test("regression", ["TicketPrice", "Age"])));
   });
 
+  it("keeps the method of the idea when the profile of the table is not available", () => {
+    const test = (method: AiIdea["method"], columns: string[]) => toCheck({ hypothesis: "", reason: "", method, columns, code: "" }, people.table, rolesOf(people.table, null));
+    expect(test("logistic", ["Survived", "Age"])).toMatchObject({ test: { test: "logistic", target: "Survived" } });
+    expect(test("ab_test", ["Pclass", "Survived"])).toMatchObject({ test: { test: "ab_test", variant: "Pclass" } });
+    expect(test("compare", ["Age", "Survived"])).toMatchObject({ test: { test: "compare", column: "Age", group: "Survived" } });
+  });
+
   it("tells why an idea does not work", () => {
     expect(check("compare", ["Age", "City"])).toBe("The table people has no column City.");
     expect(check("paired", ["Age", "Sex"])).toBe("Sex is not a number column.");
