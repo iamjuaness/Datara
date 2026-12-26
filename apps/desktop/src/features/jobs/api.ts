@@ -43,13 +43,13 @@ export function useCancelJob() {
   });
 }
 
-/** Refreshes the jobs, and the datasets after a completed job, when the backend sends a job event. */
-export function useJobEvents(projectId: string, onFailed?: (job: Job) => void) {
+/** Refreshes the jobs, and the datasets after the end of a job, when the backend sends a job event. */
+export function useJobEvents(projectId: string, onFinished?: (job: Job) => void) {
   const client = useQueryClient();
   // A new function on each render must not start the listeners again.
-  const failed = useRef(onFailed);
+  const finished = useRef(onFinished);
   useEffect(() => {
-    failed.current = onFailed;
+    finished.current = onFinished;
   });
   useEffect(() => {
     const stops = JOB_EVENTS.map((name) =>
@@ -57,8 +57,9 @@ export function useJobEvents(projectId: string, onFailed?: (job: Job) => void) {
         const job = jobSchema.safeParse(event.payload);
         if (!job.success || job.data.project_id !== projectId) return;
         void client.invalidateQueries({ queryKey: jobsKey(projectId) });
-        if (name === "job:failed") failed.current?.(job.data);
-        if (name === "job:completed") {
+        // A refresh of many tables can fail or stop after it changed some of them.
+        if (!isOpen(job.data)) {
+          finished.current?.(job.data);
           void client.invalidateQueries({ queryKey: ["projects", projectId, "datasets"] });
           // A training job adds a model.
           void client.invalidateQueries({ queryKey: ["projects", projectId, "models"] });

@@ -414,6 +414,10 @@ fn parse_response<T: DeserializeOwned>(line: &str) -> Result<T, DomainError> {
         ("failed", _, Some(error)) if error.code == "VALIDATION_FAILED" => {
             Err(DomainError::new(ErrorCode::ValidationFailed, error.message))
         }
+        ("failed", _, Some(error)) if error.code == "SOURCE_UNAVAILABLE" => Err(DomainError::new(
+            ErrorCode::SourceUnavailable,
+            error.message,
+        )),
         (_, _, error) => Err(internal().with_detail(format!(
             "the worker failed: {}",
             error.map(|e| e.message).unwrap_or_default()
@@ -539,7 +543,7 @@ mod tests {
         let err = DatabaseReader::test(&worker, &server, Some("test-1"))
             .await
             .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::ValidationFailed);
+        assert_eq!(err.code(), ErrorCode::SourceUnavailable);
         assert!(
             err.message().starts_with("PostgreSQL: "),
             "{}",

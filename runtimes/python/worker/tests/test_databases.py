@@ -11,7 +11,6 @@ import sqlite3
 from decimal import Decimal
 
 import pyarrow as pa
-import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
@@ -146,6 +145,28 @@ def test_an_error_of_the_driver_has_no_password(tmp_path, monkeypatch):
     assert response["error"]["code"] == "VALIDATION_FAILED"
     message = response["error"]["message"]
     assert message.startswith("SQL Server: login failed: *** SSL certificate problem. To use a server without")
+
+
+@pytest.mark.parametrize(
+    ("message", "code"),
+    [
+        ("connection failed: connection to server at 127.0.0.1, port 5432 failed: Connection refused (0x0000274D/10061)", "SOURCE_UNAVAILABLE"),
+        ("(2003, \"Can't connect to MySQL server on 'h' ([WinError 10061] No se puede establecer una conexi\u00f3n)\")", "SOURCE_UNAVAILABLE"),
+        ("(2013, 'Lost connection to MySQL server during query')", "SOURCE_UNAVAILABLE"),
+        ("Login timeout expired", "SOURCE_UNAVAILABLE"),
+        ("DPY-4011: the database or network closed the connection", "SOURCE_UNAVAILABLE"),
+        ("FATAL: password authentication failed for user \"ana\"", "VALIDATION_FAILED"),
+        ("cannot connect: Login failed for user 'ana'", "VALIDATION_FAILED"),
+        ("relation \"orders\" does not exist", "VALIDATION_FAILED"),
+    ],
+)
+def test_only_a_server_that_does_not_answer_can_be_tried_again(tmp_path, monkeypatch, message, code):
+    def refuse(_settings, _folder):
+        raise OSError(message)
+
+    monkeypatch.setattr(databases, "connect", refuse)
+    response = call("databases.test", {"connection": SETTINGS, "folder": str(tmp_path)})
+    assert response["error"]["code"] == code
 
 
 # The real servers.

@@ -24,10 +24,12 @@ pub enum ErrorCode {
     WorkerUnavailable,
     /// The AI provider refused the request or cannot be reached, for example because of a wrong API key.
     AiProviderError,
+    /// The server of a connection does not answer now. A later attempt can succeed.
+    SourceUnavailable,
 }
 
 impl ErrorCode {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 14] = [
         Self::ProjectNotFound,
         Self::DatasetNotFound,
         Self::InvalidFileFormat,
@@ -41,6 +43,7 @@ impl ErrorCode {
         Self::InternalError,
         Self::WorkerUnavailable,
         Self::AiProviderError,
+        Self::SourceUnavailable,
     ];
 
     /// Returns the text form, the same text as the serialized code.
@@ -60,6 +63,7 @@ impl ErrorCode {
             Self::InternalError => "INTERNAL_ERROR",
             Self::WorkerUnavailable => "WORKER_UNAVAILABLE",
             Self::AiProviderError => "AI_PROVIDER_ERROR",
+            Self::SourceUnavailable => "SOURCE_UNAVAILABLE",
         }
     }
 

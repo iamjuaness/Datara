@@ -6,6 +6,7 @@ pub mod ai;
 pub mod connection;
 pub mod dataset;
 pub mod error;
+pub mod flow;
 pub mod formula;
 pub mod import;
 pub mod job;

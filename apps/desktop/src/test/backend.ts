@@ -152,6 +152,7 @@ const savedProfile = {
 
 type Args = {
   password?: string | null;
+  schedule?: unknown;
   rules?: { check: string }[];
   jobId?: string;
   kind?: string;
@@ -259,7 +260,7 @@ function summary(args: Args) {
 }
 
 /** A fake backend with one project. `calls` records the commands with their arguments. */
-export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = [], initialJobs: Job[] = []) {
+export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = [], initialJobs: Job[] = [], runs: unknown[] = []) {
   const calls: { cmd: string; args: Args }[] = [];
   let datasets = [...initial];
   let jobs = [...initialJobs];
@@ -269,6 +270,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
   let hasKey = false;
   let rules: { check: string }[] = [];
   let connections: (typeof connection)[] = [];
+  let flow: Record<string, unknown> = { inputs: {}, runs, schedule: null, next_at: null };
   const documents: Record<string, unknown> = {};
   // The import job completes after the command returns, like the real backend.
   async function completeImport() {
@@ -447,6 +449,14 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
           jobs = [done];
           void emit("job:completed", done);
         }, 0);
+        return jobs[0];
+      case "flow_get":
+        return flow;
+      case "flow_save_schedule":
+        flow = { ...flow, schedule: (args as Args).schedule ?? null, next_at: (args as Args).schedule ? "2026-12-26T13:00:00Z" : null };
+        return null;
+      case "flow_refresh":
+        jobs = [{ ...job, operation: "project.refresh", label: "Refresh all the tables", status: "running", progress: 0.05, message: "ventas: Reading the source file" }];
         return jobs[0];
       case "dataset_refresh":
         jobs = [{ ...job, operation: "dataset.refresh", label: "Refresh ventas from ventas.csv", status: "running", progress: 0.05, message: "Reading the source file" }];

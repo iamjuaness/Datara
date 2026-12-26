@@ -37,7 +37,10 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `dataset_apply_recipe` | `{ "datasetId", "baseVersionId": string \| null, "steps": Step[] }` | `Job` with the operation `dataset.transform`. The job applies the steps to the version `baseVersionId`, or to the current version, and saves the result as the new current version. The job result is the version ID. An empty recipe without `baseVersionId` gives `VALIDATION_FAILED` at once. An empty recipe with `baseVersionId` goes back to that version. A step that does not match the schema fails the job with `VALIDATION_FAILED`. A failed or cancelled job leaves no new version. |
 | `dataset_derive` | `{ "datasetId", "name", "steps": Step[] }` | `Job` with the operation `dataset.derive`. The job applies the steps to the current version and saves the result as a new dataset with the source type `derived`. The job result is the dataset ID. If the project has the name, the new dataset gets a number, for example `Sales (2)`. |
 | `dataset_rename` | `{ "datasetId", "name" }` | `null`. The name has 1 to 100 characters, without brackets and quotes. A name that another dataset of the project has gives `VALIDATION_FAILED`. |
-| `dataset_refresh` | `{ "datasetId", "complete"?: boolean }` | `Job` with the operation `dataset.refresh`. The job reads the source file again with the import options, and saves the data as a version without a parent. It then applies the recipe steps from the source to the current version, and saves the result as the new current version. The steps read the current versions of the other datasets. A derived dataset applies its steps to the current version of its input dataset. A database source reads its query again. If it is incremental, the job reads only the new rows, and `complete` reads all of them. A quality rule with `blocks` that fails on the result also fails the job. The job result is the version ID. Data that do not fit the steps fail the job and add no version. A source of an older version of Datara has no saved options, so the command gives `VALIDATION_FAILED` at once. A file that is not there, or a step that does not fit the new data, fails the job with `VALIDATION_FAILED`. |
+| `dataset_refresh` | `{ "datasetId", "complete"?: boolean }` | `Job` with the operation `dataset.refresh`. The job reads the source again with the import options. It then applies the recipe steps from the source to the current version, and saves the result as the new current version. The steps read the current versions of the other datasets. A derived dataset applies its steps to the current version of its input dataset. A database source reads its query again. If it is incremental, the job reads only the new rows, and `complete` reads all of them. After the dataset, the job calculates each dataset that reads it. These datasets use the source rows that Datara has. If the data and the steps are equal, the job adds no version. A quality rule with `blocks` that fails on the result also fails the job. The job result is the current version ID. A source of an older version of Datara has no saved options, so the command gives `VALIDATION_FAILED` at once. A file that is not there, or a step that does not fit the new data, fails the job with `VALIDATION_FAILED` and adds no version. |
+| `flow_get` | `{ "projectId" }` | `Flow` |
+| `flow_refresh` | `{ "projectId" }` | `Job` with the operation `project.refresh`. The job refreshes all the datasets, each one after the datasets that it reads. A project has one refresh at a time, and the next one waits. A dataset that fails does not stop the others, but the datasets that read it are skipped. If one dataset fails, the job fails at the end, and its message tells the first reason. A server that does not answer gets three attempts, after 5 and 20 seconds. |
+| `flow_save_schedule` | `{ "projectId", "schedule": Schedule \| null }` | `null`. Replaces the schedule, and `null` removes it. A period of less than 15 minutes, or a schedule without days, gives `VALIDATION_FAILED`. |
 | `dataset_export` | `{ "datasetId", "versionId": string \| null, "format": "csv" \| "parquet" \| "xlsx", "path" }` | `Job` with the operation `dataset.export`. The job writes the version to `path`. A `null` `versionId` exports the current version. `path` must be a full path with the extension of the format, or the command gives `VALIDATION_FAILED` at once. An existing file at `path` is replaced only when the export succeeds. XLSX holds a maximum of 1 048 575 rows and 16 384 columns; a bigger version fails the job with `VALIDATION_FAILED`. Numbers and booleans keep their cell type in XLSX; dates are text. Parquet is a copy of the stored file. The job has no result reference. |
 | `dataset_rules` | `{ "datasetId" }` | `QualityRule[]` in the order of the user |
 | `dataset_save_rules` | `{ "datasetId", "rules": QualityRule[] }` | `null`. Replaces the rules. A rule without its values gives `VALIDATION_FAILED`. |
@@ -235,6 +238,34 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 - `points` has the real value and the prediction of some test rows.
 - `inputs` has `{ "name", "kind": "number" | "category" | "date", "value", "options" }` for the form of `model_predict_one`.
 
+### Flow
+
+```json
+{
+  "inputs": { "<datasetId>": ["<datasetId>"] },
+  "runs": [
+    {
+      "dataset_id": "string",
+      "scheduled": false,
+      "status": "completed | unchanged | failed | skipped | cancelled",
+      "attempts": 1,
+      "row_count": 2010,
+      "message": null,
+      "changes": [{ "change": "type", "column": "total", "from": "Int64", "to": "String" }],
+      "started_at": "2026-12-26T03:40:35Z",
+      "finished_at": "2026-12-26T03:40:36Z"
+    }
+  ],
+  "schedule": { "every": "day", "time": "08:00", "weekdays": [1, 2, 3, 4, 5] },
+  "next_at": "2026-12-28T13:00:00Z"
+}
+```
+
+- `inputs` has the datasets that each dataset reads.
+- `runs` has the newest record first. `changes` has the columns that the source changed: `added`, `removed` or `type`.
+- A `Schedule` is `{ "every": "minutes", "minutes" }` or `{ "every": "day", "time", "weekdays" }`. The time is local. Monday is 1 and Sunday is 7.
+- The backend starts the scheduled refreshes while the app is open. A time that passed while the app was closed gives one refresh.
+
 ## Events
 
 The backend sends these events to the webview. Events only update the UI. The `jobs` table keeps the job state.
@@ -268,6 +299,6 @@ At start, the app marks the jobs of the previous run that did not finish as `fai
 
 ## Error codes
 
-`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `VALIDATION_FAILED`, `INTERNAL_ERROR`, `WORKER_UNAVAILABLE`, `AI_PROVIDER_ERROR`.
+`PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `VALIDATION_FAILED`, `INTERNAL_ERROR`, `WORKER_UNAVAILABLE`, `AI_PROVIDER_ERROR`, `SOURCE_UNAVAILABLE`.
 
 `VALIDATION_FAILED` means that the user input is not valid. The message tells the user what to correct.

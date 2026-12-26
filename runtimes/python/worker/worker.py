@@ -1124,7 +1124,7 @@ def handle(line: str | bytes) -> dict[str, Any]:
             "protocol_version": PROTOCOL_VERSION,
             "request_id": request_id,
             "status": "failed",
-            "error": {"code": "VALIDATION_FAILED", "message": str(error)},
+            "error": {"code": getattr(error, "code", "VALIDATION_FAILED"), "message": str(error)},
         }
     except Exception as error:  # noqa: BLE001 - the app needs a response for every request.
         print(f"worker error: {error!r}", file=sys.stderr)

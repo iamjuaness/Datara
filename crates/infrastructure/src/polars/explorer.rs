@@ -81,6 +81,11 @@ impl DatasetReader for PolarsDatasetReader {
         run_blocking(move || write_version(&source, &steps, &inputs, &target)).await
     }
 
+    async fn same_data(&self, left: &Path, right: &Path) -> Result<bool, DomainError> {
+        let (left, right) = (left.to_owned(), right.to_owned());
+        run_blocking(move || same_data(&left, &right)).await
+    }
+
     async fn export(
         &self,
         source: &Path,
@@ -99,6 +104,28 @@ impl DatasetReader for PolarsDatasetReader {
         let path = path.to_owned();
         run_blocking(move || super::profile::profile(&path, max_columns)).await
     }
+}
+
+/// Compares one column at a time, so the memory holds two columns and not two tables.
+fn same_data(left: &Path, right: &Path) -> Result<bool, DomainError> {
+    let read = |path: &Path, what: Expr| {
+        let frame = scan(path)?.select([what]).collect();
+        frame.map_err(|e| read_error(path, &e.to_string()))
+    };
+    let schema = |path: &Path| {
+        let schema = scan(path)?.collect_schema();
+        schema.map_err(|e| read_error(path, &e.to_string()))
+    };
+    let columns = schema(left)?;
+    if columns != schema(right)? || read(left, len())? != read(right, len())? {
+        return Ok(false);
+    }
+    for name in columns.iter_names() {
+        if !read(left, col(name.clone()))?.equals_missing(&read(right, col(name.clone()))?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn write_version(

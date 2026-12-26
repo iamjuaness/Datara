@@ -6,6 +6,7 @@
 mod analysis_repository;
 mod connection_repository;
 mod dataset_repository;
+mod flow_repository;
 mod job_repository;
 mod model_repository;
 mod project_repository;
@@ -23,6 +24,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 pub use analysis_repository::SqliteAnalysisRepository;
 pub use connection_repository::SqliteConnectionRepository;
 pub use dataset_repository::SqliteDatasetRepository;
+pub use flow_repository::SqliteFlowRepository;
 pub use job_repository::SqliteJobRepository;
 pub use model_repository::SqliteModelRepository;
 pub use project_repository::SqliteProjectRepository;

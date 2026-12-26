@@ -4,6 +4,7 @@ pub mod ai;
 pub mod app;
 pub mod connections;
 pub mod datasets;
+pub mod flow;
 pub mod imports;
 pub mod jobs;
 pub mod models;

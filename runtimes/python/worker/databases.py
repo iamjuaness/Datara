@@ -61,6 +61,10 @@ COMMANDS = re.compile(
 class DatabaseError(Exception):
     """An error that the user can correct. The message is safe to show."""
 
+    def __init__(self, message: str, code: str = "VALIDATION_FAILED"):
+        super().__init__(message)
+        self.code = code
+
 
 def checked(kind: str, query: str) -> str:
     """The query without its last `;`. Refuses a text that is not one SELECT."""
@@ -163,6 +167,18 @@ def close(kind: str, connection) -> None:
         pass
 
 
+# A server that does not answer now. The numbers are the errors of a Windows connection, because their
+# text is in the language of the computer. A login that the server refuses is never here: a second
+# attempt with an incorrect password can block the account.
+UNAVAILABLE = re.compile(
+    r"refused|timed? ?out|unreachable|reset by|closed the connection|connection (was |is )?(closed|lost)|lost connection"
+    r"|can't connect|cannot connect|could not translate|getaddrinfo|network-related|starting up|shutting down"
+    r"|too many (clients|connections)|\b(10051|10053|10054|10060|10061|10065|11001)\b",
+    re.IGNORECASE,
+)
+REFUSED = re.compile(r"password|authentication|access denied|login failed|logon denied", re.IGNORECASE)
+
+
 def explain(kind: str, error: Exception, password: str | None) -> DatabaseError:
     """The message of the driver in one line, with the next step for a frequent cause."""
     message = " ".join(str(a) for a in error.args if a) or type(error).__name__
@@ -172,7 +188,8 @@ def explain(kind: str, error: Exception, password: str | None) -> DatabaseError:
         message = message.replace(password, "***")
     if re.search(r"certificate|\bssl\b|\btls\b|encrypt", message, re.IGNORECASE):
         message = message.rstrip(".") + ". To use a server without a certificate that this computer trusts, select another security option."
-    return DatabaseError(f"{NAMES[kind]}: {message}")
+    code = "SOURCE_UNAVAILABLE" if UNAVAILABLE.search(message) and not REFUSED.search(message) else "VALIDATION_FAILED"
+    return DatabaseError(f"{NAMES[kind]}: {message}", code)
 
 
 def unique(names: list[str]) -> list[str]:

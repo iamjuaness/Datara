@@ -22,12 +22,12 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 14. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 15. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
 | A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas | REST, Google Sheets, BigQuery, Snowflake |
-| B. Automatización | Receta que se repite en cada refresco, exportación CSV, XLSX y Parquet | Registro de trabajos, tablas derivadas | Programación, reintentos, orden de dependencias, control de esquemas |
+| B. Automatización | Receta que se repite en cada refresco, orden de dependencias, reintentos, registro por tabla, cambios de columnas, exportación CSV, XLSX y Parquet | Programación: solo con Datara abierto | Avisos por correo, refresco con Datara cerrado |
 | C. Estadística | t-test, ANOVA, chi-cuadrado, normalidad, regresión lineal, pronóstico, segmentos, filas raras | Correlación de Pearson, tamaños de efecto | Pruebas no paramétricas, Spearman, Kendall, logística, A/B, supervivencia, causal, Monte Carlo, PCA |
 | D. Machine learning | Comparación automática, validación cruzada, matriz de confusión, importancia, predicción | Aviso de fuga de datos, modelos guardados | Curvas ROC y PR, ajustes de cada algoritmo, SHAP, versiones, drift |
 | E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel | — | Notebook de Python, explorador de variables, registro de experimentos |
@@ -99,11 +99,47 @@ Objetivo: una persona se conecta a la base de su empresa, trae solo lo que neces
 6. Detener un refresco con una regla y conservar la versión anterior.
 7. Borrar una conexión y su contraseña. Las tablas que usó siguen en el proyecto.
 
-## 5. Etapas siguientes
+## 5. Etapa 15 — Flujos y automatización
+
+Estado: terminada (2026-12-25). Pruebas en `docs/development/stage-15-acceptance.md`.
+
+Objetivo: un proceso de limpieza que se repite solo, en el orden correcto, y que dice qué pasó.
+
+**Alcance**
+
+- Un refresco sigue las dependencias: primero los orígenes, después las tablas que los usan.
+- Una vista **Flow** con los orígenes, las tablas, sus dependencias y el resultado del último refresco.
+- Tres intentos cuando el servidor no responde.
+- Un registro por tabla: hora, duración, filas, intentos, resultado y columnas que cambiaron.
+- Un refresco programado por proyecto: cada cierto tiempo, o a una hora de días elegidos.
+
+**Fuera de alcance**
+
+- Refrescar con Datara cerrado. Al abrir, Datara ejecuta una vez el refresco que faltó.
+- Avisos por correo o por mensajes.
+
+**Reglas**
+
+- Refrescar una tabla también calcula otra vez las tablas que la usan. Esas tablas no leen de nuevo su origen.
+- Si una tabla falla, las tablas que dependen de ella no se calculan. Las demás siguen.
+- Un proyecto tiene un solo refresco a la vez.
+- Una contraseña incorrecta no se reintenta, porque el servidor puede bloquear la cuenta.
+- Si los datos no cambiaron, Datara no crea otra versión.
+- Datara borra solo las versiones que hizo un refresco programado, y conserva las últimas diez.
+
+**Criterios de aceptación**
+
+1. Refrescar todas las tablas da el mismo resultado con cualquier orden de creación.
+2. Un servidor que responde en el segundo intento completa el refresco, y el registro muestra dos intentos.
+3. Una contraseña incorrecta tiene un solo intento.
+4. Una tabla que falla no detiene las tablas que no dependen de ella.
+5. El registro muestra una columna nueva, una columna borrada y un tipo que cambió.
+6. Un refresco programado se ejecuta a su hora. Si Datara estaba cerrado, se ejecuta una vez al abrir.
+7. Un refresco sin cambios no crea una versión. Una versión que hizo el usuario nunca se borra.
+
+## 6. Etapas siguientes
 
 El alcance final de cada etapa se escribe en este documento antes de empezarla.
-
-**Etapa 15 — Flujos y automatización.** Una vista de flujo muestra las tablas y sus dependencias. Un refresco sigue ese orden, reintenta los errores de red y registra duración y filas. El usuario programa el refresco. Datara avisa si el origen cambia sus columnas.
 
 **Etapa 16 — Catálogo, linaje y entregables.** Cada tabla y cada columna tienen una descripción. Datara reconoce datos personales y los puede enmascarar. El informe tiene portada, método, resultados, límites y fuentes. Se exporta a PDF y PowerPoint.
 
@@ -119,7 +155,7 @@ El alcance final de cada etapa se escribe en este documento antes de empezarla.
 
 **Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
 
-## 6. Prueba final del producto
+## 7. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 

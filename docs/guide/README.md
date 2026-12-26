@@ -93,6 +93,28 @@ A rule tells what the data must meet. For example: the order number is in one ro
 A rule never changes the data. When a rule stops a refresh, the table and the report keep their last data.
 The list of tables shows the tables with rules that fail. The **Check** step of the guide shows all the results.
 
+## Refresh the tables without your help
+
+The **Flow** view shows where the data come from. The files and the servers are at the left. Each table is at the right of the tables that it reads.
+
+1. Open the **Flow** view.
+2. Select **Refresh all**. Datara reads each source, applies the steps, and calculates the tables in the correct order.
+3. Read the result in each table. The pane at the right has the time, the rows and the reason of a failure.
+4. To see the refreshes of one table only, select it.
+5. To repeat the refresh, select **Schedule**. Select a period of time, or a time and the days.
+
+| Result | Meaning |
+| --- | --- |
+| Refreshed | The table has new data |
+| No new data | The source did not change, so there is no new version |
+| Failed | The table keeps its last data. Read the reason. |
+| Not refreshed | A table that this table reads failed |
+| Columns changed | The source has a new column, lost a column or changed a type |
+
+If a server does not answer, Datara tries again after 5 seconds and after 20 seconds.
+Datara refreshes only while it is open. If a time passes while it is closed, Datara refreshes one time when you open it.
+A scheduled refresh keeps the last ten versions that it made. Datara never deletes a version that you made.
+
 ## Let the AI do the work (optional)
 
 Datara can ask a model for a plan of the complete analysis. The model proposes, and Datara calculates.
@@ -117,6 +139,7 @@ The check finds wrong numbers. It does not find a wrong interpretation, so read 
 | **Report** view | Report view | Dashboard and worksheet |
 | **Data** view, **Applied steps** | Power Query | Data Source page and Tableau Prep |
 | **Model** view | Model view | Relationships |
+| **Flow** view | Lineage view, Scheduled refresh | Tableau Prep flow, Extract refresh |
 | **SQL** view | No equal | Custom SQL |
 | **Analyze** view | Key influencers, Analytics pane | Analytics pane, Explain Data |
 | Fields in the **Data** pane | Data pane | Data pane |

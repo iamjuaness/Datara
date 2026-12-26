@@ -6,13 +6,12 @@ use std::path::PathBuf;
 use datara_application::imports::{IMPORT_OPERATION, ImportInput, ImportService};
 use datara_domain::import::{Area, ColumnInfo, Layout, TablePreview};
 use datara_infrastructure::polars::PolarsTabularReader;
-use datara_shared::ids::{DatasetId, ProjectId};
+use datara_shared::ids::ProjectId;
 use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::{SqliteDatasetRepository, SqliteProjectRepository};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::commands::connections::Connections;
 use crate::commands::jobs::{JobDto, Jobs};
 use crate::error::IpcError;
 
@@ -22,16 +21,6 @@ pub type Imports = ImportService<
     SqliteDatasetRepository,
     LocalStorageProvider,
     PolarsTabularReader,
->;
-
-/// The refresh service that the app keeps in its state.
-pub type Refresh = datara_application::refresh::RefreshService<
-    SqliteProjectRepository,
-    SqliteDatasetRepository,
-    LocalStorageProvider,
-    PolarsTabularReader,
-    datara_infrastructure::polars::PolarsDatasetReader,
-    Connections,
 >;
 
 /// The import options from the import dialog. The file extension selects the format.
@@ -168,35 +157,6 @@ pub async fn import_dataset(
     Ok(job.into())
 }
 
-/// Starts a job that reads the source of a dataset again and applies the recipe of the current
-/// version again (spec 11.18). With `complete`, an incremental source also reads its old rows. The
-/// job result is the id of the new version.
-#[tauri::command]
-pub async fn dataset_refresh(
-    refresh: State<'_, Refresh>,
-    jobs: State<'_, Jobs>,
-    dataset_id: DatasetId,
-    complete: Option<bool>,
-) -> Result<JobDto, IpcError> {
-    let request = refresh
-        .prepare(dataset_id, complete.unwrap_or_default())
-        .await?;
-    let label = request.label().to_owned();
-    let service = refresh.inner().clone();
-    let job = jobs
-        .submit(
-            request.project_id(),
-            datara_application::refresh::REFRESH_OPERATION,
-            &label,
-            move |job| async move {
-                let version = service.run(request, &job).await?;
-                Ok(Some(version.id.to_string()))
-            },
-        )
-        .await?;
-    Ok(job.into())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -204,7 +164,9 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use datara_storage::sqlite::open_in_memory;
+    use datara_application::refresh::RefreshService;
+    use datara_domain::error::ErrorCode;
+    use datara_storage::sqlite::{SqliteFlowRepository, open_in_memory};
     use serde_json::{Value, json};
     use tauri::ipc::{CallbackFn, InvokeBody};
     use tauri::test::{
@@ -217,6 +179,7 @@ mod tests {
     use crate::commands::connections::fakes::FileServer;
     use crate::commands::connections::{self, Connections};
     use crate::commands::datasets::{self, Datasets};
+    use crate::commands::flow::{self, Flows};
     use crate::commands::jobs::{self, EventNotifier};
     use crate::commands::models::{self, Models};
     use crate::commands::projects::{self, Projects};
@@ -259,10 +222,11 @@ mod tests {
         let storage = LocalStorageProvider::new(data.path());
         let jobs_pool = pool.clone();
         let plugins = datara_infrastructure::plugins::WasmPlugins::new(data.path().join("plugins"));
+        let server = FileServer::default();
         let connections = Connections::new(
             datara_storage::sqlite::SqliteConnectionRepository::new(pool.clone()),
             Default::default(),
-            FileServer::default(),
+            server.clone(),
         );
         let app = mock_builder()
             .manage(connections.clone())
@@ -273,16 +237,24 @@ mod tests {
                 storage.clone(),
                 PolarsTabularReader::new(plugins.clone()),
             ))
-            .manage(Refresh::new(
-                Imports::new(
-                    SqliteProjectRepository::new(pool.clone()),
-                    SqliteDatasetRepository::new(pool.clone()),
-                    storage.clone(),
-                    PolarsTabularReader::new(plugins),
-                ),
-                datasets_service(&pool, &storage),
-                connections,
-            ))
+            .manage(server)
+            .manage(
+                Flows::new(
+                    RefreshService::new(
+                        Imports::new(
+                            SqliteProjectRepository::new(pool.clone()),
+                            SqliteDatasetRepository::new(pool.clone()),
+                            storage.clone(),
+                            PolarsTabularReader::new(plugins),
+                        ),
+                        datasets_service(&pool, &storage),
+                        connections,
+                    ),
+                    datasets_service(&pool, &storage),
+                    SqliteFlowRepository::new(pool.clone()),
+                )
+                .with_waits([Duration::ZERO; 2]),
+            )
             .manage(Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
@@ -341,7 +313,10 @@ mod tests {
                 models::model_delete,
                 models::model_predict,
                 models::model_predict_one,
-                dataset_refresh,
+                flow::dataset_refresh,
+                flow::flow_get,
+                flow::flow_refresh,
+                flow::flow_save_schedule,
                 crate::commands::plugins::plugin_list,
                 crate::commands::plugins::plugin_install,
                 crate::commands::plugins::plugin_remove,
@@ -1398,6 +1373,204 @@ mod tests {
         assert_eq!(get()["row_count"], 3);
     }
 
+    /// The runs of the last refresh as `name status attempts`, oldest first.
+    fn last_runs(app: &TestApp, project_id: &str, count: usize) -> Vec<String> {
+        let flow = invoke(app, "flow_get", json!({ "projectId": project_id })).unwrap();
+        let tables = invoke(app, "dataset_list", json!({ "projectId": project_id })).unwrap();
+        let name = |id: &Value| {
+            let tables = tables.as_array().unwrap();
+            let table = tables.iter().find(|t| &t["id"] == id).unwrap();
+            table["name"].as_str().unwrap().to_owned()
+        };
+        let mut runs: Vec<String> = flow["runs"].as_array().unwrap()[..count]
+            .iter()
+            .map(|r| {
+                let status = r["status"].as_str().unwrap();
+                format!("{} {status} {}", name(&r["dataset_id"]), r["attempts"])
+            })
+            .collect();
+        runs.reverse();
+        runs
+    }
+
+    #[test]
+    fn a_flow_refreshes_the_tables_in_order() {
+        let app = app();
+        let project_id = create_project(&app);
+        let file = |name: &str| app.data.path().join(format!("{name}.csv"));
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let table = |name: &str, text: &str| {
+            fs::write(file(name), text).unwrap();
+            import(&app, &project_id, &file(name), csv.clone())["id"].clone()
+        };
+        let run = |cmd: &str, args: Value| finished(&app, &invoke(&app, cmd, args).unwrap());
+        // The sales read the cities with a step, but they are older. `by_city` comes from the sales.
+        let sales = table("sales", "city_id,total\n1,10\n2,20\n");
+        let cities = table("cities", "id,city\n1,north\n2,south\n");
+        let other = table("other", "a\n1\n");
+        let join = json!([{ "op": "join", "dataset_id": cities, "how": "left", "on": [{ "left": "city_id", "right": "id" }] }]);
+        let job = run(
+            "dataset_apply_recipe",
+            json!({ "datasetId": sales, "steps": join }),
+        );
+        assert_eq!(job["status"], "completed", "{job}");
+        let sum = json!([{ "op": "sql", "query": "SELECT city, SUM(total) AS total FROM data GROUP BY city ORDER BY city" }]);
+        let job = run(
+            "dataset_derive",
+            json!({ "datasetId": sales, "name": "by_city", "steps": sum }),
+        );
+        assert_eq!(job["status"], "completed", "{job}");
+        let by_city = job["result_ref"].clone();
+        let rows = |id: &Value| {
+            let args = json!({ "datasetId": id, "page": { "offset": 0, "limit": 10 } });
+            invoke(&app, "dataset_preview", args).unwrap()["rows"].clone()
+        };
+        assert_eq!(rows(&by_city), json!([["north", "10"], ["south", "20"]]));
+
+        let args = json!({ "projectId": project_id });
+        let flow = invoke(&app, "flow_get", args.clone()).unwrap();
+        assert_eq!(flow["inputs"][sales.as_str().unwrap()], json!([cities]));
+        assert_eq!(flow["inputs"][by_city.as_str().unwrap()], json!([sales]));
+        assert_eq!(flow["schedule"], Value::Null);
+
+        // The change of the first table arrives at the last table in one refresh.
+        fs::write(file("cities"), "id,city,zone\n1,NORTH,a\n2,SOUTH,b\n").unwrap();
+        fs::write(file("sales"), "city_id,total\n1,11\n2,20\n").unwrap();
+        assert_eq!(run("flow_refresh", args.clone())["status"], "completed");
+        assert_eq!(rows(&by_city), json!([["NORTH", "11"], ["SOUTH", "20"]]));
+        let runs = last_runs(&app, &project_id, 4);
+        assert_eq!(
+            runs,
+            [
+                "cities completed 1",
+                "sales completed 1",
+                "other unchanged 1",
+                "by_city completed 1"
+            ]
+        );
+        let flow = invoke(&app, "flow_get", args.clone()).unwrap();
+        assert_eq!(
+            flow["runs"][3]["changes"],
+            json!([{ "change": "added", "column": "zone" }])
+        );
+
+        // One table: its dependents use the rows that Datara has, so their files are not necessary.
+        fs::write(file("cities"), "id,city,zone\n1,N,a\n2,S,b\n").unwrap();
+        fs::remove_file(file("sales")).unwrap();
+        let one = json!({ "datasetId": cities });
+        assert_eq!(run("dataset_refresh", one.clone())["status"], "completed");
+        assert_eq!(rows(&by_city), json!([["N", "11"], ["S", "20"]]));
+        let versions = invoke(&app, "dataset_versions", json!({ "datasetId": sales })).unwrap();
+        // The source rows of the sales did not change, so the new version uses the same rows.
+        assert_eq!(
+            versions[0]["parent_version_id"],
+            versions[1]["parent_version_id"]
+        );
+
+        // The sales have no file: the table that reads them does not change, and the others continue.
+        fs::write(file("other"), "a\n1\n2\n").unwrap();
+        let job = run("flow_refresh", args);
+        assert_eq!(job["status"], "failed");
+        let message = job["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("1 of 4 tables failed. sales: The source file"),
+            "{message}"
+        );
+        assert_eq!(
+            last_runs(&app, &project_id, 4),
+            [
+                "cities unchanged 1",
+                "sales failed 1",
+                "other completed 1",
+                "by_city skipped 0"
+            ]
+        );
+        assert_eq!(rows(&other), json!([["1"], ["2"]]));
+        assert_eq!(rows(&by_city), json!([["N", "11"], ["S", "20"]]));
+    }
+
+    #[test]
+    fn a_server_that_does_not_answer_is_tried_again_and_a_schedule_runs() {
+        let app = app();
+        let project_id = create_project(&app);
+        let path = app.data.path().join("rows.csv");
+        fs::write(&path, "id\n1\n").unwrap();
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let id = import(&app, &project_id, &path, csv)["id"].clone();
+        let folder = app.data.path().join("projects").join(&project_id);
+        let source = folder
+            .join("datasets")
+            .join(id.as_str().unwrap())
+            .join("v1.parquet");
+        let server = json!({
+            "kind": "postgres", "host": source, "port": null,
+            "database": "shop", "user": "ana", "security": "verify",
+        });
+        let args =
+            json!({ "connectionId": null, "name": "Shop", "server": server, "password": "test-1" });
+        let connection = invoke(&app, "connection_save", args).unwrap();
+        let args = json!({
+            "projectId": project_id, "connectionId": connection["id"], "name": "orders",
+            "query": "SELECT 1", "incremental": null,
+        });
+        let job = finished(&app, &invoke(&app, "connection_import", args).unwrap());
+        let orders = json!({ "datasetId": job["result_ref"] });
+        let refresh = |errors: &[ErrorCode]| {
+            let server = app.app.state::<FileServer>();
+            *server.errors.lock().unwrap() = errors.to_vec();
+            finished(
+                &app,
+                &invoke(&app, "dataset_refresh", orders.clone()).unwrap(),
+            )
+        };
+        let gone = ErrorCode::SourceUnavailable;
+        assert_eq!(refresh(&[gone])["status"], "completed");
+        assert_eq!(last_runs(&app, &project_id, 1), ["orders unchanged 2"]);
+        assert_eq!(
+            refresh(&[gone, gone, gone])["error_code"],
+            "SOURCE_UNAVAILABLE"
+        );
+        assert_eq!(last_runs(&app, &project_id, 1), ["orders failed 3"]);
+        // A refused password has one attempt.
+        assert_eq!(refresh(&[ErrorCode::ValidationFailed])["status"], "failed");
+        assert_eq!(last_runs(&app, &project_id, 1), ["orders failed 1"]);
+
+        let save = |schedule: Value| {
+            let args = json!({ "projectId": project_id, "schedule": schedule });
+            invoke(&app, "flow_save_schedule", args)
+        };
+        let bad = save(json!({ "every": "minutes", "minutes": 1 }));
+        assert_eq!(bad.unwrap_err()["code"], "VALIDATION_FAILED");
+        save(json!({ "every": "minutes", "minutes": 60 })).unwrap();
+        let get = || invoke(&app, "flow_get", json!({ "projectId": project_id })).unwrap();
+        assert_eq!(
+            get()["schedule"],
+            json!({ "every": "minutes", "minutes": 60 })
+        );
+        assert!(get()["next_at"].is_string());
+        let flows = app.app.state::<Flows>();
+        let after = |hours: i64| jiff::Timestamp::now() + jiff::SignedDuration::from_hours(hours);
+        let due = |hours: i64| {
+            let due = tauri::async_runtime::block_on(flows.take_due(after(hours))).unwrap();
+            due.len()
+        };
+        // Three periods passed while the app was closed: one refresh starts.
+        assert_eq!((due(0), due(3), due(3)), (0, 1, 0));
+        let run = async {
+            let project_id: ProjectId = project_id.parse().unwrap();
+            let flow = flows.prepare(project_id, None, true).await?;
+            flows
+                .run(flow, &datara_application::jobs::JobContext::detached())
+                .await
+        };
+        tauri::async_runtime::block_on(run).unwrap();
+        assert_eq!(get()["runs"][0]["scheduled"], true);
+        save(Value::Null).unwrap();
+        assert_eq!(due(9), 0);
+    }
+
     #[test]
     fn a_refresh_reads_the_source_again_and_applies_the_recipe() {
         let app = app();
@@ -1446,7 +1619,17 @@ mod tests {
         assert_eq!(versions[0]["parent_version_id"], versions[1]["id"]);
         assert_eq!(versions[1]["parent_version_id"], Value::Null);
         assert_eq!(versions[1]["steps"], json!([]));
-        // A second refresh does not repeat the steps.
+        // A second refresh does not repeat the steps. Without new data, it makes no version.
+        assert_eq!(refresh(&app)["status"], "completed");
+        let again = invoke(
+            &app,
+            "dataset_versions",
+            json!({ "datasetId": dataset["id"] }),
+        );
+        assert_eq!(again.unwrap().as_array().unwrap().len(), 4);
+        fs::write(&path, "region,amount\n north ,10\nsouth,20\n east ,31\n").unwrap();
+        assert_eq!(refresh(&app)["status"], "completed");
+        fs::write(&path, "region,amount\n north ,10\nsouth,20\n east ,30\n").unwrap();
         assert_eq!(refresh(&app)["status"], "completed");
         let versions = invoke(
             &app,
