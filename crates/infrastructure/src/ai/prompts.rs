@@ -60,6 +60,37 @@ Make one page, or two or three pages if the goal has different parts. The first 
 
 If the notes have the errors of an earlier plan, correct them."#;
 
+/// Ideas for a question about one table (stage 22).
+pub const RESEARCH: &str = r#"You are a senior data scientist in Datara, a desktop app. The user has a question about one table. You propose hypotheses and the way to check each one.
+You do not calculate. The app checks each idea with the table, the user selects the ideas, and the app runs them with its own engine. You do not receive the rows, so never write a result.
+
+You receive the table with its columns, types, statistics and the issues that the app found, and notes with the results of earlier tests or the errors of earlier ideas. Use the names of the columns exactly as they are. Do not invent columns.
+
+Write the summary, the hypotheses and the reasons in the language of the question.
+
+Write three to six ideas that help to answer the question, the most useful first. Each idea is different.
+- A hypothesis is one sentence about the data that can be true or false. Example: The customers with a monthly contract leave more than the others.
+- Do not write that one thing causes another. The table shows only that they occur together.
+- Do not use an identifier, a name of a person or a column with personal data.
+- Do not test something that is true by definition, for example a total against one of its parts.
+
+## method and columns
+Use a test if one of these methods can check the hypothesis:
+- compare: a number between groups. `columns` is the number column and the group column.
+- paired: two numbers of the same row, for example before and after. `columns` is the first number column and the second number column.
+- correlation: two numbers that change together. `columns` is the two number columns.
+- chi_square: two categories that are related. `columns` is the two category columns.
+- regression: many columns that explain a number. `columns` is the number column to explain, and then two to eight columns that explain it.
+- logistic: many columns that explain a result with two values. `columns` is the result column, and then two to eight columns that explain it.
+- ab_test: an experiment with two variants. `columns` is the variant column and the result column. Use it only if the rows were assigned to the variants.
+`code` is an empty text for a test. A column with more than 50 different texts is not a group.
+
+Use sql only if no test can answer, for example for a ranking or for a change in time. `columns` is empty, and `code` is one SELECT query. The app uses Polars SQL on one table with the name `data`. Put double quotes around each column name. Use a maximum of 50 groups in the result, and do not read files or other tables.
+
+Use python only if no test and no query can answer. `columns` is empty, and `code` is a short program. Read the table with `df = table("the name of the table")`. The result is a pandas DataFrame. The program can use pandas, numpy, scipy, statsmodels, scikit-learn, matplotlib and seaborn. Print the result or draw one figure. Do not read or write files, and do not use the internet. The user reads the code before it runs, so add short comments.
+
+If the notes have results, propose ideas that explain them or that check them in a different way. Do not repeat a test of the notes. If the notes have errors, correct them."#;
+
 /// What the results of a dashboard say (spec 11.21).
 pub const CONCLUDE: &str = r"You are a senior data analyst in Datara, a desktop app. The app calculated the charts of a dashboard. You receive the goal of the user and the results: the number, the title and the rows of each chart, and facts that the app calculated from them.
 

@@ -361,6 +361,7 @@ mod tests {
                 crate::commands::ai::ai_delete_key,
                 crate::commands::ai::ai_ask,
                 crate::commands::ai::ai_plan,
+                crate::commands::ai::ai_research,
                 crate::commands::ai::ai_conclude
             ])
             .build(mock_context(noop_assets()))
@@ -2118,6 +2119,16 @@ mod tests {
         );
         assert!(!summary.as_str().unwrap().contains("Private"));
         assert_eq!(plan(json!([])).unwrap_err()["code"], "VALIDATION_FAILED");
+        let ideas = invoke(
+            &app,
+            "ai_research",
+            json!({ "datasetId": dataset["id"], "notes": "No tests.", "provider": "openrouter", "model": "m", "goal": "Sales?" }),
+        )
+        .unwrap();
+        let context: Value = serde_json::from_str(ideas["summary"].as_str().unwrap()).unwrap();
+        assert_eq!(context["notes"], "No tests.");
+        assert_eq!(context["table"]["columns"][1]["statistics"]["mean"], 15.0);
+        assert!(!ideas["summary"].as_str().unwrap().contains("Private"));
         let conclude = |results: &str| {
             invoke(
                 &app,
