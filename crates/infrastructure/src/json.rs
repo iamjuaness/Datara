@@ -73,6 +73,22 @@ fn failed(path: &Path, err: &dyn std::fmt::Display) -> DomainError {
 /// Finds the lists of records of a document.
 fn lists(document: Value) -> Vec<(String, Vec<Value>)> {
     let root = match document {
+        // Some services send the facts of the answer, and then the records: [{"page": 1}, [{…}, {…}]].
+        Value::Array(items) if items.iter().any(Value::is_object) => {
+            let mut found: Vec<(String, Vec<Value>)> = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                if let Value::Array(records) = item
+                    && records.iter().any(Value::is_object)
+                {
+                    found.push((format!("List {}", index + 1), records.clone()));
+                }
+            }
+            if found.is_empty() {
+                found.push((ALL.to_owned(), items));
+            }
+            found.sort_by_key(|(_, items)| std::cmp::Reverse(items.len()));
+            return found;
+        }
         Value::Array(items) => return vec![(ALL.to_owned(), items)],
         Value::Object(root) => root,
         other => return vec![(ALL.to_owned(), vec![other])],
@@ -327,6 +343,7 @@ mod tests {
             r#"{"a": [1, 2], "b": ["x", "y"]}"#,
             r#"{"a": {"0": 1, "1": 2}, "b": {"0": "x", "1": "y"}}"#,
             r#"[["a", "b"], [1, "x"], [2, "y"]]"#,
+            r#"[{"page": 1, "total": 2}, [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}]]"#,
             r#"{"status": "ok", "answer": {"items": [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}]}}"#,
         ] {
             assert_eq!(shape(&table(text)), expected, "{text}");
