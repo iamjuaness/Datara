@@ -116,7 +116,7 @@ export function shareMeasure(value: Value, facts: TableFacts, dataset: string): 
 }
 
 /** A name that no column and no other measure has. An equal measure keeps its name. */
-function freeName(name: string, formula: string, table: Table, model: ModelDoc): string {
+export function freeName(name: string, formula: string, table: Table, model: ModelDoc): string {
   const used = (text: string) =>
     model.measures.some((m) => m.name.toLowerCase() === text.toLowerCase() && !(m.formula === formula && m.dataset === table.id)) || table.columns.some((c) => c.name.toLowerCase() === text.toLowerCase());
   let result = name;
