@@ -49,9 +49,10 @@ describe("the Report view", () => {
     await waitFor(() => expect(steps()).toContainEqual({ op: "filter", column: "producto", condition: "in", values: ["Café"] }));
     fireEvent.click(screen.getByRole("button", { name: "Clear the selected mark" }));
 
-    await waitFor(() => expect(calls.some((c) => c.cmd === "document_save" && c.args.kind === "report")).toBe(true));
-    const saved = calls.filter((c) => c.cmd === "document_save").pop()?.args.body as ReportDoc;
-    expect(saved.pages[0].visuals.map((v) => v.kind)).toEqual(["column", "card"]);
+    // A slow computer saves the report between two changes too.
+    const last = () => calls.filter((c) => c.cmd === "document_save" && c.args.kind === "report").pop()?.args.body as ReportDoc | undefined;
+    await waitFor(() => expect(last()?.pages[0].visuals.map((v) => v.kind)).toEqual(["column", "card"]));
+    const saved = last() as ReportDoc;
     // The mark is not a part of the report.
     expect(saved.pages[0].filters).toEqual([]);
   });
