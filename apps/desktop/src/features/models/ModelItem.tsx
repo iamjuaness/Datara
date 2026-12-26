@@ -58,7 +58,7 @@ export function ModelItem({ model, open, onPredict, onDelete, onFinding }: { mod
               <level.icon size={16} aria-hidden />
               {hasTarget(spec.task) ? level.predicts : level.groups}
             </strong>
-          )}
+          )}{" "}
           {plain(result.conclusion)}
         </p>
       )}
@@ -127,8 +127,12 @@ const TITLES: Record<ModelSpec["task"], { title: string; text: string }> = {
 };
 
 function ResultTable({ model: { name, spec, result }, wide }: { model: Model; wide: boolean }) {
-  const { columns, rows } = result.table!;
-  const most = Math.max(0, ...rows.map((row) => Number(row[1])));
+  const { columns, rows: all } = result.table!;
+  const most = Math.max(0, ...all.map((row) => Number(row[1])));
+  // The effect of a column without importance is only chance.
+  const helps = (row: string[]) => wide || Number(row[1]) > most / 100;
+  const rows = all.filter(helps);
+  const others = all.filter((row) => !helps(row)).map(([column]) => column);
   const positive = result.report?.positive;
   return (
     <Part title={TITLES[spec.task].title} text={TITLES[spec.task].text + (positive ? ` The effect is on the chance of ${positive}.` : "")} wide={wide}>
@@ -154,6 +158,11 @@ function ResultTable({ model: { name, spec, result }, wide }: { model: Model; wi
           ))}
         </tbody>
       </table>
+      {others.length > 0 && (
+        <p className="text-xs text-text-muted">
+          {others.length === 1 ? "This column does" : "These columns do"} not help: {others.join(", ")}.
+        </p>
+      )}
     </Part>
   );
 }

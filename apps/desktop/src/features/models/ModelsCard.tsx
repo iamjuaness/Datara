@@ -61,7 +61,9 @@ export function ModelsCard({
   const predicts = hasTarget(chosenTask);
   const chosenTarget = predicts ? (target ?? goals[0]?.target ?? "") : "";
   const chosenName = name ?? NAMES[chosenTask] ?? `Predict ${chosenTarget}`;
-  const features = checked ?? featuresOf(roles, chosenTask, chosenTarget, MAX_FEATURES);
+  // A segment can come from the target, so a model that learns from it has a false score.
+  const segmented = models.some((m) => m.dataset_id === datasetId && m.spec.task === "segments");
+  const features = checked ?? featuresOf(roles, chosenTask, chosenTarget, MAX_FEATURES).filter((c) => !segmented || c !== "segment");
 
   function submit(event: FormEvent) {
     event.preventDefault();

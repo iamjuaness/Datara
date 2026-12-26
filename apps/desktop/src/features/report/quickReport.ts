@@ -1,6 +1,6 @@
 import { columnRef, type ModelDoc, type ModelMeasure, type Table } from "../model/doc";
 import { newId, type DatePart, type Field, type Page, type ReportDoc, type Visual, type VisualKind, type Well } from "./doc";
-import { isKey, newVisual } from "./fields";
+import { isKey, isPrediction, newVisual } from "./fields";
 import { AUTO, formatNumber } from "./format";
 import { isDateType, isNumberType, type Cell } from "./query";
 
@@ -23,10 +23,12 @@ export type Choice = {
 };
 
 const ANSWERS = /churn|surviv|default|fraud|attrition|exited|outcome|target|converted|cancel|abandon/i;
-const AMOUNTS = [/sales|revenue|venta|ingreso/i, /amount|total|turnover|importe|monto|facturaci/i, /profit|income|gross|ganancia|utilidad/i, /quantity|units|count|cantidad|unidades/i];
+const AMOUNTS = [/sales|revenue|venta|ingreso/i, /amount|total|turnover|spend|expense|importe|monto|gasto|facturaci/i, /profit|income|gross|ganancia|utilidad/i, /quantity|units|count|cantidad|unidades/i];
 const MEANS = /(^|[^a-z])(age|edad|nota|temp|bmi)([^a-z]|$)|rate|score|rating|price|discount|percent|pct|temperature|average|index|ratio|height|weight|precio|descuento|tasa|promedio|porcentaje/i;
 /** A price is a number and not a class, also with a few different values. */
 const PRICES = /price|cost|amount|salary|precio|costo|valor|monto|importe|salario/i;
+/** The name of a person is a group, but it almost never explains a value. */
+const PERSONS = /^(nombres?|apellidos?|(first|last|given|middle)?[ _-]?name|surname)$/i;
 const YEAR = /(^|[^a-z])(year|año|anio)([^a-z]|$)/i;
 
 /** The place of a name in the list of amounts. A smaller number is a better value to explain. */
@@ -40,7 +42,7 @@ const isAnswer = (c: ColumnFacts) => c.distinct === 2 && (!isNumberType(c.type) 
 
 /** The values that a report of the table can explain, the best first. */
 export function valuesOf(table: Table, facts: TableFacts): Value[] {
-  const own = facts.columns.filter((c) => c.dataset === table.id);
+  const own = facts.columns.filter((c) => c.dataset === table.id && !isPrediction(c.name));
   const answers = own.filter(isAnswer);
   const numbers = own.filter((c) => isNumber(c, facts.rows) && !isAnswer(c)).sort((a, b) => rank(a) - rank(b));
   const list = [
@@ -63,7 +65,7 @@ export function datesOf(table: Table, facts: TableFacts): string[] {
 export function groupsOf(facts: TableFacts, value: Value): ColumnFacts[] {
   const fits = (c: ColumnFacts) =>
     c.name !== value.column && !isDateType(c.type) && !isKey(c.name) && c.distinct >= 2 && c.distinct <= (/^U?Int/.test(c.type) ? 12 : 30) && !/^(Float|Decimal)/.test(c.type) && !(isNumberType(c.type) && PRICES.test(c.name)) && c.distinct * 2 <= facts.rows;
-  const score = (c: ColumnFacts) => (c.distinct > 12 ? 2 : 0) + (c.distinct === 2 || isNumberType(c.type) ? 1 : 0);
+  const score = (c: ColumnFacts) => (PERSONS.test(c.name) ? 4 : 0) + (c.distinct > 12 ? 2 : 0) + (c.distinct === 2 || isNumberType(c.type) ? 1 : 0);
   return facts.columns.filter(fits).sort((a, b) => score(a) - score(b));
 }
 
