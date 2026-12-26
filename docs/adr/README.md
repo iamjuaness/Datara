@@ -28,6 +28,7 @@ The specification (`docs/specifications/functional-technical-spec.md`, section 9
 | [ADR-020](0020-no-datasets-over-json.md) | No complete datasets through JSON | Accepted |
 | [ADR-021](0021-package-prefix.md) | Package prefix `datara` | Accepted |
 | [ADR-022](0022-databases-in-the-python-worker.md) | Network databases in the Python worker | Accepted |
+| [ADR-023](0023-notebook-process.md) | A small process of our own for the notebooks | Accepted |
 
 ## Template
 

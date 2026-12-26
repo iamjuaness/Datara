@@ -19,12 +19,13 @@ Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-t
 - Connect tables in a model. Write measures with DAX or Excel formulas.
 - Make a quick report with goals, or drag fields to a page. Export HTML, PDF, PowerPoint or images.
 - Run statistics tests, forecasts and opportunity discovery.
+- Write Python and SQL in a notebook with all the tables of the project. Save a result as a table, and open or export Jupyter files.
 - Let Datara recommend what to predict, compare the models and tell you if you can use the best one. It also finds segments and unusual rows.
 - Follow the guide from a question to a verified report. Datara finds the tables in a disordered file, and it recommends the corrections and the charts.
 - Let an AI model propose the complete analysis. Datara runs each item on your data, and you approve it.
 - Ask the AI Analyst. Use a free OpenRouter model, a local Ollama model, or your own Anthropic API key. The AI Analyst is optional.
 
-The installer includes `uv`, which prepares Python for the statistics, the models and the databases. The first use downloads Python and its packages one time. No part of Datara needs a paid service. All data stays on your computer. Read `docs/security/README.md` for the functions that use the network.
+The installer includes `uv`, which prepares Python for the statistics, the models, the notebooks and the databases. The first use downloads Python and its packages one time. No part of Datara needs a paid service. All data stays on your computer. Read `docs/security/README.md` for the functions that use the network.
 
 Read `docs/guide/README.md` to make your first dashboard.
 

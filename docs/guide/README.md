@@ -186,6 +186,7 @@ The check finds wrong numbers. It does not find a wrong interpretation, so read 
 | **Data > Dictionary** | Description of a column in the model | Description of a field in the catalog |
 | **Export > PowerPoint presentation** | Export to PowerPoint | Download > PowerPoint |
 | **SQL** view | No equal | Custom SQL |
+| **Notebook** view | Python visual and script | No equal |
 | **Analyze** view | Key influencers, Analytics pane | Analytics pane, Explain Data |
 | Fields in the **Data** pane | Data pane | Data pane |
 | Wells **X axis**, **Y axis**, **Legend** | The same wells | Columns, Rows, Color |
@@ -263,6 +264,34 @@ Datara tests a model with rows that the model did not see. It uses the simplest 
 - **Options** changes the columns, the algorithm and the test rows. For data with dates, use the newest rows for the test.
 
 **Caution:** a model finds relations, not causes. Do not use a weak model to decide.
+
+## Use Python and SQL in a notebook
+
+The **Notebook** view has cells with Python code, SQL queries or texts. The cells use the tables of your project.
+
+1. Open the **Notebook** view. The first cell reads your table.
+2. Select **Run** in the cell, or press Ctrl+Enter. The first run downloads Python and its packages.
+3. Read the result below the cell. The pane at the right shows the variables.
+4. To add a cell, select **Python**, **SQL** or **Text** in the ribbon.
+5. To use a result in the report, select **Save as a table** next to its variable.
+
+| Function | What it does |
+| --- | --- |
+| `table("sales")` | Reads the current version of a table as a pandas DataFrame |
+| `save(result, "summary")` | Saves a DataFrame as a table of the project. The same name changes the same table. |
+| `display(a, b)` | Shows some values in one cell |
+
+- A SQL cell puts its rows in a Python variable. You select the name of the variable.
+- The charts of matplotlib and seaborn show below the cell.
+- **Stop** stops a cell and keeps the variables. **Restart** deletes them.
+- To prove that your result is repeatable, select **Restart > Restart and run all**.
+- The text **The code changed after this output** tells that you must run the cell again.
+- To use another library, for example XGBoost, select **Packages**.
+
+**Caution:** a notebook runs with your permissions. Before you run the notebook of another person, read its code.
+
+To open a notebook of Jupyter or Kaggle, select **Open**. Import its data files into the project, and change `pd.read_csv("train.csv")` to `table("train")`.
+To continue in Jupyter or VS Code, select **Export**. Then export the tables to the same folder as Parquet files.
 
 ## Connect an AI model (optional)
 

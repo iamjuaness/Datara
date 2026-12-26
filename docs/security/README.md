@@ -11,6 +11,8 @@ This page tells what Datara protects, how it does it, and what it does not do.
 | AI conclusions | The question, and the groups and the values of the charts of the plan. Never the rows, and never a chart with groups of personal data. | The same provider, only when the user creates the dashboard with **Write the conclusions too** |
 | AI Analyst, list of models | No user data | OpenRouter, only when the user selects it and has a key |
 | Database connections | The query, the user name and the password. The rows come from the server to this computer. | The server that the user entered, only when the user connects, sees a table, imports it or refreshes it |
+| Packages of the notebook | The name of the package. | PyPI, only when the user selects **Install** in **Packages** |
+| Code of a notebook | What the code of the user sends. Datara does not control it. | The addresses in the code, only when the user runs the cell |
 | First run of the Python Worker | No user data. It downloads Python, if the computer does not have it, and the locked packages. | GitHub and PyPI |
 
 No other feature uses the network. Datara has no telemetry and no auto-update.
@@ -25,6 +27,15 @@ The step **Hide personal data** replaces the values with codes or asterisks:
 - **Caution:** a person with the project folder can try values and find the one of a code. The codes protect a report, not the project folder.
 - The file of the user and the versions before the step keep the original values on this computer.
 
+## Code of a notebook
+
+**Caution:** the code of a cell runs with your permissions. It can read and delete your files, and it can use the network. Do not run a notebook that you did not read.
+
+- Datara runs a cell only after an action of the user. It does not run code when you open a project or a `.ipynb` file.
+- The process opens no network port. It ends when Datara closes, also in the middle of a cell.
+- Datara shows the outputs as texts, tables and images. It never shows HTML of a notebook, so an output cannot run a script in the app.
+- A package of PyPI can have code that attacks the computer. Datara tells this before each installation.
+
 ## Controls
 
 | Risk | Control | Proof |
@@ -36,6 +47,9 @@ The step **Hide personal data** replaces the values with codes or asterisks:
 | A password of a database leaks | The password stays in the credential store of the operating system. It goes to the worker through `stdin`. No command, log or error text has it. Another server or user needs the password again. | `only_a_connection_that_works_is_saved`, `a_query_of_a_server_is_imported_and_refreshed`, `test_an_error_of_the_driver_has_no_password` |
 | A query changes a database | The worker accepts one `SELECT` query. The transaction is read-only where the server permits it, and it always ends with a rollback. | `test_databases.py` |
 | A false server gets the password | A new connection encrypts and checks the certificate. The user can change this, and the screen tells the risk. A server on the same computer needs no encryption. | `database.test.tsx` |
+| A package name becomes an option of the installer | Datara accepts a name with an optional version, and nothing more. | `only_the_name_of_a_package_goes_to_the_installer` |
+| A package of the user changes the statistics or the models | The packages of the user are in their own folder. Python reads it last, and only in the notebook. | `test_a_long_output_has_a_limit_and_a_package_of_the_user_comes_last` |
+| An opened notebook runs a script in the app | The app shows Markdown as its own elements, and HTML as text. | `notebook.test.tsx`, `files.test.ts` |
 | A plugin attacks the computer | WebAssembly with no imports, a memory limit and a fuel limit (ADR-014). | `a_plugin_cannot_use_the_computer_or_run_without_end` |
 | A plugin id leaves its folder | The id has only lowercase letters, digits and hyphens. | `a_manifest_with_unsafe_fields_is_refused` |
 | An import changes a database | SQLite databases open read-only. A table name must be in the schema. | `reads_tables_and_views_with_their_types` |
