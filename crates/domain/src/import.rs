@@ -38,7 +38,8 @@ pub struct Layout {
 /// The options to read a delimited text file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CsvOptions {
-    /// One ASCII byte, for example `b','` or `b'\t'`.
+    /// One ASCII byte, for example `b','` or `b'\t'`. A space reads one or more spaces as one
+    /// delimiter.
     pub delimiter: u8,
     pub has_header: bool,
     /// `true` reads `1,5` as one and a half.
@@ -60,6 +61,15 @@ impl Default for CsvOptions {
             area: None,
         }
     }
+}
+
+/// A file in a ZIP file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ZipEntry {
+    /// The name with its folders, as the ZIP file gives it. Do not use it as a path.
+    pub name: String,
+    /// The number of bytes after the extraction.
+    pub size: u64,
 }
 
 /// A column name and its detected type, for example `Int64` or `String`.
@@ -151,6 +161,21 @@ pub trait TabularReader: Send + Sync {
         address: &str,
         folder: &Path,
     ) -> impl Future<Output = Result<PathBuf, DomainError>> + Send;
+
+    /// Returns the files of a ZIP file, without the hidden ones.
+    fn zip_files(
+        &self,
+        path: &Path,
+    ) -> impl Future<Output = Result<Vec<ZipEntry>, DomainError>> + Send;
+
+    /// Extracts the files with these names into `folder`, and returns their paths in the same
+    /// order. Each file gets a different name.
+    fn unzip(
+        &self,
+        path: &Path,
+        names: Vec<String>,
+        folder: &Path,
+    ) -> impl Future<Output = Result<Vec<PathBuf>, DomainError>> + Send;
 
     /// Finds the delimiter of a text file from its first lines. `None` if no delimiter fits.
     fn detect_delimiter(

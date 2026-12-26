@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { usePlugins } from "../plugins/api";
 
 // Keep in sync with BUILT_IN_EXTENSIONS in crates/domain/src/plugin.rs.
-// A plugin can read the last five in place of Datara, see `open_type` in crates/application/src/imports/mod.rs.
-const FILE_TYPES = ["csv", "tsv", "xlsx", "xls", "parquet", "sqlite", "sqlite3", "db", "txt", "json", "jsonl", "ndjson", "geojson"];
+// A plugin can read the types of the second line in place of Datara, see `open_type` in crates/application/src/imports/mod.rs.
+const FILE_TYPES = [
+  ...["csv", "tsv", "xlsx", "xls", "parquet", "sqlite", "sqlite3", "db", "zip"],
+  ...["txt", "data", "dat", "test", "json", "jsonl", "ndjson", "geojson"],
+];
 
 const NONE: readonly string[] = [];
 
@@ -41,6 +44,9 @@ export function useFiles(initial: string[] = [], more: readonly string[] = NONE)
     /** The file that the import dialog shows. */
     path: paths[0] ?? null,
     next,
+    /** Puts the files of a ZIP file in its place. */
+    replace: (files: string[]) => setPaths((current) => [...files, ...current.slice(1)]),
+    clear: () => setPaths([]),
     add: (path: string) => setPaths((current) => [...current, path]),
     dragging,
     select: async () => {

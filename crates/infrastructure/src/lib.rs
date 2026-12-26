@@ -8,4 +8,5 @@ pub mod plugins;
 pub mod polars;
 pub mod python;
 mod sqlite;
+mod unzip;
 mod web;

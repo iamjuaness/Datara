@@ -6,7 +6,7 @@ use datara_domain::connection::{Incremental, RemoteRead, check_query};
 use datara_domain::dataset::{DataSource, Dataset, DatasetRepository, DatasetVersion, SourceType};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::{
-    Area, CsvOptions, ExcelOptions, Layout, ReadOptions, TablePreview, TabularReader,
+    Area, CsvOptions, ExcelOptions, Layout, ReadOptions, TablePreview, TabularReader, ZipEntry,
 };
 use datara_domain::project::ProjectRepository;
 use datara_domain::storage::StorageProvider;
@@ -136,6 +136,53 @@ where
         self.check_project(project_id).await?;
         let folder = self.web_folder(project_id);
         self.reader.download(address, &folder).await
+    }
+
+    /// Returns the files of a ZIP file that Datara can import.
+    ///
+    /// # Errors
+    ///
+    /// `IMPORT_FAILED` if the file is damaged, has a password or has no data files.
+    pub async fn zip_files(&self, path: &Path) -> Result<Vec<ZipEntry>, DomainError> {
+        let mut files = Vec::new();
+        for file in self.reader.zip_files(path).await? {
+            if self.source_type(Path::new(&file.name)).await.is_ok() {
+                files.push(file);
+            }
+        }
+        if files.is_empty() {
+            return Err(DomainError::new(
+                ErrorCode::ImportFailed,
+                "The ZIP file has no files that Datara can import.",
+            ));
+        }
+        Ok(files)
+    }
+
+    /// Extracts files of a ZIP file into the project, and returns their paths for the import. The
+    /// project keeps them, so a refresh can read them again.
+    ///
+    /// # Errors
+    ///
+    /// `PROJECT_NOT_FOUND` or `IMPORT_FAILED`. Then no file stays in the project.
+    pub async fn unzip(
+        &self,
+        project_id: ProjectId,
+        path: &Path,
+        names: Vec<String>,
+    ) -> Result<Vec<PathBuf>, DomainError> {
+        self.check_project(project_id).await?;
+        let folder = self
+            .storage
+            .project_root(project_id)
+            .join("files")
+            .join(SourceId::new().to_string());
+        let paths = self.reader.unzip(path, names, &folder).await;
+        if paths.is_err() {
+            // The error of the extraction is the error to report.
+            let _ = self.storage.delete_directory(&folder);
+        }
+        paths
     }
 
     /// Reads the first [`PREVIEW_ROWS`] rows of a sheet or of a text file as they are, and finds
@@ -579,7 +626,7 @@ fn built_in_type(path: &Path) -> Option<SourceType> {
 /// The type of a file that Datara reads when no plugin reads its extension.
 fn open_type(path: &Path) -> Option<SourceType> {
     match extension(path).as_str() {
-        "txt" => Some(SourceType::LocalCsv),
+        "txt" | "data" | "dat" | "test" => Some(SourceType::LocalCsv),
         "json" | "jsonl" | "ndjson" | "geojson" => Some(SourceType::LocalJson),
         _ => None,
     }

@@ -94,7 +94,7 @@ export function HomePage() {
         <FileChartColumn size={36} aria-hidden className="text-accent" />
         <div className="min-w-60 flex-1">
           <h2 className="text-base font-semibold">Start with your data</h2>
-          <p className="text-text-muted">Select a CSV, Excel, JSON, Parquet or SQLite file, or drop it on this window.</p>
+          <p className="text-text-muted">Select a CSV, Excel, JSON, Parquet, SQLite or ZIP file, or drop it on this window.</p>
         </div>
         <Button onClick={() => void files.select()}>
           <FolderOpen size={16} aria-hidden />

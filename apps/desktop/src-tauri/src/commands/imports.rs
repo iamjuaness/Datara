@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use datara_application::imports::{IMPORT_OPERATION, ImportInput, ImportService};
-use datara_domain::import::{Area, ColumnInfo, Layout, TablePreview};
+use datara_domain::import::{Area, ColumnInfo, Layout, TablePreview, ZipEntry};
 use datara_infrastructure::polars::PolarsTabularReader;
 use datara_shared::ids::ProjectId;
 use datara_storage::local::LocalStorageProvider;
@@ -123,6 +123,26 @@ pub async fn import_web(
     address: String,
 ) -> Result<PathBuf, IpcError> {
     Ok(imports.download(project_id, &address).await?)
+}
+
+/// Returns the files of a ZIP file that Datara can import.
+#[tauri::command]
+pub async fn import_zip_files(
+    imports: State<'_, Imports>,
+    path: PathBuf,
+) -> Result<Vec<ZipEntry>, IpcError> {
+    Ok(imports.zip_files(&path).await?)
+}
+
+/// Extracts files of a ZIP file into the project, and returns their paths for the import dialog.
+#[tauri::command]
+pub async fn import_unzip(
+    imports: State<'_, Imports>,
+    project_id: ProjectId,
+    path: PathBuf,
+    names: Vec<String>,
+) -> Result<Vec<PathBuf>, IpcError> {
+    Ok(imports.unzip(project_id, &path, names).await?)
 }
 
 /// Finds the tables in a workbook or in a text file that the user selected (spec 11.21).
@@ -310,6 +330,8 @@ mod tests {
                 crate::commands::notebook::notebook_run,
                 import_list_sheets,
                 import_web,
+                import_zip_files,
+                import_unzip,
                 import_layout,
                 import_preview,
                 import_dataset,
@@ -736,6 +758,63 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err["code"], "PROJECT_NOT_FOUND");
+    }
+
+    #[test]
+    fn the_files_of_a_zip_become_tables_with_different_names() {
+        use std::io::Write;
+
+        let app = app();
+        let project_id = create_project(&app);
+        let path = app.data.path().join("data.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        for (name, text) in [
+            ("train/VS.csv", "a,b\n1,2\n"),
+            ("test/VS.csv", "a,b\n3,4\n5,6\n"),
+            ("horse.data", "1 2.5 ?\n2 3.5 4\n"),
+            ("readme.pdf", "x"),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+
+        let files = invoke(&app, "import_zip_files", json!({ "path": path })).unwrap();
+        let names: Vec<_> = files
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["name"].clone())
+            .collect();
+        assert_eq!(names, ["train/VS.csv", "test/VS.csv", "horse.data"]);
+        let args = json!({ "projectId": project_id, "path": path, "names": names });
+        let paths = invoke(&app, "import_unzip", args).unwrap();
+        let tables: Vec<Value> = paths
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| {
+                let path = std::path::Path::new(path.as_str().unwrap());
+                let found = json!({ "delimiter": null, "hasHeader": true, "decimalComma": false, "nullValues": ["?"] });
+                let table = import(&app, &project_id, path, found);
+                json!([table["name"], table["row_count"], table["column_count"]])
+            })
+            .collect();
+        // The first row of the last file has the names, because the options say it.
+        assert_eq!(
+            tables,
+            [
+                json!(["train_VS", 1, 2]),
+                json!(["test_VS", 2, 2]),
+                json!(["horse", 1, 3])
+            ]
+        );
+
+        let bad = app.data.path().join("bad.zip");
+        fs::write(&bad, "text").unwrap();
+        let err = invoke(&app, "import_zip_files", json!({ "path": bad })).unwrap_err();
+        assert_eq!(err["code"], "IMPORT_FAILED");
     }
 
     /// A file of `tests/fixtures` (spec 12.3).

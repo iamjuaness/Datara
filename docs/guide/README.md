@@ -47,6 +47,16 @@ You can go to any step at any time. Each step also has its own view with all the
 
 Datara marks a correction as **Recommended** only if it is safe. Read the reason of the other corrections before you select them.
 
+### Import a ZIP file
+
+1. Select **Get data**, or drop the ZIP file on the window. Datara shows the files that it can read.
+2. Clear the files that you do not need, and select **Continue**.
+3. Examine the first file. Then select **Import all** to import the other files too.
+
+**Import all** finds the delimiter and the table of each file. To examine each file, select **Import** in place of **Import all**.
+Files with the same name get the name of their folder, for example `train_VS` and `test_VS`.
+The project keeps a copy of the files, so a refresh can read them again. Datara does not read a ZIP file with a password.
+
 ### Organize a file by hand
 
 Open the **Data** view and select a table.

@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::{
     Area, ColumnInfo, CsvOptions, ImportSummary, Layout, ReadOptions, TablePreview, TabularReader,
+    ZipEntry,
 };
 use datara_domain::plugin::PluginHost;
 use polars::prelude::*;
@@ -96,6 +97,21 @@ impl TabularReader for PolarsTabularReader {
 
     async fn download(&self, address: &str, folder: &Path) -> Result<PathBuf, DomainError> {
         crate::web::download(address, folder).await
+    }
+
+    async fn zip_files(&self, path: &Path) -> Result<Vec<ZipEntry>, DomainError> {
+        let path = path.to_path_buf();
+        run_blocking(move || crate::unzip::files(&path)).await
+    }
+
+    async fn unzip(
+        &self,
+        path: &Path,
+        names: Vec<String>,
+        folder: &Path,
+    ) -> Result<Vec<PathBuf>, DomainError> {
+        let (path, folder) = (path.to_path_buf(), folder.to_path_buf());
+        run_blocking(move || crate::unzip::unpack(&path, &names, &folder)).await
     }
 
     async fn detect_delimiter(&self, path: &Path) -> Result<Option<u8>, DomainError> {
@@ -274,7 +290,7 @@ fn read_csv(
         Some(_) => read_start(path, PREVIEW_BYTES)?,
         None => fs::read(path).map_err(|e| open_error(path, &e))?,
     };
-    let mut bytes = to_utf8(bytes);
+    let mut bytes = one_space(to_utf8(bytes), options.delimiter);
     let mut names = None;
     if let Some(area) = &options.area {
         (bytes, names) = cut_area(&bytes, area, options.delimiter)?;
@@ -323,6 +339,30 @@ fn to_utf8(bytes: Vec<u8>) -> Vec<u8> {
         Cow::Borrowed(_) => bytes,
         Cow::Owned(text) => text.into_bytes(),
     }
+}
+
+/// Some files align their columns with spaces. Makes one space of each group of spaces that is not
+/// in quotes, and removes the ones at the ends of a line. Other delimiters keep their text.
+fn one_space(bytes: Vec<u8>, delimiter: u8) -> Vec<u8> {
+    if delimiter != b' ' {
+        return bytes;
+    }
+    let mut text = Vec::with_capacity(bytes.len());
+    let (mut quoted, mut waiting) = (false, false);
+    for byte in bytes {
+        match byte {
+            b' ' | b'\t' | b'\r' if !quoted => waiting = true,
+            _ => {
+                if waiting && byte != b'\n' && text.last().is_some_and(|b| *b != b'\n') {
+                    text.push(b' ');
+                }
+                waiting = false;
+                quoted ^= byte == b'"';
+                text.push(byte);
+            }
+        }
+    }
+    text
 }
 
 /// Removes the rows without values. They are not data, for example `;;;` below the last row.
@@ -385,7 +425,7 @@ fn record(bytes: &[u8], delimiter: u8) -> (Vec<Cow<'_, str>>, usize) {
 
 /// Reads the first records of a text file as they are and finds the tables.
 fn csv_layout(path: &Path, delimiter: u8, max_rows: usize) -> Result<Layout, DomainError> {
-    let bytes = to_utf8(read_start(path, LAYOUT_BYTES)?);
+    let bytes = one_space(to_utf8(read_start(path, LAYOUT_BYTES)?), delimiter);
     let (mut records, mut at) = (Vec::new(), 0);
     while at < bytes.len() {
         let (fields, length) = record(&bytes[at..], delimiter);
@@ -525,6 +565,26 @@ fn detect_delimiter(text: &str) -> Option<u8> {
         .filter_map(|d| score(d).map(|s| (s, d)))
         .max_by_key(|(s, _)| *s)
         .map(|(_, d)| d)
+        .or_else(|| has_spaced_columns(&lines).then_some(b' '))
+}
+
+/// `true` if spaces divide the lines into columns. A list of names also has spaces, so most of the
+/// values must be numbers or `?`, which is a blank in many public datasets.
+fn has_spaced_columns(lines: &[&str]) -> bool {
+    let width = |line: &str| line.split_ascii_whitespace().count();
+    let columns = lines.first().map_or(0, |line| width(line));
+    // The first line can have the names of the columns.
+    let values: Vec<&str> = lines
+        .iter()
+        .skip(1)
+        .flat_map(|line| line.split_ascii_whitespace())
+        .collect();
+    let numbers = values
+        .iter()
+        .filter(|v| **v == "?" || v.parse::<f64>().is_ok());
+    columns >= 3
+        && lines.iter().all(|line| width(line) == columns)
+        && numbers.count() * 2 > values.len()
 }
 
 /// The number of delimiters in a line that are not in quotes.
@@ -860,6 +920,40 @@ mod tests {
             detect_delimiter("My report, 2025\n\na;b\n1,5;2\n3,5;4\n"),
             Some(b';')
         );
+    }
+
+    #[tokio::test]
+    async fn columns_with_spaces_between_them_are_read() {
+        // The file `horse-colic.data` of UCI has this form: no names, and `?` for a blank.
+        let text = "2 1 530101 38.50 66 ?  \r\n1  1 534817 39.2  88 20 \n2 9 530334 ? 40 24\n";
+        assert_eq!(detect_delimiter(text), Some(b' '));
+        assert_eq!(
+            detect_delimiter("Ana Maria Gil\nLuis Paz Rey\nEva Sol Mar\n"),
+            None
+        );
+        assert_eq!(
+            one_space(b"a  \"b  c\"\t d\n".to_vec(), b' '),
+            b"a \"b  c\" d\n"
+        );
+        assert_eq!(one_space(b"a  b".to_vec(), b','), b"a  b");
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(&dir, "horse-colic.data", text);
+        let options = CsvOptions {
+            delimiter: b' ',
+            has_header: false,
+            null_values: vec!["?".into()],
+            ..CsvOptions::default()
+        };
+        let reader = PolarsTabularReader::default();
+        let found = reader.preview(&path, &csv(options), 10).await.unwrap();
+        let types: Vec<_> = found.columns.iter().map(|c| c.data_type.as_str()).collect();
+        assert_eq!(
+            types,
+            ["Int64", "Int64", "Int64", "Float64", "Int64", "Int64"]
+        );
+        assert_eq!(found.rows.len(), 3);
+        assert_eq!((&found.rows[0][5], &found.rows[2][3]), (&None, &None));
     }
 
     #[test]

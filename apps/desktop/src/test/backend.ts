@@ -171,6 +171,7 @@ type Args = {
   };
   steps?: unknown[];
   path?: string;
+  names?: string[];
   input?: Record<string, unknown>;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null; area?: object | null };
 };
@@ -325,6 +326,14 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
       case "import_web":
         if (!(args as Args & { address: string }).address.startsWith("http")) throw { code: "VALIDATION_FAILED", message: "Enter a full address.", trace_id: "t" };
         return "C:\\data\\tmp\\sales.json";
+      case "import_zip_files":
+        return [
+          { name: "train/sales.csv", size: 1_500_000 },
+          { name: "test/sales.csv", size: 900 },
+          { name: "notes.txt", size: 100 },
+        ];
+      case "import_unzip":
+        return ((args as Args).names ?? []).map((name) => `C:\\data\\files\\${name.replace("/", "_")}`);
       case "import_list_sheets":
         return ["Notes", "Sales"];
       case "connection_list":

@@ -20,6 +20,8 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `project_update` | `{ "projectId", "input": ProjectInput }` | `Project` |
 | `project_delete` | `{ "projectId" }` | `null` |
 | `import_list_sheets` | `{ "path" }` | `string[]`, sheet names of an XLSX or XLS file, or tables and views of a SQLite database |
+| `import_zip_files` | `{ "path" }` | `{ "name", "size" }[]`: the files of a ZIP file that Datara can import. A damaged file, a file with a password or a file without data gives `IMPORT_FAILED`. |
+| `import_unzip` | `{ "projectId", "path", "names": string[] }` | `string[]`: the paths of the extracted files, in the same order. The project keeps them in its folder `files`. |
 | `import_layout` | `{ "path", "options": ImportOptions }` | `Layout`: the first 100 rows of a sheet or of a text file as they are, and the tables that Datara found. Other formats give `VALIDATION_FAILED`. |
 | `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
 | `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Job`. The command checks the request, then the import runs in the job. The job `result_ref` is the dataset ID. |
