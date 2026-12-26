@@ -1,10 +1,12 @@
-import { Play, Plus, Table2, TableProperties, Upload, X } from "lucide-react";
+import { Play, Plus, TableProperties, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
+import { CodeEditor, quoted, type Insert } from "../../components/CodeEditor";
 import { Button, cn, Dialog, DialogContent, TextField } from "../../components/ui";
-import { TypeIcon, DataGrid } from "../data/DataGrid";
+import { DataGrid } from "../data/DataGrid";
 import { EmptyProject } from "../data/EmptyProject";
+import { TableTree } from "../data/TableTree";
 import { useDeriveDataset, type Step } from "../datasets/api";
-import { sqlTables } from "../datasets/steps";
+import { sqlStep } from "../datasets/steps";
 import { newId } from "../report/doc";
 import { useRows } from "../report/engine";
 import { useWorkspace } from "../workspace/context";
@@ -14,11 +16,9 @@ import { StatusBar } from "../workspace/StatusBar";
 /** The number of rows that the result shows. A new table has all rows. */
 const LIMIT = 1000;
 
-const quoted = (name: string) => (/^[a-z_][a-z0-9_]*$/.test(name) ? name : `"${name}"`);
-
 /** Runs SQL queries on all tables of the project (spec 11.20). */
 export function SqlView() {
-  const { project, datasets, tables, tableId, model, getData, notify, selectTable } = useWorkspace();
+  const { project, datasets, tables, tableId, model, getData, notify } = useWorkspace();
   const derive = useDeriveDataset(project.id);
   const queries = model.doc.queries;
   const [currentId, setCurrentId] = useState<string | null>(null);
@@ -26,7 +26,7 @@ export function SqlView() {
   const [run, setRun] = useState<{ base: string; step: Step } | null>(null);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("Query result");
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const insert = useRef<Insert | null>(null);
   const result = useRows(run?.base ?? null, run ? [run.step] : [], LIMIT);
   const base = tables.find((t) => t.id === tableId);
 
@@ -42,21 +42,7 @@ export function SqlView() {
     }
   }
 
-  /** The query as a step. It reads the tables that it names. `data` is the first of them. */
-  function toStep(): { base: string; step: Step } {
-    const used = sqlTables(text, datasets);
-    return { base: used[0]?.dataset_id ?? base?.id ?? "", step: { op: "sql", query: text, tables: used } };
-  }
-
-  function insert(value: string) {
-    const box = editor.current;
-    const [from, to] = [box?.selectionStart ?? text.length, box?.selectionEnd ?? text.length];
-    write(text.slice(0, from) + value + text.slice(to));
-    requestAnimationFrame(() => {
-      box?.focus();
-      box?.setSelectionRange(from + value.length, from + value.length);
-    });
-  }
+  const toStep = () => sqlStep(text, datasets, base.id);
 
   function addQuery() {
     const id = newId();
@@ -101,37 +87,7 @@ export function SqlView() {
         ]}
       />
       <div className="flex min-h-0 flex-1">
-        <section aria-label="Tables" className="w-56 shrink-0 overflow-y-auto border-r border-border bg-surface p-1.5 text-xs">
-          <h2 className="px-1.5 py-1 text-sm font-semibold">Tables</h2>
-          {tables.map((t) => (
-            <details key={t.id} open={t.id === tableId}>
-              <summary className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 hover:bg-surface-raised" onClick={() => selectTable(t.id)}>
-                <Table2 size={13} aria-hidden className="shrink-0 text-text-muted" />
-                <span className="min-w-0 flex-1 truncate font-medium">{t.name}</span>
-              </summary>
-              <ul className="pl-4">
-                <li>
-                  <button type="button" className="rounded px-1.5 py-0.5 text-accent hover:bg-surface-raised" onClick={() => insert(quoted(t.name))}>
-                    Insert the table name
-                  </button>
-                </li>
-                {t.columns.map((c) => (
-                  <li key={c.name}>
-                    <button
-                      type="button"
-                      title="Insert the name in the query"
-                      className="flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left hover:bg-surface-raised"
-                      onClick={() => insert(quoted(c.name))}
-                    >
-                      <TypeIcon type={c.data_type} size={11} />
-                      <span className="truncate">{c.name}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ))}
-        </section>
+        <TableTree onTable={(name) => insert.current?.(quoted(name))} onColumn={(name) => insert.current?.(quoted(name))} />
         <div className="flex min-w-0 flex-1 flex-col">
           <div role="tablist" aria-label="Queries" className="flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-2 pt-1">
             {(queries.length ? queries : [{ id: "", name: "Query 1" }]).map((q) => {
@@ -155,19 +111,18 @@ export function SqlView() {
               );
             })}
           </div>
-          <textarea
-            ref={editor}
-            aria-label="SQL query"
-            spellCheck={false}
+          <CodeEditor
+            label="SQL query"
+            language="sql"
             value={text}
-            onChange={(e) => write(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && e.ctrlKey) {
-                e.preventDefault();
-                setRun(toStep());
-              }
+            names={{ tables: tables.map((t) => ({ name: t.name, columns: t.columns.map((c) => c.name) })) }}
+            onChange={write}
+            onRun={() => setRun(toStep())}
+            onFocus={(put) => {
+              insert.current = put;
             }}
-            className="h-52 shrink-0 resize-y border-b border-border bg-surface p-3 font-mono text-[13px] outline-none"
+            autoFocus
+            className="h-52 shrink-0 resize-y overflow-auto border-b border-border bg-surface"
           />
           {!run ? (
             <p className="p-4 text-text-muted">

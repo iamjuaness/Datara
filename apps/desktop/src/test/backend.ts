@@ -271,6 +271,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
   let analyses: Record<string, unknown>[] = [];
   let models: Record<string, unknown>[] = [];
   let hasKey = false;
+  let packages: string[] = [];
   let rules: { check: string }[] = [];
   let connections: (typeof connection)[] = [];
   let catalog: Catalog = { description: "", columns: [] };
@@ -461,6 +462,33 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
           void emit("job:completed", done);
         }, 0);
         return jobs[0];
+      case "notebook_state":
+        return { started: false, running: false, variables: [], folder: "C:\\data\\notebook" };
+      case "notebook_run": {
+        const { cell, onOutput } = args as unknown as { cell: { kind: string; code?: string; variable?: string; name?: string }; onOutput: { onmessage: (output: unknown) => void } };
+        const failed = cell.code?.includes("1 / 0") ?? false;
+        const outputs = failed
+          ? [{ type: "error", name: "ZeroDivisionError", message: "division by zero", line: 1, trace: "Traceback" }]
+          : cell.kind === "sql"
+            ? [{ type: "table", columns: detail.columns, rows: [["Café", "1.5"]], total_rows: 900, total_columns: 2 }]
+            : cell.kind === "save"
+              ? []
+              : [{ type: "text", stream: "stdout", text: "ho" }, { type: "text", stream: "stdout", text: "la\n" }];
+        const saved = cell.kind === "save" ? [{ name: cell.name, path: `C:\\data\\notebook\\tables\\${cell.name}.parquet` }] : [];
+        // The outputs arrive after the answer, like the large outputs of the real backend.
+        setTimeout(() => [...outputs, null].forEach((o) => onOutput.onmessage(o)), 0);
+        const variables = [{ name: cell.variable ?? "ventas", kind: "DataFrame", detail: "2 rows × 2 columns", table: true, columns: ["producto"] }];
+        return { ok: !failed, milliseconds: 12, variables, saved };
+      }
+      case "notebook_interrupt":
+      case "notebook_stop":
+      case "notebook_save_file":
+        return null;
+      case "notebook_packages":
+        return packages;
+      case "notebook_install":
+        packages = ["xgboost 3.0"];
+        return null;
       case "flow_get":
         return flow;
       case "flow_save_schedule":

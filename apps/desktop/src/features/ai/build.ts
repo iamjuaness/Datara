@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { invokeCommand } from "../../lib/ipc";
 import { dictionaryQuery, profileQuery, versionsQuery, type Step } from "../datasets/api";
-import { isOpen, jobSchema } from "../jobs/api";
+import { completed, jobSchema } from "../jobs/api";
 import { lineage } from "../datasets/lineage";
 import { isNameMode } from "../datasets/steps";
 import { corrections, stepsOf } from "../guide/cleaning";
@@ -114,12 +114,8 @@ const SUMMARIES = ["card", "kpi", "line", "area", "column", "bar", "donut", "hea
  */
 async function completeProfile(client: QueryClient, datasetId: string) {
   if (await client.fetchQuery({ ...profileQuery(datasetId, null), staleTime: 0 })) return;
-  let job = await invokeCommand("dataset_profile_run", jobSchema, { datasetId, versionId: null });
-  while (isOpen(job)) {
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    job = await invokeCommand("job_get", jobSchema, { jobId: job.id });
-  }
-  if (job.status !== "completed") throw new Error(job.message ?? "Datara could not look for personal data, so it sent nothing to the model.");
+  const job = await invokeCommand("dataset_profile_run", jobSchema, { datasetId, versionId: null });
+  await completed(job, "Datara could not look for personal data, so it sent nothing to the model.");
 }
 
 /** The columns whose values never go to a model, as `<table> <column>`. */

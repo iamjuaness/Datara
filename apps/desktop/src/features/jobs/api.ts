@@ -30,6 +30,15 @@ export function isOpen(job: Job): boolean {
   return job.status === "pending" || job.status === "running";
 }
 
+/** Waits for the end of a job. It throws the message of the job if the job is not complete. */
+export async function completed(job: Job, message: string): Promise<void> {
+  while (isOpen(job)) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    job = await invokeCommand("job_get", jobSchema, { jobId: job.id });
+  }
+  if (job.status !== "completed") throw new Error(job.message ?? message);
+}
+
 export function useJobs(projectId: string) {
   return useQuery({
     queryKey: jobsKey(projectId),

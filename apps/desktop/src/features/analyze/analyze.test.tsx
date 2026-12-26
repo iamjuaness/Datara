@@ -95,7 +95,7 @@ describe("the Analyze view", () => {
     });
     expect(await answer.findByRole("table", { name: "Result of the query" })).toBeInTheDocument();
     fireEvent.click(answer.getByRole("button", { name: "Open in the SQL view" }));
-    expect((await screen.findByLabelText<HTMLTextAreaElement>("SQL query")).value).toMatch(/^SELECT "producto"/);
+    expect(await screen.findByLabelText("SQL query")).toHaveTextContent(/^SELECT "producto"/);
   });
 
   it("asks a model on this computer without a key", async () => {

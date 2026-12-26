@@ -129,6 +129,12 @@ export function sqlTables(query: string, datasets: { id: string; name: string }[
     .map((d) => ({ name: d.name, dataset_id: d.id }));
 }
 
+/** A query as a step. It reads the tables that it names. `data` is the first of them, or `fallback`. */
+export function sqlStep(query: string, datasets: { id: string; name: string }[], fallback: string | null): { base: string; step: Step } {
+  const tables = sqlTables(query, datasets);
+  return { base: tables.at(0)?.dataset_id ?? fallback ?? "", step: { op: "sql", query, tables } };
+}
+
 /** Writes row numbers with ranges, for example `3-5, 9`. */
 export function rowsText(rows: number[]): string {
   const parts: [number, number][] = [];

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { invokeCommand, type IpcError } from "./ipc";
 
-export type DocumentKind = "model" | "report";
+export type DocumentKind = "model" | "report" | "notebook" | "notebook_outputs";
 
 /** The states of a document that undo and redo use. */
 type History<T> = { past: T[]; present: T; future: T[]; key: string | null };
