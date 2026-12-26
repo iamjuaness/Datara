@@ -62,6 +62,10 @@ pub trait JobNotifier: Send + Sync + 'static {
 pub struct JobContext {
     cancel: Arc<CancelSignal>,
     progress: Option<mpsc::UnboundedSender<(f32, String)>>,
+    /// The part of the job that this context reports, and the text before its messages.
+    start: f32,
+    size: f32,
+    prefix: String,
 }
 
 impl JobContext {
@@ -71,6 +75,22 @@ impl JobContext {
         Self {
             cancel: Arc::default(),
             progress: None,
+            start: 0.0,
+            size: 1.0,
+            prefix: String::new(),
+        }
+    }
+
+    /// Returns a context for one part of the work. Its progress goes from `start` to `start + size`,
+    /// and `prefix` goes before its messages.
+    #[must_use]
+    pub fn part(&self, start: f32, size: f32, prefix: &str) -> Self {
+        Self {
+            cancel: Arc::clone(&self.cancel),
+            progress: self.progress.clone(),
+            start: self.start + start * self.size,
+            size: size * self.size,
+            prefix: format!("{}{prefix}", self.prefix),
         }
     }
 
@@ -100,7 +120,8 @@ impl JobContext {
     pub fn report(&self, progress: f32, message: impl Into<String>) {
         if let Some(sender) = &self.progress {
             // The manager stops to listen when the work ends. A late value has no effect.
-            let _ = sender.send((progress, message.into()));
+            let message = format!("{}{}", self.prefix, message.into());
+            let _ = sender.send((self.start + progress * self.size, message));
         }
     }
 }
@@ -274,7 +295,7 @@ impl<J: JobRepository, N: JobNotifier> Inner<J, N> {
     {
         let context = JobContext {
             cancel: Arc::clone(cancel),
-            progress: None,
+            ..JobContext::detached()
         };
         let _permit = tokio::select! {
             permit = self.queue.acquire() => permit.map_err(|e| internal_error(&e))?,

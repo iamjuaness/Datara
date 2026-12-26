@@ -13,7 +13,7 @@ use datara_domain::dataset::{
     DatasetVersion, ExportFormat, PageRequest, SourceType, TablePage,
 };
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::import::{ImportSummary, ReadOptions};
+use datara_domain::import::{ColumnInfo, ImportSummary, ReadOptions};
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
 
@@ -547,24 +547,35 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         dataset_id: DatasetId,
         file: &std::path::Path,
         job: &JobContext,
-    ) -> Result<DatasetVersion, DomainError>
+    ) -> Result<Option<DatasetVersion>, DomainError>
     where
         S: Clone + 'static,
     {
         let detail = self.get(dataset_id).await?;
         let chain = self.chain(&detail).await?;
-        let mut lineage: Vec<Step> = chain.into_iter().rev().flat_map(|v| v.steps).collect();
+        let base = chain.last().unwrap_or(&detail.version).clone();
+        let saved = self
+            .project_root(detail.dataset.project_id)
+            .join(&base.storage_uri);
+        let same = file == saved || self.reader.same_data(file, &saved).await?;
+        let recorded: Vec<Step> = chain.into_iter().rev().flat_map(|v| v.steps).collect();
+        let mut lineage = recorded.clone();
         for (_, version) in lineage.iter_mut().flat_map(Step::inputs) {
             *version = None;
         }
+        let (steps, inputs) = self.resolve(detail.dataset.project_id, &lineage).await?;
+        // The steps have the version of each table that they read, so equal steps read equal rows.
+        if same && steps == recorded {
+            return Ok(None);
+        }
         let none = StepInputs::new();
-        if lineage.is_empty() {
+        if steps.is_empty() {
             self.check_blocking_rules(dataset_id, file).await?;
             return self
                 .save_version(&detail, None, file, &[], &none, vec![], false, job)
-                .await;
+                .await
+                .map(Some);
         }
-        let (steps, inputs) = self.resolve(detail.dataset.project_id, &lineage).await?;
         // Apply the recipe before the first save: a step that does not fit the new data must
         // leave the dataset as it was.
         let changed = file.with_extension("changed.parquet");
@@ -573,12 +584,16 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
                 .write_version(file, &steps, &inputs, &changed)
                 .await?;
             self.check_blocking_rules(dataset_id, &changed).await?;
-            let raw = self
-                .save_version(&detail, None, file, &[], &none, vec![], false, job)
-                .await?;
+            let parent = if same {
+                base.id
+            } else {
+                self.save_version(&detail, None, file, &[], &none, vec![], false, job)
+                    .await?
+                    .id
+            };
             self.save_version(
                 &detail,
-                Some(raw.id),
+                Some(parent),
                 &changed,
                 &[],
                 &none,
@@ -590,7 +605,49 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         }
         .await;
         self.remove_file(&changed);
-        result
+        result.map(Some)
+    }
+
+    /// The columns of a Parquet file of a project.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub async fn columns(&self, file: &std::path::Path) -> Result<Vec<ColumnInfo>, DomainError> {
+        let page = self
+            .reader
+            .page(file, &PageRequest::default(), usize::MAX)
+            .await?;
+        Ok(page.columns)
+    }
+
+    /// The other tables that a dataset reads: the table that it comes from, and the tables of its steps.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub async fn inputs(&self, detail: &DatasetDetail) -> Result<Vec<DatasetId>, DomainError> {
+        let mut steps: Vec<Step> = self
+            .chain(detail)
+            .await?
+            .into_iter()
+            .flat_map(|v| v.steps)
+            .collect();
+        let mut inputs = Vec::new();
+        if let Some(ReadOptions::Derived {
+            dataset_id,
+            steps: first,
+        }) = &detail.source.read_options
+        {
+            inputs.push(*dataset_id);
+            steps.extend(first.iter().cloned());
+        }
+        for (id, _) in steps.iter_mut().flat_map(Step::inputs) {
+            if !inputs.contains(&id) && id != detail.dataset.id {
+                inputs.push(id);
+            }
+        }
+        Ok(inputs)
     }
 
     /// Returns the quality rules of a dataset.

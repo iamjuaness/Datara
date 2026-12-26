@@ -190,6 +190,8 @@ pub mod fakes {
     pub struct FileServer {
         /// For each read, `true` if it had a previous result.
         pub reads: Arc<Mutex<Vec<bool>>>,
+        /// The errors of the next reads.
+        pub errors: Arc<Mutex<Vec<ErrorCode>>>,
     }
 
     impl DatabaseReader for FileServer {
@@ -223,6 +225,9 @@ pub mod fakes {
         ) -> Result<(), DomainError> {
             assert!(read.previous.is_none_or(Path::is_file));
             self.reads.lock().unwrap().push(read.previous.is_some());
+            if let Some(code) = self.errors.lock().unwrap().pop() {
+                return Err(DomainError::new(code, "PostgreSQL: no answer."));
+            }
             std::fs::create_dir_all(read.output.parent().unwrap()).unwrap();
             std::fs::copy(&server.host, read.output).unwrap();
             Ok(())

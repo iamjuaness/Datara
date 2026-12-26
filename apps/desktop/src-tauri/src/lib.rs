@@ -12,15 +12,17 @@ use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
 
+use datara_application::refresh::RefreshService;
 use datara_infrastructure::plugins::WasmPlugins;
 use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
 use datara_infrastructure::python::PythonWorker;
 use datara_storage::sqlite::{
     SqliteAnalysisRepository, SqliteConnectionRepository, SqliteDatasetRepository,
-    SqliteJobRepository, SqliteModelRepository, SqliteVisualRepository,
+    SqliteFlowRepository, SqliteJobRepository, SqliteModelRepository, SqliteVisualRepository,
 };
 
 use crate::commands::datasets::Datasets;
+use crate::commands::flow::Flows;
 use crate::commands::imports::Imports;
 use crate::commands::jobs::{EventNotifier, Jobs};
 use crate::commands::models::Models;
@@ -70,7 +72,7 @@ pub fn run() {
                     tracing::error!(%detail, "the jobs of the previous run could not be recovered");
                 }
             }
-            app.manage(jobs);
+            app.manage(jobs.clone());
             let storage = LocalStorageProvider::new(data_dir.clone());
             let plugins = WasmPlugins::new(data_dir.join("plugins"));
             let imports = Imports::new(
@@ -96,11 +98,13 @@ pub fn run() {
                 worker.clone(),
             );
             app.manage(connections.clone());
-            app.manage(commands::imports::Refresh::new(
-                imports,
+            let flows = Flows::new(
+                RefreshService::new(imports, datasets.clone(), connections),
                 datasets.clone(),
-                connections,
-            ));
+                SqliteFlowRepository::new(pool.clone()),
+            );
+            app.manage(flows.clone());
+            tauri::async_runtime::spawn(commands::flow::run_schedules(flows, jobs));
             app.manage(Statistics::new(
                 datasets.clone(),
                 worker.clone(),
@@ -131,7 +135,10 @@ pub fn run() {
             commands::imports::import_layout,
             commands::imports::import_preview,
             commands::imports::import_dataset,
-            commands::imports::dataset_refresh,
+            commands::flow::flow_get,
+            commands::flow::flow_refresh,
+            commands::flow::flow_save_schedule,
+            commands::flow::dataset_refresh,
             commands::connections::connection_list,
             commands::connections::connection_save,
             commands::connections::connection_delete,

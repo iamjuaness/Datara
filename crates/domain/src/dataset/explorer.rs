@@ -82,6 +82,13 @@ pub trait DatasetReader: Send + Sync {
         target: &Path,
     ) -> impl Future<Output = Result<ImportSummary, DomainError>> + Send;
 
+    /// Returns `true` if two Parquet files have the same columns and the same rows in the same order.
+    fn same_data(
+        &self,
+        left: &Path,
+        right: &Path,
+    ) -> impl Future<Output = Result<bool, DomainError>> + Send;
+
     /// Writes a Parquet file in another format and returns the number of rows.
     /// A failed write leaves no file at `target`, and an existing file there does not change.
     fn export(
