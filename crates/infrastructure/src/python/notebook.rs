@@ -231,8 +231,14 @@ impl NotebookEngine for PythonNotebooks {
         let kernel = self.kernels.lock().await.remove(&project_id);
         if let Some(kernel) = kernel {
             // The end of the process frees its files, for example before the project is deleted.
-            let mut child = kernel.child.lock().await;
-            let _ = tokio::time::timeout(Duration::from_secs(5), child.kill()).await;
+            // On Windows, `python.exe` of the environment starts the real process, which ends a
+            // moment later. Its output closes at that time.
+            let end = async {
+                let _ = kernel.child.lock().await.kill().await;
+                let mut stdout = kernel.stdout.lock().await;
+                let _ = tokio::io::copy(&mut *stdout, &mut tokio::io::sink()).await;
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(5), end).await;
         }
     }
 

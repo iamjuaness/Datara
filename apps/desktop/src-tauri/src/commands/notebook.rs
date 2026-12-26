@@ -88,19 +88,24 @@ pub async fn notebook_state(
     })
 }
 
-/// Runs a cell and returns its end. `on_output` gets each output while the cell runs.
+/// Runs a cell and returns its end. `on_output` gets each output while the cell runs, and `None`
+/// after the last one: a large output can arrive after the answer of the command.
 #[tauri::command]
 pub async fn notebook_run(
     notebooks: State<'_, Notebooks>,
     project_id: ProjectId,
     cell: CellDto,
-    on_output: Channel<CellOutput>,
+    on_output: Channel<Option<CellOutput>>,
 ) -> Result<CellResult, IpcError> {
     let send = |output| {
         // The window can close while the cell runs.
         let _ = on_output.send(output);
     };
-    Ok(notebooks.run(project_id, cell.into(), &send).await?)
+    let result = notebooks
+        .run(project_id, cell.into(), &|output| send(Some(output)))
+        .await;
+    send(None);
+    Ok(result?)
 }
 
 /// Stops the cell that runs. The variables stay.

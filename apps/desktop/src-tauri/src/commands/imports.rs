@@ -1535,7 +1535,7 @@ mod tests {
             "3 rows × 2 columns"
         );
         let steps =
-            json!([{ "op": "filter", "column": "ciudad", "condition": "equal", "value": "Cali" }]);
+            json!([{ "op": "filter", "column": "ciudad", "condition": "equals", "value": "Cali" }]);
         let args = json!({ "datasetId": sales, "versionId": null, "steps": steps });
         let job = finished(&app, &invoke(&app, "dataset_apply_recipe", args).unwrap());
         assert_eq!(job["status"], "completed", "{job}");
