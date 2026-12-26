@@ -1,20 +1,46 @@
 import { taskOf, type Roles } from "../analyze/roles";
-import type { ModelSpec } from "./api";
+import type { ModelMetric, ModelSpec } from "./api";
 
 export type ModelTask = ModelSpec["task"];
 
 export const ALGORITHMS: Record<ModelSpec["algorithm"], string> = {
   auto: "The best one (recommended)",
   linear: "Linear",
+  naive_bayes: "Naive Bayes",
+  neighbors: "Nearest neighbors",
   random_forest: "Random forest",
+  extra_trees: "Extra trees",
   gradient_boosting: "Gradient boosting",
+  svm: "Support vector machine",
+  lightgbm: "LightGBM",
+  xgboost: "XGBoost",
+  catboost: "CatBoost",
+  blend: "Blend of the best ones",
 };
+
+/** The algorithms that a task cannot use. Keep in sync with `NOT_FOR` in runtimes/python/worker/models.py. */
+const NOT_FOR: Partial<Record<ModelTask, ModelSpec["algorithm"][]>> = { regression: ["naive_bayes"], survival: ["naive_bayes", "neighbors", "svm"] };
+
+export const algorithmsOf = (task: ModelTask) => Object.fromEntries(Object.entries(ALGORITHMS).filter(([name]) => !NOT_FOR[task]?.some((n) => n === name))) as typeof ALGORITHMS;
+
+/** The algorithms of a package that the user installs in the notebook. */
+export const PACKAGES: ModelSpec["algorithm"][] = ["lightgbm", "xgboost", "catboost"];
+
+const METRICS: Partial<Record<ModelTask, Partial<Record<ModelMetric, string>>>> = {
+  regression: { r2: "R²", mae: "Mean absolute error", rmse: "RMSE", rmsle: "RMSLE, for amounts that grow by a percent" },
+  classification: { accuracy: "Accuracy", balanced_accuracy: "Balanced accuracy", f1_macro: "F1 score (macro)", roc_auc: "AUC", log_loss: "Log loss" },
+};
+
+export const metricsOf = (task: ModelTask): Partial<Record<ModelMetric | "", string>> => ({ "": "The one that fits (recommended)", ...METRICS[task] });
+
+/** `true` if a lower value of the score is better. */
+export const lowerIsBetter = (scoreName: string) => ["Mean absolute error", "RMSE", "RMSLE", "Log loss"].includes(scoreName);
 
 /** Something that a model can do with the table, with the reason of the recommendation. */
 export type Goal = { task: ModelTask; target: string; title: string; reason: string };
 
 /** `true` if the task predicts a column. */
-export const hasTarget = (task: ModelTask) => task === "regression" || task === "classification";
+export const hasTarget = (task: ModelTask) => task === "regression" || task === "classification" || task === "survival";
 
 function prediction(target: string, task: "regression" | "classification", reason: string): Goal {
   return { task, target, title: task === "regression" ? `Predict the number ${target}` : `Predict the class ${target}`, reason };

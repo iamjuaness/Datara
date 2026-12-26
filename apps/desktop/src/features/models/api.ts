@@ -5,21 +5,32 @@ import { stepSchema, type Step } from "../datasets/api";
 import { jobSchema, jobsKey } from "../jobs/api";
 
 // Keep in sync with crates/domain/src/model.rs.
-const algorithmSchema = z.enum(["auto", "linear", "random_forest", "gradient_boosting"]);
+const algorithmSchema = z.enum([
+  ...(["auto", "linear", "naive_bayes", "neighbors", "random_forest", "extra_trees", "gradient_boosting", "svm"] as const),
+  ...(["lightgbm", "xgboost", "catboost", "blend"] as const),
+]);
+const metricSchema = z.enum(["r2", "mae", "rmse", "rmsle", "accuracy", "balanced_accuracy", "f1_macro", "roc_auc", "log_loss"]);
 
 const specSchema = z.object({
-  task: z.enum(["regression", "classification", "segments", "anomalies"]),
+  task: z.enum(["regression", "classification", "survival", "segments", "anomalies"]),
   algorithm: algorithmSchema,
-  /** Empty for a task without a target. */
+  /** Empty for a task without a target. The time for a survival task. */
   target: z.string(),
+  /** Tells if the event of a survival task happened. */
+  event: z.string().optional(),
   features: z.array(z.string()),
   /** The newest rows of this date column are the test rows. */
   date: z.string().optional(),
+  /** The rows with the same value are all in the training or all in the test. */
+  group: z.string().optional(),
+  /** Without it, Datara selects the score. */
+  metric: metricSchema.optional(),
   /** Searches better settings of the algorithms. */
   tune: z.boolean().optional(),
 });
 
 export type ModelSpec = z.infer<typeof specSchema>;
+export type ModelMetric = z.infer<typeof metricSchema>;
 
 const tableSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())) });
 const metricsSchema = z.array(z.object({ name: z.string(), value: z.number().nullable() }));
@@ -53,7 +64,7 @@ const reportSchema = z.object({
   algorithm: algorithmSchema.nullable(),
   level: z.enum(["good", "fair", "weak"]).nullable(),
   score_name: z.string(),
-  candidates: z.array(z.object({ algorithm: z.string(), score: z.number(), spread: z.number().nullable(), seconds: z.number().nullable(), chosen: z.boolean() })),
+  candidates: z.array(z.object({ algorithm: z.string(), score: z.number(), spread: z.number().nullable(), train: z.number().nullish(), seconds: z.number().nullable(), chosen: z.boolean() })),
   notes: z.array(z.string()),
   confusion: z.object({ labels: z.array(z.string()), counts: z.array(z.array(z.number())) }).nullable(),
   positive: z.string().nullable(),
@@ -124,7 +135,7 @@ export function usePredictOne() {
 export function usePredict(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (args: { modelId: string; datasetId: string; versionId: string | null; steps: Step[]; threshold: number | null }) =>
+    mutationFn: (args: { modelId: string; datasetId: string; versionId: string | null; steps: Step[]; options: { threshold: number | null; outOfFold: boolean } }) =>
       invokeCommand("model_predict", jobSchema, args),
     onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });

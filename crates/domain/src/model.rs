@@ -11,7 +11,7 @@ use crate::error::{DomainError, ErrorCode};
 use crate::statistics::{Metric, StatResult, StatTable};
 
 /// The maximum number of features of a model.
-pub const MAX_MODEL_FEATURES: usize = 50;
+pub const MAX_MODEL_FEATURES: usize = 1000;
 
 /// The number of checks that a model keeps.
 pub const MAX_CHECKS: usize = 20;
@@ -27,6 +27,8 @@ pub enum ModelTask {
     Regression,
     /// A class, as text.
     Classification,
+    /// The risk of an event. The target is the time, and some rows do not have the event yet.
+    Survival,
     /// Groups of rows that are similar. The model has no target.
     Segments,
     /// The rows that differ the most from the others. The model has no target.
@@ -36,21 +38,61 @@ pub enum ModelTask {
 impl ModelTask {
     #[must_use]
     pub fn has_target(self) -> bool {
-        matches!(self, Self::Regression | Self::Classification)
+        matches!(
+            self,
+            Self::Regression | Self::Classification | Self::Survival
+        )
     }
 }
 
-/// The scikit-learn algorithm of a model.
+/// The algorithm of a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Algorithm {
     /// Datara compares all algorithms and uses the best one.
     Auto,
-    /// Linear regression, or logistic regression for a classification.
+    /// Linear regression, logistic regression for a classification, or the model of Cox for a risk.
     Linear,
+    NaiveBayes,
+    Neighbors,
     RandomForest,
+    ExtraTrees,
     /// `HistGradientBoosting` of scikit-learn.
     GradientBoosting,
+    Svm,
+    /// The next three need a package that the user installs.
+    Lightgbm,
+    Xgboost,
+    Catboost,
+    /// The mean of the best algorithms of the comparison.
+    Blend,
+}
+
+/// The score that selects a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelMetric {
+    R2,
+    Mae,
+    Rmse,
+    Rmsle,
+    Accuracy,
+    BalancedAccuracy,
+    F1Macro,
+    RocAuc,
+    LogLoss,
+}
+
+impl ModelMetric {
+    fn fits(self, task: ModelTask) -> bool {
+        let number = matches!(self, Self::R2 | Self::Mae | Self::Rmse | Self::Rmsle);
+        match task {
+            ModelTask::Regression => number,
+            ModelTask::Classification => !number,
+            // Datara always uses the C-index for a risk.
+            _ => false,
+        }
+    }
 }
 
 /// What to train.
@@ -58,30 +100,53 @@ pub enum Algorithm {
 pub struct ModelSpec {
     pub task: ModelTask,
     pub algorithm: Algorithm,
-    /// The column to predict. Empty for a task without a target.
+    /// The column to predict, or the time until the event. Empty for a task without a target.
     #[serde(default)]
     pub target: String,
+    /// The column that tells if the event happened, for a survival task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
     pub features: Vec<String>,
     /// The date column that puts the rows in order. The newest rows are then the test rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
+    /// The rows with the same value, for example of one patient, are all in the training or all in
+    /// the test.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// `None` lets Datara select the score.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metric: Option<ModelMetric>,
     /// Searches better settings of the algorithms. The training needs more time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tune: bool,
 }
 
 impl ModelSpec {
-    /// The columns that the training reads: the target, the features and the date.
+    /// The columns that the training reads: the target, the features, the event, the group and
+    /// the date.
     #[must_use]
     pub fn columns(&self) -> Vec<String> {
         let date = self.date.iter().filter(|d| !self.features.contains(d));
         std::iter::once(&self.target)
             .filter(|target| !target.is_empty())
             .chain(&self.features)
+            .chain(&self.event)
+            .chain(self.group.iter().filter(|g| self.event.as_ref() != Some(g)))
             .chain(date)
             .cloned()
             .collect()
     }
+}
+
+/// How a model predicts the rows of a table.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PredictOptions {
+    /// The limit of the chance for the value to find, in a target with two values. `None` uses 50%.
+    pub threshold: Option<f64>,
+    /// A model that did not learn from a row predicts it. The table must have the target.
+    pub out_of_fold: bool,
 }
 
 /// How much a person can trust a model.
@@ -104,6 +169,10 @@ pub struct Candidate {
     /// The standard error of the score.
     #[serde(default)]
     pub spread: Option<f64>,
+    /// The mean score on the rows of the training. A large difference shows a model that learned
+    /// its rows by heart.
+    #[serde(default)]
+    pub train: Option<f64>,
     #[serde(default)]
     pub seconds: Option<f64>,
     pub chosen: bool,
@@ -269,7 +338,19 @@ pub fn validate(spec: &ModelSpec, steps: &[Step]) -> Result<(), DomainError> {
             ),
         ));
     }
-    transform::validate(steps)
+    let not_a_feature = |name: &String| !spec.features.contains(name) && *name != spec.target;
+    let message = if (spec.task == ModelTask::Survival) != spec.event.is_some() {
+        "A risk needs the column of the time and the column of the event."
+    } else if !spec.event.iter().chain(&spec.group).all(not_a_feature) {
+        "The event and the group cannot be the target or a feature."
+    } else if spec.date.is_some() && spec.group.is_some() {
+        "Select the order of a date or a group, not the two."
+    } else if spec.metric.is_some_and(|m| !m.fits(spec.task)) {
+        "The metric does not fit this task."
+    } else {
+        return transform::validate(steps);
+    };
+    Err(DomainError::new(ErrorCode::ValidationFailed, message))
 }
 
 /// The port that stores the models.
@@ -299,9 +380,40 @@ mod tests {
             algorithm: Algorithm::RandomForest,
             target: target.into(),
             features: features.iter().map(|f| (*f).to_owned()).collect(),
+            event: None,
             date: None,
+            group: None,
+            metric: None,
             tune: false,
         }
+    }
+
+    #[test]
+    fn the_options_must_fit_the_task() {
+        let fails = |change: fn(&mut ModelSpec)| {
+            let mut changed = spec("price", &["size"]);
+            change(&mut changed);
+            validate(&changed, &[]).is_err()
+        };
+        assert!(!fails(|s| s.metric = Some(ModelMetric::Rmsle)));
+        assert!(!fails(|s| s.group = Some("client".into())));
+        assert!(fails(|s| s.metric = Some(ModelMetric::RocAuc)));
+        assert!(fails(|s| s.group = Some("size".into())));
+        assert!(fails(|s| s.event = Some("paid".into())));
+        assert!(fails(|s| s.task = ModelTask::Survival));
+        assert!(fails(|s| {
+            s.group = Some("client".into());
+            s.date = Some("day".into());
+        }));
+        let mut risk = spec("months", &["age"]);
+        risk.task = ModelTask::Survival;
+        risk.event = Some("died".into());
+        risk.group = Some("patient".into());
+        assert!(validate(&risk, &[]).is_ok());
+        assert_eq!(risk.columns(), ["months", "age", "died", "patient"]);
+        risk.metric = Some(ModelMetric::F1Macro);
+        assert!(validate(&risk, &[]).is_err());
+        assert_eq!(serde_json::to_value(&risk).unwrap()["metric"], "f1_macro");
     }
 
     #[test]

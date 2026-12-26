@@ -6,7 +6,7 @@ use datara_domain::dataset::transform::Step;
 use datara_domain::dataset::{DatasetReader, DatasetRepository, DatasetVersion};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::model::{
-    self, Algorithm, MAX_CHECKS, Model, ModelCheck, ModelRepository, ModelSpec,
+    self, Algorithm, MAX_CHECKS, Model, ModelCheck, ModelRepository, ModelSpec, PredictOptions,
 };
 use datara_domain::statistics::{StatResult, StatisticsEngine};
 use datara_domain::storage::StorageProvider;
@@ -311,7 +311,7 @@ where
     pub async fn predict(
         &self,
         request: PreparedPrediction,
-        threshold: Option<f64>,
+        options: PredictOptions,
         job: &JobContext,
     ) -> Result<DatasetVersion, DomainError> {
         let name = ModelId::new().to_string();
@@ -326,7 +326,7 @@ where
         let result = async {
             job.report(0.2, "Predicting");
             tokio::select! {
-                result = self.engine.predict(&input, &model, &output, threshold) => result?,
+                result = self.engine.predict(&input, &model, &output, options) => result?,
                 () = job.cancelled() => return Err(cancelled_error()),
             };
             self.datasets

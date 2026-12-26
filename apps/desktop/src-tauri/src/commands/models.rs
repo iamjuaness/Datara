@@ -8,7 +8,7 @@ use datara_application::models::{
     CHECK_OPERATION, ModelService, PREDICT_OPERATION, TRAIN_OPERATION,
 };
 use datara_domain::dataset::transform::Step;
-use datara_domain::model::{Model, ModelSpec};
+use datara_domain::model::{Model, ModelSpec, PredictOptions};
 use datara_domain::statistics::StatResult;
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_infrastructure::python::PythonWorker;
@@ -114,8 +114,7 @@ pub async fn model_predict_one(
 }
 
 /// Starts a job that adds the columns of the model to the recipe result of a version and saves
-/// it as the new current version. `threshold` is the limit of the chance for the value to find.
-/// The job `result_ref` is the id of the new version.
+/// it as the new current version. The job `result_ref` is the id of the new version.
 #[tauri::command]
 pub async fn model_predict(
     models: State<'_, Models>,
@@ -124,7 +123,7 @@ pub async fn model_predict(
     dataset_id: DatasetId,
     version_id: Option<DatasetVersionId>,
     steps: Vec<Step>,
-    threshold: Option<f64>,
+    options: PredictOptions,
 ) -> Result<JobDto, IpcError> {
     let request = models
         .prepare_use("Predict with", model_id, dataset_id, version_id, &steps)
@@ -138,7 +137,7 @@ pub async fn model_predict(
             PREDICT_OPERATION,
             &label,
             move |job| async move {
-                let version = service.predict(request, threshold, &job).await?;
+                let version = service.predict(request, options, &job).await?;
                 Ok(Some(version.id.to_string()))
             },
         )

@@ -448,14 +448,13 @@ pub trait StatisticsEngine: Send + Sync {
         model: &Path,
     ) -> impl Future<Output = Result<crate::model::CheckResult, DomainError>> + Send;
 
-    /// Writes `data` with the new columns of the model to `output`. `threshold` is the limit of
-    /// the chance for the value to find, in a target with two values.
+    /// Writes `data` with the new columns of the model to `output`.
     fn predict(
         &self,
         data: &Path,
         model: &Path,
         output: &Path,
-        threshold: Option<f64>,
+        options: crate::model::PredictOptions,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 }
 

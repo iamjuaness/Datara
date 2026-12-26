@@ -451,6 +451,7 @@ You do not need to know the models. Datara reads the table and gives you a list 
 | --- | --- |
 | Predict a number | The usual error of the prediction, compared with the simple rule that always gives the mean |
 | Predict a class | The part of correct predictions, compared with the simple rule that always gives the most frequent class |
+| Predict the risk of an event | Which rows have the event first, for example which clients leave first. The rows without the event also help. |
 | Find segments | Groups of similar rows, and what is different in each group |
 | Find unusual rows | The rows that differ the most from the others, and why |
 
@@ -460,9 +461,38 @@ Datara tests a model with rows that the model did not see. It uses the simplest 
 - **Try it with your values** gives the prediction for one row that you write.
 - **Add predictions to the table** makes a new version with the prediction of each row. You can use it in a chart.
 - **Options** changes the columns, the algorithm and the test rows. For data with dates, use the newest rows for the test.
-- **Options > Search for better settings** tries many settings of each algorithm. It uses them only if they are clearly better.
+- **Options > Search for better settings** tries many settings of the three best algorithms. It uses them only if they are clearly better.
+- **Options > Score to improve** changes the rule that selects the model, for example to the AUC or to the RMSLE.
 
 **Caution:** a model finds relations, not causes. Do not use a weak model to decide.
+
+#### Use the rule of a competition
+
+A competition tells which score it uses. Select the same score, so Datara selects the model that the competition prefers.
+
+1. Open **Options**.
+2. Select the score in **Score to improve**.
+3. If some rows are of the same person, select that column in **Rows for the test**, below **Complete groups**.
+4. Select **Search for better settings** if you have time.
+5. Select **Find the best model**.
+
+With complete groups, the rows of one person are never in the training and in the test. Without them, the score is too high.
+The column **On its own rows** of the comparison shows the score on the rows that the model knows. A large difference shows a model that learned its rows by heart.
+
+- **XGBoost, LightGBM and CatBoost** are optional. To add them, open a notebook, select **Packages** and install `xgboost`, `lightgbm` or `catboost`. Then the comparison uses them.
+- **Blend of the best ones** is the mean of the three best algorithms. Datara uses it only if it is clearly better.
+- **Add predictions out of fold** predicts each row with a model that did not learn from it. Use these columns to measure a model or to join it with another one.
+
+#### Predict the risk of an event
+
+Use this goal when some rows do not have the event yet, for example clients that did not leave.
+
+1. In **Options**, select the task **Predict the risk of an event**.
+2. Select the column of the time in **Time until the event**. It must be a number, for example of days.
+3. Select the column of the event in **Did the event happen?**. It must have two values.
+4. Select **Find the best model**.
+
+The score is the C-index. A value of 0.5 is chance, and 1 is a perfect order. The column `risk` compares the rows: the usual row has a risk of 1, and a row with 2 has two times that risk.
 
 #### Know why the model gives an answer
 

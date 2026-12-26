@@ -173,6 +173,7 @@ type Args = {
   path?: string;
   names?: string[];
   input?: Record<string, unknown>;
+  spec?: unknown;
   options?: { delimiter: string | null; nullValues: string[]; sheetName: string | null; area?: object | null };
 };
 
@@ -228,7 +229,7 @@ export const model = {
       score_name: "R²",
       candidates: [
         { algorithm: "baseline", score: -0.01, spread: 0.01, seconds: 0.02, chosen: false },
-        { algorithm: "linear", score: 0.91, spread: 0.02, seconds: 0.1, chosen: true },
+        { algorithm: "linear", score: 0.91, spread: 0.02, train: 0.93, seconds: 0.1, chosen: true },
         { algorithm: "random_forest", score: 0.92, spread: 0.02, seconds: 1.4, chosen: false },
       ],
       notes: ["The model does not use `id`, because it is the number of the row."],

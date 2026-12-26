@@ -142,7 +142,7 @@ export function isKey(name: string): boolean {
 
 /** `true` for a column that a model of Datara made. A new model must not learn from the answers of an old one. */
 export function isPrediction(name: string): boolean {
-  return /^(prediction|prediction_confidence|prediction_chance|unusual|unusual_score)$/.test(name);
+  return /^((fold_)?(prediction|prediction_confidence|prediction_chance|risk)|unusual|unusual_score)$/.test(name);
 }
 
 /** A column or a measure in the form that a well needs: with a summary, with a date part, or as it is. */
