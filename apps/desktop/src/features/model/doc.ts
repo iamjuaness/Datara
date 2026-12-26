@@ -61,7 +61,7 @@ export function tableRef(table: string, column: string): string {
 }
 
 /** A column reference in a formula, with its place in the text. */
-type Reference = { table: string | null; name: string; start: number; end: number };
+export type Reference = { table: string | null; name: string; start: number; end: number };
 
 // A text, then a comment, then a reference with an optional table name.
 const TOKENS = /"(?:[^"]|"")*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(?:'((?:[^']|'')+)'|([\p{L}_][\p{L}\p{N}_ ]*?))?\[((?:[^\]]|\]\])*)\]/gu;
@@ -92,7 +92,7 @@ export function rewrite(formula: string, change: (reference: Reference) => strin
   return result;
 }
 
-const same = (a: string | null, b: string) => a !== null && a.toLowerCase() === b.toLowerCase();
+export const same = (a: string | null, b: string) => a !== null && a.toLowerCase() === b.toLowerCase();
 
 export function findMeasure(model: ModelDoc, name: string): ModelMeasure | undefined {
   return model.measures.find((m) => same(m.name, name));
@@ -123,15 +123,21 @@ export function homeOf(formula: string, tables: Table[], fallback: string): stri
   return tables.find((t) => has(t, column.name))?.id ?? fallback;
 }
 
-/** The measures that the names need, with the measures that these measures use. */
-export function measureClosure(model: ModelDoc, names: string[]): ModelMeasure[] {
+/**
+ * The measures that the names need, with the measures that these measures use. `isColumn` tells that a name in the
+ * formula of a measure is a column, and not the other measure with the same name.
+ */
+export function measureClosure(model: ModelDoc, names: string[], isColumn?: (measure: ModelMeasure, reference: Reference, other: ModelMeasure) => boolean): ModelMeasure[] {
   const found = new Map<string, ModelMeasure>();
   const queue = [...names];
   for (let name = queue.pop(); name !== undefined; name = queue.pop()) {
     const measure = findMeasure(model, name);
     if (!measure || found.has(measure.name)) continue;
     found.set(measure.name, measure);
-    queue.push(...references(measure.formula).map((r) => r.name));
+    for (const r of references(measure.formula)) {
+      const other = findMeasure(model, r.name);
+      if (other && !isColumn?.(measure, r, other)) queue.push(other.name);
+    }
   }
   return [...found.values()];
 }

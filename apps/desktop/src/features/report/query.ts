@@ -4,6 +4,7 @@ import {
   columnRef,
   findMeasure,
   measureClosure,
+  same,
   namedTables,
   rewrite,
   tableRef,
@@ -84,7 +85,18 @@ function measureTables(model: Model, measures: ModelMeasure[]): string[] {
 
 /** The tables that a field reads. */
 function fieldTables(model: Model, field: Field): string[] {
-  return field.measure ? measureTables(model, measureClosure(model.model, [field.column])) : [field.dataset];
+  return field.measure ? measureTables(model, usedMeasures(model, [field.column])) : [field.dataset];
+}
+
+/**
+ * The measures that a query needs. `SUM([units])` reads the column of its own table, also when a table without a
+ * relationship has a measure with the name Units.
+ */
+function usedMeasures(model: Model, names: string[]): ModelMeasure[] {
+  return measureClosure(model.model, names, (measure, reference, other) => {
+    const owner = model.tables.find((t) => (reference.table === null ? t.id === measure.dataset : same(reference.table, t.name)));
+    return (owner?.columns.some((c) => same(c.name, reference.name)) ?? false) && !reach(model, measure.dataset).has(other.dataset);
+  });
 }
 
 /** Compiles the part of a question with one base table. */
@@ -163,13 +175,13 @@ class Compiler {
 
   /** The formulas of measures. Columns without a table name get the table of their measure. */
   measures(names: string[]): { name: string; formula: string }[] {
-    const closure = measureClosure(this.model.model, names);
+    const closure = usedMeasures(this.model, names);
     for (const id of measureTables(this.model, closure)) this.join(id);
     return closure.map((m) => {
       if (m.dataset === this.base) return { name: m.name, formula: m.formula };
       const home = table(this.model, m.dataset);
       const formula = rewrite(m.formula, (r) =>
-        r.table === null && !findMeasure(this.model.model, r.name) && home.columns.some((c) => c.name === r.name)
+        r.table === null && !closure.some((other) => same(other.name, r.name)) && home.columns.some((c) => c.name === r.name)
           ? tableRef(home.name, r.name)
           : null,
       );
