@@ -30,6 +30,7 @@
     "targets": ["nsis"],
     "resources": {
       "../../../runtimes/python/worker/worker.py": "worker/worker.py",
+      "../../../runtimes/python/worker/databases.py": "worker/databases.py",
       "../../../runtimes/python/worker/pyproject.toml": "worker/pyproject.toml",
       "../../../runtimes/python/worker/uv.lock": "worker/uv.lock"
     },

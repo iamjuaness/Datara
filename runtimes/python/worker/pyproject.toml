@@ -3,7 +3,19 @@ name = "datara-worker"
 version = "0.1.0"
 description = "Datara Python Worker: statistics tests on Parquet files."
 requires-python = ">=3.11"
-dependencies = ["numpy>=2", "pandas>=2.2", "pyarrow>=18", "scikit-learn>=1.6", "scipy>=1.14", "statsmodels>=0.14"]
+dependencies = [
+    "cryptography>=44",
+    "mssql-python>=1.0",
+    "numpy>=2",
+    "oracledb>=3",
+    "pandas>=2.2",
+    "psycopg[binary]>=3.2",
+    "pyarrow>=18",
+    "pymysql>=1.1",
+    "scikit-learn>=1.6",
+    "scipy>=1.14",
+    "statsmodels>=0.14",
+]
 
 [dependency-groups]
 dev = ["pytest>=8"]
