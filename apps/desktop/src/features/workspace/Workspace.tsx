@@ -13,7 +13,7 @@ import { datasetQuery, useApplyRecipe, useDatasets, useRefreshDataset, type Data
 import { ImportDialog } from "../datasets/ImportDialog";
 import { newWork } from "../ai/build";
 import { GuideView } from "../guide/GuideView";
-import { useJobEvents, useJobs } from "../jobs/api";
+import { useJobEvents, useJobs, type Job } from "../jobs/api";
 import { detect } from "../model/detect";
 import { EMPTY_MODEL, modelSchema, type ModelDoc } from "../model/doc";
 import { engineFacts } from "../model/facts";
@@ -44,7 +44,8 @@ export function Workspace() {
   const details = useQueries({ queries: (datasets.data ?? []).map((d) => datasetQuery(d.id)) });
   const model = useDocument<ModelDoc>(projectId, "model", modelSchema, () => EMPTY_MODEL);
   const report = useDocument<ReportDoc>(projectId, "report", reportSchema, () => initialReport(projectId));
-  useJobEvents(projectId);
+  const [failed, setFailed] = useState<Job | null>(null);
+  useJobEvents(projectId, setFailed);
 
   const loaded = details.flatMap((d) => (d.data ? [d.data] : []));
   const error = project.error ?? datasets.error ?? details.find((d) => d.error)?.error ?? null;
@@ -79,6 +80,7 @@ export function Workspace() {
       datasets={current}
       model={{ ...model, doc: modelDoc }}
       report={{ ...report, doc: reportDoc }}
+      failed={failed}
     />
   );
 }
@@ -88,11 +90,14 @@ function Loaded({
   datasets,
   model,
   report,
+  failed,
 }: {
   project: Project;
   datasets: DatasetDetail[];
   model: WorkspaceState["model"];
   report: WorkspaceState["report"];
+  /** The last job that failed while the project is open. */
+  failed: Job | null;
 }) {
   // A project without charts opens the guide. The view stays when the user adds the first chart.
   const [home] = useState(report.doc.pages.some((p) => p.visuals.length > 0) ? "report" : "guide");
@@ -134,9 +139,18 @@ function Loaded({
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 8000);
+    const timer = setTimeout(() => setNotice(null), notice.kind === "error" ? 20000 : 8000);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  // An import or a refresh has no place of its own in the views for its failure.
+  useEffect(() => {
+    if (failed && ["dataset.import", "dataset.refresh"].includes(failed.operation)) {
+      // The backend sends the state of a job as an event, so this is not a value of the render.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setNotice({ kind: "error", text: `${failed.label}: ${failed.message ?? "The job stopped."}` });
+    }
+  }, [failed]);
 
   // A finished job drops the draft that it saved. A failed job keeps the draft, so the user can correct it.
   useEffect(() => {

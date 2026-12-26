@@ -109,9 +109,7 @@ fn write_version(
 ) -> Result<ImportSummary, DomainError> {
     let frame = transform::apply(scan(source)?, steps, inputs)?;
     // shortcut: the result is in memory before the write. Use a streaming sink if versions get bigger than memory.
-    let mut df = frame
-        .collect()
-        .map_err(|e| read_error(source, &e.to_string()))?;
+    let mut df = frame.collect().map_err(|e| run_error(source, steps, &e))?;
     // Write a temporary file, then rename it: a failed write leaves no file at `target`.
     let partial = target.with_extension("parquet.partial");
     let written = write_parquet(&mut df, &partial).and_then(|()| {
@@ -143,6 +141,26 @@ pub(super) fn read_error(path: &Path, detail: &str) -> DomainError {
     .with_detail(format!("{}: {detail}", path.display()))
 }
 
+/// The error of a query. Some steps fail only when they run, for example a bad regular expression.
+fn run_error(path: &Path, steps: &[Step], error: &PolarsError) -> DomainError {
+    if steps.is_empty() || matches!(error, PolarsError::IO { .. }) {
+        return read_error(path, &error.to_string());
+    }
+    let text = error.to_string();
+    let reason: String = text
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(300)
+        .collect();
+    DomainError::new(
+        ErrorCode::ValidationFailed,
+        format!("The steps cannot run on these data: {reason}"),
+    )
+    .with_detail(text)
+}
+
 /// Opens a lazy scan of a Parquet file. A missing file is a `STORAGE_ERROR`.
 pub(super) fn scan(path: &Path) -> Result<LazyFrame, DomainError> {
     File::open(path).map_err(|e| read_error(path, &e.to_string()))?;
@@ -159,9 +177,9 @@ fn read_page(
     max_columns: usize,
     totals: &Totals,
 ) -> Result<TablePage, DomainError> {
-    let error = |detail: String| read_error(path, &detail);
+    let error = |e: PolarsError| run_error(path, &request.steps, &e);
     let mut frame = transform::apply(scan(path)?, &request.steps, &request.inputs)?;
-    let schema = frame.collect_schema().map_err(|e| error(e.to_string()))?;
+    let schema = frame.collect_schema().map_err(error)?;
     let names: Vec<PlSmallStr> = schema.iter_names().cloned().collect();
 
     if let Some(search) = request
@@ -206,20 +224,18 @@ fn read_page(
             IdxSize::try_from(request.limit).unwrap_or(IdxSize::MAX),
         )
         .collect()
-        .map_err(|e| error(e.to_string()))?;
+        .map_err(error)?;
     let shown_rows = page.height() as u64;
     let last = shown_rows > 0 || request.offset == 0;
     // A page that is not full is the last page, so its end is the number of rows.
     let total_rows = if last && shown_rows < u64::from(request.limit) {
         request.offset + shown_rows
     } else {
-        totals
-            .get(path, request, || count(frame))
-            .map_err(|e| error(e.to_string()))?
+        totals.get(path, request, || count(frame)).map_err(error)?
     };
     Ok(TablePage {
         columns: columns(&page),
-        rows: rows(&page).map_err(|e| error(e.to_string()))?,
+        rows: rows(&page).map_err(error)?,
         total_rows,
     })
 }

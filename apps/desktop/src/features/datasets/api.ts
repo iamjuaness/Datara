@@ -400,6 +400,49 @@ export function profileQuery(datasetId: string, versionId: string | null) {
   };
 }
 
+const text = z.string();
+
+// Keep in sync with crates/domain/src/dataset/rules.rs.
+const ruleSchema = z.discriminatedUnion("check", [
+  z.object({ check: z.literal("not_blank"), column: text, blocks: z.boolean() }),
+  z.object({ check: z.literal("unique"), columns: z.array(text), blocks: z.boolean() }),
+  z.object({ check: z.literal("range"), column: text, min: text.nullable(), max: text.nullable(), blocks: z.boolean() }),
+  z.object({ check: z.literal("one_of"), column: text, values: z.array(text), blocks: z.boolean() }),
+  z.object({ check: z.literal("pattern"), column: text, pattern: text, blocks: z.boolean() }),
+  z.object({ check: z.literal("min_rows"), rows: z.number(), blocks: z.boolean() }),
+  z.object({ check: z.literal("columns"), columns: z.array(text), blocks: z.boolean() }),
+  z.object({ check: z.literal("recent"), column: text, days: z.number(), blocks: z.boolean() }),
+]);
+const ruleResultSchema = z.object({ passed: z.boolean(), message: text, examples: z.array(text) });
+
+/** What the data of a table must meet. `blocks` stops a refresh that does not meet the rule. */
+export type QualityRule = z.infer<typeof ruleSchema>;
+
+export function useRules(datasetId: string) {
+  return useQuery({
+    queryKey: ["datasets", datasetId, "rules"],
+    queryFn: () => invokeCommand("dataset_rules", z.array(ruleSchema), { datasetId }),
+  });
+}
+
+/** The result of each rule on the current data, in the order of the rules. */
+export function useRuleResults(datasetId: string) {
+  return useQuery({
+    // A completed job and a change of the rules invalidate this key.
+    queryKey: ["datasets", datasetId, "rules", "results"],
+    queryFn: () => invokeCommand("dataset_check_rules", z.array(ruleResultSchema), { datasetId }),
+    retry: false,
+  });
+}
+
+export function useSaveRules(datasetId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (rules: QualityRule[]) => invokeCommand("dataset_save_rules", z.null(), { datasetId, rules }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["datasets", datasetId, "rules"] }),
+  });
+}
+
 /** Starts a job that computes and saves the profile of a version. */
 export function useRunProfile(projectId: string) {
   const client = useQueryClient();

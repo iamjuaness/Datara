@@ -324,6 +324,9 @@ mod tests {
                 datasets::dataset_derive,
                 datasets::dataset_rename,
                 datasets::dataset_export,
+                datasets::dataset_rules,
+                datasets::dataset_save_rules,
+                datasets::dataset_check_rules,
                 datasets::dataset_profile,
                 datasets::dataset_profile_run,
                 jobs::job_get,
@@ -1257,6 +1260,42 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_finds_old_data() {
+        let app = app();
+        let project_id = create_project(&app);
+        let today = jiff::ZonedDateTime::now();
+        let path = app.data.path().join("days.csv");
+        let day = today.date();
+        fs::write(&path, format!("old,new\n2020-01-31,2020-01-31\n,{day}\n")).unwrap();
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &path, csv);
+        let rules = json!([
+            { "check": "recent", "column": "old", "days": 30, "blocks": false },
+            { "check": "recent", "column": "new", "days": 0, "blocks": false },
+            { "check": "range", "column": "old", "min": "2020-02-01", "max": null, "blocks": false },
+            { "check": "range", "column": "old", "min": "x", "max": null, "blocks": false },
+            { "check": "pattern", "column": "old", "pattern": "(", "blocks": false },
+        ]);
+        let args = json!({ "datasetId": dataset["id"], "rules": rules });
+        invoke(&app, "dataset_save_rules", args.clone()).unwrap();
+        let results = invoke(&app, "dataset_check_rules", args).unwrap();
+        let text = |i: usize| results[i]["message"].as_str().unwrap().to_owned();
+        assert!(text(0).starts_with("The newest date of `old` is 2020-01-31. It must be "));
+        assert_eq!(results[1]["passed"], true, "{results}");
+        assert_eq!(results[2]["examples"], json!(["2020-01-31"]));
+        for i in [3, 4] {
+            assert_eq!(results[i]["passed"], false);
+            assert!(
+                text(i).starts_with("Datara cannot check this rule: "),
+                "{}",
+                text(i)
+            );
+        }
+        assert!(!text(3).contains("Step"), "{}", text(3));
+    }
+
+    #[test]
     fn a_query_of_a_server_is_imported_and_refreshed() {
         let app = app();
         let project_id = create_project(&app);
@@ -1416,6 +1455,75 @@ mod tests {
         )
         .unwrap();
         assert_eq!(versions[0]["steps"].as_array().unwrap().len(), 1);
+
+        // A rule that blocks stops the refresh. The other rules only show their result.
+        let rules = json!([
+            { "check": "not_blank", "column": "region", "blocks": false },
+            { "check": "unique", "columns": ["region"], "blocks": true },
+            { "check": "range", "column": "amount", "min": "10", "max": "30", "blocks": true },
+            { "check": "one_of", "column": "region", "values": ["north", "south", "east"], "blocks": true },
+            { "check": "pattern", "column": "region", "pattern": "^[a-z]+$", "blocks": true },
+            { "check": "min_rows", "rows": 3, "blocks": true },
+            { "check": "columns", "columns": ["amount", "region"], "blocks": true },
+            { "check": "recent", "column": "amount", "days": 1, "blocks": false },
+        ]);
+        let save = |rules: &Value| {
+            let args = json!({ "datasetId": dataset["id"], "rules": rules });
+            invoke(&app, "dataset_save_rules", args)
+        };
+        save(&rules).unwrap();
+        let bad = json!([{ "check": "unique", "columns": [], "blocks": true }]);
+        assert_eq!(save(&bad).unwrap_err()["code"], "VALIDATION_FAILED");
+        let args = json!({ "datasetId": dataset["id"] });
+        assert_eq!(invoke(&app, "dataset_rules", args.clone()).unwrap(), rules);
+        let check = || invoke(&app, "dataset_check_rules", args.clone()).unwrap();
+        let passed = |results: &Value| -> Vec<bool> {
+            let results = results.as_array().unwrap();
+            results
+                .iter()
+                .map(|r| r["passed"].as_bool().unwrap())
+                .collect()
+        };
+        assert_eq!(
+            passed(&check()),
+            [true, true, true, true, true, true, true, false]
+        );
+        assert_eq!(check()[7]["message"], "`amount` is not a date column.");
+
+        fs::write(&path, "region,amount\nnorth,10\nnorth,99\nWEST,30\n").unwrap();
+        let job = refresh(&app);
+        assert_eq!(job["error_code"], "VALIDATION_FAILED");
+        let message = job["message"].as_str().unwrap();
+        for part in [
+            "the table keeps its last data. 1 value is in two or more rows.",
+            "1 row has a value of `amount` outside the range.",
+            "1 row has a value of `region` that is not in the list.",
+            "1 row has a value of `region` that does not match the pattern.",
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
+        // The same data are saved when no rule blocks, and the results show what is wrong.
+        let mut open = rules.clone();
+        for rule in open.as_array_mut().unwrap() {
+            rule["blocks"] = json!(false);
+        }
+        save(&open).unwrap();
+        fs::write(&path, "region,amount\nnorth,10\n,5\n").unwrap();
+        assert_eq!(refresh(&app)["status"], "completed");
+        let results = check();
+        assert_eq!(
+            passed(&results),
+            [false, true, false, true, true, false, true, false]
+        );
+        assert_eq!(results[0]["message"], "1 row has no value in `region`.");
+        assert_eq!(results[0]["examples"], json!(["amount: 5"]));
+        assert_eq!(results[2]["examples"], json!(["5"]));
+        assert_eq!(
+            results[5]["message"],
+            "The table has 2 rows. The minimum is 3."
+        );
+        save(&json!([])).unwrap();
+        let versions = invoke(&app, "dataset_versions", args.clone()).unwrap();
 
         // Data that do not fit the recipe leave the versions as they were.
         fs::write(&path, "area,amount\nnorth,10\n").unwrap();

@@ -1,6 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { Button, Card } from "../../components/ui";
-import { useVersions, type DatasetDetail } from "../datasets/api";
+import { describeRule } from "../data/RulesDialog";
+import { useRuleResults, useRules, useVersions, type DatasetDetail } from "../datasets/api";
 import { lineage } from "../datasets/lineage";
 import { describe } from "../datasets/steps";
 import { measureClosure } from "../model/doc";
@@ -57,6 +58,11 @@ function TableProcess({ dataset }: { dataset: DatasetDetail }) {
   const results = useQueries({
     queries: line ? steps.map((_, i) => rowsQuery(dataset.id, steps.slice(0, i + 1), 1, line.base.id)) : [],
   });
+  const rules = useRules(dataset.id);
+  const checked = useRuleResults(dataset.id);
+  // The results belong to the rules that made them.
+  const complete = rules.data?.length === checked.data?.length;
+  const verdicts = complete ? (checked.data ?? []).flatMap((result, i) => (rules.data ? [{ rule: rules.data[i], result }] : [])) : [];
   const { source } = dataset;
   const first = line?.base.row_count ?? null;
   const rows = [first, ...results.map((r) => r.data?.total_rows ?? null)];
@@ -96,6 +102,15 @@ function TableProcess({ dataset }: { dataset: DatasetDetail }) {
             ? `Verified: the steps run again give the ${number(last)} rows of the table.`
             : `The steps give ${number(last)} rows, but the table has ${number(dataset.row_count ?? 0)}. Another table changed after the last step. Refresh the data.`}
         </p>
+      )}
+      {verdicts.length > 0 && (
+        <ul aria-label={`Quality rules of ${dataset.name}`} className="mt-3 border-t border-border pt-3">
+          {verdicts.map(({ rule, result }, i) => (
+            <li key={i} className={result.passed ? undefined : "text-danger-text"}>
+              {result.passed ? "Correct" : "Failed"}: {describeRule(rule)}. <span className="text-text-muted">{result.message}</span>
+            </li>
+          ))}
+        </ul>
       )}
     </Card>
   );

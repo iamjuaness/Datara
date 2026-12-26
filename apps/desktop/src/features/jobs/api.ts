@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { z } from "zod";
 import { errorCodeSchema, invokeCommand } from "../../lib/ipc";
 
@@ -44,14 +44,20 @@ export function useCancelJob() {
 }
 
 /** Refreshes the jobs, and the datasets after a completed job, when the backend sends a job event. */
-export function useJobEvents(projectId: string) {
+export function useJobEvents(projectId: string, onFailed?: (job: Job) => void) {
   const client = useQueryClient();
+  // A new function on each render must not start the listeners again.
+  const failed = useRef(onFailed);
+  useEffect(() => {
+    failed.current = onFailed;
+  });
   useEffect(() => {
     const stops = JOB_EVENTS.map((name) =>
       listen<unknown>(name, (event) => {
         const job = jobSchema.safeParse(event.payload);
         if (!job.success || job.data.project_id !== projectId) return;
         void client.invalidateQueries({ queryKey: jobsKey(projectId) });
+        if (name === "job:failed") failed.current?.(job.data);
         if (name === "job:completed") {
           void client.invalidateQueries({ queryKey: ["projects", projectId, "datasets"] });
           // A training job adds a model.

@@ -5,6 +5,7 @@ mod explorer;
 pub mod profile;
 pub mod quality;
 mod repository;
+pub mod rules;
 pub mod transform;
 
 pub use entity::{DataSource, Dataset, DatasetDetail, DatasetVersion, SourceType};

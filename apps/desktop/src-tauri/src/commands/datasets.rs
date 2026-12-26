@@ -6,6 +6,7 @@ use datara_application::datasets::{
     DERIVE_OPERATION, DatasetService, EXPORT_OPERATION, PROFILE_OPERATION, TRANSFORM_OPERATION,
 };
 use datara_domain::dataset::quality::{self, QualityIssue};
+use datara_domain::dataset::rules::{QualityRule, RuleResult};
 use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{
     Dataset, DatasetDetail, DatasetProfile, DatasetVersion, ExportFormat, PageRequest, Sort,
@@ -344,6 +345,34 @@ pub async fn dataset_profile(
         issues: quality::issues(&profile),
         profile,
     }))
+}
+
+/// Returns the quality rules of a dataset.
+#[tauri::command]
+pub async fn dataset_rules(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+) -> Result<Vec<QualityRule>, IpcError> {
+    Ok(datasets.rules(dataset_id).await?)
+}
+
+/// Replaces the quality rules of a dataset.
+#[tauri::command]
+pub async fn dataset_save_rules(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+    rules: Vec<QualityRule>,
+) -> Result<(), IpcError> {
+    Ok(datasets.save_rules(dataset_id, &rules).await?)
+}
+
+/// Runs the quality rules on the current version. The results have the order of the rules.
+#[tauri::command]
+pub async fn dataset_check_rules(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+) -> Result<Vec<RuleResult>, IpcError> {
+    Ok(datasets.check_rules(dataset_id).await?)
 }
 
 /// Starts a job that computes and saves the profile of a version.

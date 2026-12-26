@@ -152,6 +152,7 @@ const savedProfile = {
 
 type Args = {
   password?: string | null;
+  rules?: { check: string }[];
   jobId?: string;
   kind?: string;
   body?: unknown;
@@ -266,6 +267,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
   let analyses: Record<string, unknown>[] = [];
   let models: Record<string, unknown>[] = [];
   let hasKey = false;
+  let rules: { check: string }[] = [];
   let connections: (typeof connection)[] = [];
   const documents: Record<string, unknown> = {};
   // The import job completes after the command returns, like the real backend.
@@ -308,6 +310,18 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         jobs = [job];
         setTimeout(() => void completeImport(), 0);
         return job;
+      case "dataset_rules":
+        return rules;
+      case "dataset_save_rules":
+        rules = (args as Args).rules ?? [];
+        return null;
+      case "dataset_check_rules":
+        // The rule of the blanks fails, and the other rules pass.
+        return rules.map((r) =>
+          r.check === "not_blank"
+            ? { passed: false, message: "1 row has no value in `precio`.", examples: ["producto: Té"] }
+            : { passed: true, message: "All the rows are correct.", examples: [] },
+        );
       case "import_layout":
         return layout;
       case "import_preview":

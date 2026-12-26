@@ -6,8 +6,8 @@ import {
   CaseSensitive,
   Check,
   Columns3,
-  Database,
   Copy,
+  Database,
   Eraser,
   Filter,
   FunctionSquare,
@@ -24,6 +24,7 @@ import {
   Rows3,
   Scissors,
   Search,
+  ShieldCheck,
   Sigma,
   Table,
   Trash2,
@@ -47,6 +48,7 @@ import { Ribbon, type RibbonTab } from "../workspace/Ribbon";
 import { StatusBar } from "../workspace/StatusBar";
 import { DataGrid } from "./DataGrid";
 import { EmptyProject } from "./EmptyProject";
+import { RulesDialog } from "./RulesDialog";
 import { TablesPane } from "./TablesPane";
 import { useValues, ValuePicker } from "./ValuePicker";
 
@@ -93,6 +95,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
   const [column, setColumn] = useState<string | null>(null);
   const [rows, setRows] = useState<number[]>([]);
   const [dialog, setDialog] = useState<StepDialog | null>(null);
+  const [rules, setRules] = useState(false);
   const [values, setValues] = useState<string | null>(null);
   const [formula, setFormula] = useState<ColumnDraft | null>(null);
   const [measure, setMeasure] = useState<MeasureDraft | null>(null);
@@ -296,6 +299,10 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
             { label: "First row as names", icon: Heading, disabled: full, onClick: () => add({ op: "promote_header" }), hint: "Use the values of the first row as the column names" },
             { label: "Group by", icon: Group, disabled: full, onClick: () => ask("aggregate") },
           ],
+        },
+        {
+          name: "Quality",
+          items: [{ label: "Quality rules", icon: ShieldCheck, onClick: () => setRules(true), hint: "Set what the data must meet, and check it on each refresh" }],
         },
         {
           name: "Combine",
@@ -598,6 +605,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
           </DialogContent>
         </Dialog>
       )}
+      {rules && <RulesDialog dataset={dataset} onClose={() => setRules(false)} />}
       {values !== null && (
         <ValuesDialog
           datasetId={dataset.id}

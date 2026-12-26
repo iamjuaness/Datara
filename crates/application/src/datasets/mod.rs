@@ -1,7 +1,10 @@
 //! Dataset use cases: list, get, delete (spec 11.4), read pages (spec 11.6)
-//! apply recipes as new versions (spec 11.11) and profile versions (spec 11.12).
+//! apply recipes as new versions (spec 11.11), profile versions (spec 11.12) and check quality rules.
+
+mod rules;
 
 use datara_domain::dataset::profile::MAX_PROFILE_COLUMNS;
+use datara_domain::dataset::rules::{self as domain_rules, QualityRule, RuleResult};
 use datara_domain::dataset::transform::{self, Step, StepInputs};
 use std::path::PathBuf;
 
@@ -537,8 +540,8 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     ///
     /// # Errors
     ///
-    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` if a step does not fit the new data,
-    /// `JOB_CANCELLED`, or a storage error code.
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` if a step does not fit the new data or a rule that
+    /// blocks fails, `JOB_CANCELLED`, or a storage error code.
     pub async fn save_refresh(
         &self,
         dataset_id: DatasetId,
@@ -556,6 +559,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         }
         let none = StepInputs::new();
         if lineage.is_empty() {
+            self.check_blocking_rules(dataset_id, file).await?;
             return self
                 .save_version(&detail, None, file, &[], &none, vec![], false, job)
                 .await;
@@ -568,6 +572,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             self.reader
                 .write_version(file, &steps, &inputs, &changed)
                 .await?;
+            self.check_blocking_rules(dataset_id, &changed).await?;
             let raw = self
                 .save_version(&detail, None, file, &[], &none, vec![], false, job)
                 .await?;
@@ -586,6 +591,70 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         .await;
         self.remove_file(&changed);
         result
+    }
+
+    /// Returns the quality rules of a dataset.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub async fn rules(&self, id: DatasetId) -> Result<Vec<QualityRule>, DomainError> {
+        self.datasets.rules(id).await
+    }
+
+    /// Replaces the quality rules of a dataset.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` for a rule without its values, or `STORAGE_ERROR`.
+    pub async fn save_rules(
+        &self,
+        id: DatasetId,
+        rules: &[QualityRule],
+    ) -> Result<(), DomainError> {
+        self.get(id).await?;
+        domain_rules::validate(rules)?;
+        self.datasets.save_rules(id, rules).await
+    }
+
+    /// Runs the quality rules on the current version. The results have the order of the rules.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND` or `STORAGE_ERROR`.
+    pub async fn check_rules(&self, id: DatasetId) -> Result<Vec<RuleResult>, DomainError> {
+        let detail = self.get(id).await?;
+        let path = self
+            .storage
+            .project_root(detail.dataset.project_id)
+            .join(&detail.version.storage_uri);
+        rules::check(&self.reader, &path, &self.datasets.rules(id).await?).await
+    }
+
+    /// Runs the rules that stop a refresh on its result, before Datara saves it.
+    async fn check_blocking_rules(
+        &self,
+        id: DatasetId,
+        file: &std::path::Path,
+    ) -> Result<(), DomainError> {
+        let mut blocking = self.datasets.rules(id).await?;
+        blocking.retain(|rule| rule.blocks);
+        let results = rules::check(&self.reader, file, &blocking).await?;
+        let failed: Vec<&str> = results
+            .iter()
+            .filter(|r| !r.passed)
+            .map(|r| r.message.as_str())
+            .collect();
+        if failed.is_empty() {
+            return Ok(());
+        }
+        Err(DomainError::new(
+            ErrorCode::ValidationFailed,
+            format!(
+                "A quality rule stopped the refresh, and the table keeps its last data. {}",
+                failed.join(" ")
+            ),
+        ))
     }
 
     /// The versions from the current one to the first one, which has no parent.

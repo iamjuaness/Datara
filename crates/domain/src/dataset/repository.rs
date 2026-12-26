@@ -1,5 +1,6 @@
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 
+use super::rules::QualityRule;
 use super::{DataSource, Dataset, DatasetDetail, DatasetProfile, DatasetVersion};
 use crate::error::DomainError;
 use crate::import::ColumnInfo;
@@ -54,6 +55,19 @@ pub trait DatasetRepository: Send + Sync {
         &self,
         version_id: DatasetVersionId,
         profile: &DatasetProfile,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Returns the quality rules of a dataset in the order of the user.
+    fn rules(
+        &self,
+        id: DatasetId,
+    ) -> impl Future<Output = Result<Vec<QualityRule>, DomainError>> + Send;
+
+    /// Replaces the quality rules of a dataset.
+    fn save_rules(
+        &self,
+        id: DatasetId,
+        rules: &[QualityRule],
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     /// Gives a dataset a new name.
