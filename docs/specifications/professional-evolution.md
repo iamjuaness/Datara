@@ -28,9 +28,9 @@ El estado se comprobó con el código al terminar la Etapa 18. **Hecho** tiene p
 | --- | --- | --- | --- |
 | A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas | REST, Google Sheets, BigQuery, Snowflake |
 | B. Automatización | Receta que se repite en cada refresco, orden de dependencias, reintentos, registro por tabla, cambios de columnas, exportación CSV, XLSX y Parquet | Programación: solo con Datara abierto | Avisos por correo, refresco con Datara cerrado |
-| C. Estadística | Grupos y pares con medias o rangos, correlación de Pearson, Spearman y Kendall, chi-cuadrado y Fisher, regresión lineal y logística, A/B, supervivencia, simulación, pronóstico, segmentos, filas raras, tamaño de efecto, supuestos y límites | — | Inferencia causal sin experimento, PCA |
-| D. Machine learning | Comparación automática, validación cruzada, matriz de confusión, importancia, predicción | Aviso de fuga de datos, modelos guardados | Curvas ROC y PR, ajustes de cada algoritmo, SHAP, versiones, drift |
-| E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel, notebook de Python y SQL con variables, paquetes propios, archivos de Jupyter | — | Registro de experimentos, R |
+| C. Estadística | Grupos y pares con medias o rangos, correlación de Pearson, Spearman y Kendall, chi-cuadrado y Fisher, regresión lineal y logística, componentes principales, A/B, supervivencia, simulación, pronóstico, segmentos, filas raras, tamaño de efecto, supuestos y límites | — | Inferencia causal sin experimento |
+| D. Machine learning | Comparación automática, validación cruzada, búsqueda de ajustes, matriz de confusión, curvas ROC y PR, límite según el costo, importancia, explicación de cada predicción, aviso de sobreajuste y de fuga de datos, comprobación con datos posteriores | — | Paso de limpieza dentro del modelo, series con muchos grupos |
+| E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel, notebook de Python y SQL con variables, paquetes propios, archivos de Jupyter | Registro de experimentos: solo de los modelos | R |
 | F. BI | Páginas, 21 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica | Comparación de periodos con fórmulas | Jerarquías, drill-down, mapas, plantillas, alertas |
 | G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
 | H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
@@ -268,11 +268,49 @@ Objetivo: responder una pregunta con un método que otra persona puede revisar y
 7. La simulación da la probabilidad de llegar a una meta.
 8. La calculadora da el mismo número que la fórmula estándar de dos proporciones.
 
-## 9. Etapas siguientes
+## 9. Etapa 19 — Ciencia de datos
+
+Objetivo: saber si un modelo sirve, por qué decide así y cuándo deja de servir.
+
+**Alcance**
+
+- Curvas ROC y PR para un resultado de dos valores. El usuario mueve el límite de decisión y ve los aciertos, las alarmas falsas y los casos perdidos. Con el costo de cada error, Datara propone el límite.
+- La búsqueda de ajustes es opcional. Datara prueba hasta 30 combinaciones de cada algoritmo con validación cruzada.
+- La explicación de una predicción: cuánto suma o resta cada columna, con valores de Shapley.
+- La comprobación de un modelo con datos posteriores: el resultado actual, el del entrenamiento y las columnas que cambiaron.
+- El registro de experimentos: una tabla con los modelos, sus datos, sus ajustes y su resultado. Un experimento se puede repetir.
+- Un aviso cuando el modelo memoriza las filas de entrenamiento.
+- Una pregunta nueva en estadística: qué columnas cambian juntas (componentes principales).
+
+**Fuera de alcance**
+
+- La biblioteca `shap`. Necesita un compilador grande. Datara calcula los valores de Shapley con filas de ejemplo.
+- Las redes neuronales y los modelos de imagen o de texto.
+- La publicación de un modelo como servicio web.
+
+**Reglas**
+
+- Las filas de prueba no participan en la comparación ni en la búsqueda de ajustes.
+- La suma de los aportes de una explicación es igual a la predicción.
+- Datara marca el mejor experimento solo entre modelos con las mismas filas de prueba.
+- Una comprobación con filas que el modelo ya conocía lo dice.
+- Un cambio pequeño en pocas filas no es un aviso, porque puede ser azar.
+
+**Criterios de aceptación**
+
+1. La curva ROC da el mismo AUC que scikit-learn. El límite cambia los cuatro números de la tabla.
+2. Con costos distintos, el límite propuesto tiene el costo menor de la curva.
+3. La búsqueda de ajustes no termina con un modelo peor que el de los ajustes normales, según la validación cruzada.
+4. Los aportes de una explicación suman la predicción. Con un modelo lineal, son iguales a los valores exactos.
+5. Con datos iguales, la comprobación no avisa. Con una columna que cambió, la nombra.
+6. Con fecha, la comprobación usa solo las filas posteriores al entrenamiento.
+7. El registro compara solo modelos con las mismas filas de prueba, y repite un experimento.
+8. Los componentes principales son iguales a los de scikit-learn.
+9. Los modelos de una versión anterior siguen visibles y predicen.
+
+## 10. Etapas siguientes
 
 El alcance final de cada etapa se escribe en este documento antes de empezarla.
-
-**Etapa 19 — Ciencia de datos.** Curvas ROC y PR, búsqueda de ajustes, explicación de cada predicción, registro de experimentos, evaluación con datos posteriores y aviso de drift.
 
 **Etapa 20 — BI avanzado.** Jerarquías, drill-down, comparación con el periodo anterior, mapas, alertas y plantillas de ventas, finanzas, marketing, operaciones y personal.
 
@@ -280,7 +318,7 @@ El alcance final de cada etapa se escribe en este documento antes de empezarla.
 
 **Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
 
-## 10. Prueba final del producto
+## 11. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 
