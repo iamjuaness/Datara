@@ -81,7 +81,7 @@ export function CodeEditor({
   onChange,
   onRun,
   onRunNext,
-  onFocus,
+  onInsert,
   autoFocus = false,
   className,
 }: {
@@ -94,17 +94,17 @@ export function CodeEditor({
   onRun: () => void;
   /** Shift+Enter. Without it, Shift+Enter makes a new line. */
   onRunNext?: () => void;
-  /** Gives the function that puts a text in this editor. */
-  onFocus?: (insert: Insert) => void;
+  /** Gives the function that puts a text in this editor, one time for each editor. */
+  onInsert?: (insert: Insert) => void;
   autoFocus?: boolean;
   className?: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   // The editor lives longer than one render, so its functions read the last values here.
-  const last = useRef({ value, names, onChange, onRun, onRunNext, onFocus });
+  const last = useRef({ value, names, onChange, onRun, onRunNext, onInsert });
   useEffect(() => {
-    last.current = { value, names, onChange, onRun, onRunNext, onFocus };
+    last.current = { value, names, onChange, onRun, onRunNext, onInsert };
   });
 
   useEffect(() => {
@@ -151,17 +151,15 @@ export function CodeEditor({
               // A run right after a key must use the new text, so the change cannot wait.
               if (text !== last.current.value) flushSync(() => last.current.onChange(text));
             }
-            if (update.focusChanged && update.view.hasFocus) {
-              last.current.onFocus?.((text) => {
-                update.view.dispatch(update.view.state.replaceSelection(text));
-                update.view.focus();
-              });
-            }
           }),
         ],
       }),
     });
     editor.current = view;
+    last.current.onInsert?.((text) => {
+      view.dispatch(view.state.replaceSelection(text));
+      view.focus();
+    });
     if (autoFocus) view.focus();
     return () => {
       editor.current = null;

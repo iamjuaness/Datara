@@ -28,6 +28,10 @@ describe("the notebook", () => {
     // Datara runs no code before the user asks for it.
     expect(calls.some((c) => c.cmd === "notebook_run")).toBe(false);
 
+    // A click on a table reads it in the selected cell.
+    fireEvent.click(screen.getByRole("button", { name: "Insert the table name" }));
+    expect(screen.getByLabelText("Code of cell 1").textContent.match(/table\("ventas"\)/g)).toHaveLength(2);
+
     fireEvent.click(screen.getByRole("button", { name: "Run Cell 1" }));
     expect(within(await output(1)).getByText("hola")).toBeInTheDocument();
     expect(await screen.findByText("Run 1 · 12 ms")).toBeInTheDocument();

@@ -128,7 +128,7 @@ export function CellCard({
           onChange={(source) => onChange({ source }, `cell ${cell.id}`)}
           onRun={onRun}
           onRunNext={onRunNext}
-          onFocus={onInsert}
+          onInsert={onInsert}
           autoFocus={editing}
           className="py-1"
         />

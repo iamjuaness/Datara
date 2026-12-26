@@ -55,7 +55,9 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
   const selected = cells.find((c) => c.id === selectedId) ?? cells.at(0);
   const [editing, setEditing] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"packages" | "rename" | { variable: string } | null>(null);
-  const insert = useRef<Insert | null>(null);
+  /** The function of each editor that puts a text in it. */
+  const editors = useRef(new Map<string, Insert>());
+  const insert = (text: string) => selected && editors.current.get(selected.id)?.(text);
   const file = useRef<HTMLInputElement>(null);
   const state = useNotebookState(project.id).data;
   const saveReport = useSaveReport();
@@ -190,10 +192,10 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
       <div className="flex min-h-0 flex-1">
         <TableTree
           onTable={(name) => {
-            if (isSql) insert.current?.(quoted(name));
-            else insert.current?.(`${variableName(name)} = table(${pythonText(name)})\n`);
+            if (isSql) insert(quoted(name));
+            else insert(`${variableName(name)} = table(${pythonText(name)})\n`);
           }}
-          onColumn={(name) => insert.current?.(isSql ? quoted(name) : pythonText(name))}
+          onColumn={(name) => insert(isSql ? quoted(name) : pythonText(name))}
         />
         <div className="flex min-w-0 flex-1 flex-col">
           <div role="tablist" aria-label="Notebooks" className="flex items-center gap-1 overflow-x-auto border-b border-border bg-surface px-2 pt-1">
@@ -240,7 +242,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
                 onStop={() => void act(runner.stop())}
                 onEdit={(edit) => setEditing(edit ? cell.id : null)}
                 onInsert={(put) => {
-                  insert.current = put;
+                  editors.current.set(cell.id, put);
                 }}
                 onMove={(by) =>
                   setCells((list) => {

@@ -118,7 +118,7 @@ export function SqlView() {
             names={{ tables: tables.map((t) => ({ name: t.name, columns: t.columns.map((c) => c.name) })) }}
             onChange={write}
             onRun={() => setRun(toStep())}
-            onFocus={(put) => {
+            onInsert={(put) => {
               insert.current = put;
             }}
             autoFocus
