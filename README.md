@@ -4,11 +4,13 @@ Discover what data holds. Open a CSV file, analyze it and make a dashboard with 
 
 Datara is a free, local-first desktop app for data analysis. Its views work like the views of Power BI and Tableau. Stack: Tauri 2, Rust, React, TypeScript.
 
-Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-technical-spec.md` are complete. `docs/specifications/professional-evolution.md` tells which functions are complete, partial or future, and the next stages.
+Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-technical-spec.md` are complete, and also stage 14 of `docs/specifications/professional-evolution.md`. That document tells which functions are complete, partial or future, and the next stages.
 
 ## Functions
 
 - Import CSV, TSV, Excel, Parquet and SQLite files. Plugins add more file types.
+- Connect to PostgreSQL, MySQL, SQL Server and Oracle. Import a table or a query, and refresh it with the new rows only.
+- Set quality rules for a table. A rule can stop a refresh, and then the table keeps its last data.
 - Clean and transform data with buttons, formulas or SQL. Each result is a new version.
 - Get the best correction for each problem, with the reason. Split a column of names, parts or lists with a preview.
 - Connect tables in a model. Write measures with DAX or Excel formulas.
@@ -19,7 +21,7 @@ Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-t
 - Let an AI model propose the complete analysis. Datara runs each item on your data, and you approve it.
 - Ask the AI Analyst. Use a free OpenRouter model, a local Ollama model, or your own Anthropic API key. The AI Analyst is optional.
 
-The installer includes `uv`, which prepares Python for the statistics and the models. The first test downloads Python and its packages one time. No part of Datara needs a paid service. All data stays on your computer. Read `docs/security/README.md` for the one exception, the AI Analyst.
+The installer includes `uv`, which prepares Python for the statistics, the models and the databases. The first use downloads Python and its packages one time. No part of Datara needs a paid service. All data stays on your computer. Read `docs/security/README.md` for the functions that use the network.
 
 Read `docs/guide/README.md` to make your first dashboard.
 

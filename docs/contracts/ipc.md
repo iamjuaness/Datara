@@ -23,6 +23,12 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `import_layout` | `{ "path", "options": ImportOptions }` | `Layout`: the first 100 rows of a sheet or of a text file as they are, and the tables that Datara found. Other formats give `VALIDATION_FAILED`. |
 | `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
 | `import_dataset` | `{ "projectId", "path", "options": ImportOptions }` | `Job`. The command checks the request, then the import runs in the job. The job `result_ref` is the dataset ID. |
+| `connection_list` | None | `Connection[]` in name order. The connections belong to the user, not to a project. |
+| `connection_save` | `{ "connectionId": string \| null, "name", "server": Server, "password": string \| null }` | `Connection`. Connects first, and saves only a connection that works. A `null` password keeps the saved one, but only for the same host, port and user. An error of the server gives `VALIDATION_FAILED` with its text. |
+| `connection_delete` | `{ "connectionId" }` | `null`. Deletes the connection and its password. The datasets stay. |
+| `connection_tables` | `{ "connectionId" }` | `{ "schema", "name", "query" }[]`: the tables and views, each with the query that reads it |
+| `connection_preview` | `{ "projectId", "connectionId", "query" }` | `Preview`, first 100 rows of the query |
+| `connection_import` | `{ "projectId", "connectionId", "name", "query", "incremental": Incremental \| null }` | `Job` with the operation `dataset.import`. The job `result_ref` is the dataset ID. A cancel stops the read. |
 | `dataset_list` | `{ "projectId" }` | `Dataset[]`, newest first |
 | `dataset_get` | `{ "datasetId" }` | `DatasetDetail` |
 | `dataset_preview` | `{ "datasetId", "page": PageRequest }` | `Page`: `columns`, `rows` and `total_rows`. A `null` cell is a null value. |
@@ -31,8 +37,11 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `dataset_apply_recipe` | `{ "datasetId", "baseVersionId": string \| null, "steps": Step[] }` | `Job` with the operation `dataset.transform`. The job applies the steps to the version `baseVersionId`, or to the current version, and saves the result as the new current version. The job result is the version ID. An empty recipe without `baseVersionId` gives `VALIDATION_FAILED` at once. An empty recipe with `baseVersionId` goes back to that version. A step that does not match the schema fails the job with `VALIDATION_FAILED`. A failed or cancelled job leaves no new version. |
 | `dataset_derive` | `{ "datasetId", "name", "steps": Step[] }` | `Job` with the operation `dataset.derive`. The job applies the steps to the current version and saves the result as a new dataset with the source type `derived`. The job result is the dataset ID. If the project has the name, the new dataset gets a number, for example `Sales (2)`. |
 | `dataset_rename` | `{ "datasetId", "name" }` | `null`. The name has 1 to 100 characters, without brackets and quotes. A name that another dataset of the project has gives `VALIDATION_FAILED`. |
-| `dataset_refresh` | `{ "datasetId" }` | `Job` with the operation `dataset.refresh`. The job reads the source file again with the import options, and saves the data as a version without a parent. It then applies the recipe steps from the source to the current version, and saves the result as the new current version. The steps read the current versions of the other datasets. A derived dataset applies its steps to the current version of its input dataset. The job result is the version ID. Data that do not fit the steps fail the job and add no version. A source of an older version of Datara has no saved options, so the command gives `VALIDATION_FAILED` at once. A file that is not there, or a step that does not fit the new data, fails the job with `VALIDATION_FAILED`. |
+| `dataset_refresh` | `{ "datasetId", "complete"?: boolean }` | `Job` with the operation `dataset.refresh`. The job reads the source file again with the import options, and saves the data as a version without a parent. It then applies the recipe steps from the source to the current version, and saves the result as the new current version. The steps read the current versions of the other datasets. A derived dataset applies its steps to the current version of its input dataset. A database source reads its query again. If it is incremental, the job reads only the new rows, and `complete` reads all of them. A quality rule with `blocks` that fails on the result also fails the job. The job result is the version ID. Data that do not fit the steps fail the job and add no version. A source of an older version of Datara has no saved options, so the command gives `VALIDATION_FAILED` at once. A file that is not there, or a step that does not fit the new data, fails the job with `VALIDATION_FAILED`. |
 | `dataset_export` | `{ "datasetId", "versionId": string \| null, "format": "csv" \| "parquet" \| "xlsx", "path" }` | `Job` with the operation `dataset.export`. The job writes the version to `path`. A `null` `versionId` exports the current version. `path` must be a full path with the extension of the format, or the command gives `VALIDATION_FAILED` at once. An existing file at `path` is replaced only when the export succeeds. XLSX holds a maximum of 1 048 575 rows and 16 384 columns; a bigger version fails the job with `VALIDATION_FAILED`. Numbers and booleans keep their cell type in XLSX; dates are text. Parquet is a copy of the stored file. The job has no result reference. |
+| `dataset_rules` | `{ "datasetId" }` | `QualityRule[]` in the order of the user |
+| `dataset_save_rules` | `{ "datasetId", "rules": QualityRule[] }` | `null`. Replaces the rules. A rule without its values gives `VALIDATION_FAILED`. |
+| `dataset_check_rules` | `{ "datasetId" }` | `RuleResult[]` for the current version, in the order of the rules. A rule that does not fit the data is a result that fails, not an error. |
 | `dataset_profile` | `{ "datasetId", "versionId": string \| null }` | `Profile` with its quality issues, or `null` if no job made the profile of this version. A `null` `versionId` reads the current version. |
 | `dataset_profile_run` | `{ "datasetId", "versionId": string \| null }` | `Job` with the operation `dataset.profile`. The job computes the profile of the version and saves it. It replaces an older profile of the same version. The job result is the version ID. A failed or cancelled job saves no profile. |
 | `job_get` | `{ "jobId" }` | `Job` |
@@ -66,6 +75,25 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
+`Server` is `{ "kind": "postgres" | "mysql" | "sqlserver" | "oracle", "host", "port": number | null, "database", "user", "security": "verify" | "encrypt" | "off" }`. A `null` port is the usual port. For Oracle, `database` is the service name. For SQL Server, an empty `user` is the Windows account.
+`Connection` is a `Server` with `id` and `name`. It never has the password.
+`Incremental` is `{ "column", "key": string | null }`. A refresh reads the rows from the largest value of `column`. A new row replaces the old row with the same `key`. A `null` key is for a table that only gets new rows.
+
+`QualityRule` has `blocks`, `check` and the fields of its check:
+
+| `check` | Fields | The data are correct if |
+| --- | --- | --- |
+| `not_blank` | `column` | Each row has a value that is not empty text |
+| `unique` | `columns` | No two rows have the same values. Rows with a null value are not compared. |
+| `range` | `column`, `min`, `max` (`null` for no limit) | Each value is from `min` to `max` |
+| `one_of` | `column`, `values` | Each value is in the list |
+| `pattern` | `column`, `pattern` | Each value, as text, matches the regular expression |
+| `min_rows` | `rows` | The dataset has this number of rows or more |
+| `columns` | `columns` | The dataset has these columns and no others |
+| `recent` | `column`, `days` | The newest date is not older than `days` |
+
+A null value is correct for `range`, `one_of` and `pattern`. `RuleResult` is `{ "passed", "message", "examples": string[] }`.
+
 `ImportOptions` is `{ "delimiter": string | null, "hasHeader", "decimalComma", "nullValues": string[], "sheetName": string | null, "area": Area | null }`.
 The file extension selects the format: `.csv`, `.tsv`, `.xlsx`, `.xls`, `.parquet`, `.sqlite`, `.sqlite3`, `.db` or a type of an installed plugin. The backend ignores the options of the other formats.
 `sheetName` is a sheet of a workbook or a table of a SQLite database. A `null` value reads the first one.
@@ -173,7 +201,7 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 
 `AiConclusions` is `{ "findings": [{ "title", "text", "chart": number }], "next_steps": string[] }`. `chart` is the number of the chart in `results`.
 
-`DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`) and `columns` (`name`, `data_type`), in file order.
+`DatasetDetail` is a `Dataset` with `version_number`, `content_hash`, `schema_hash`, `source` (`source_type`, `original_name`, `original_path`, `content_hash`, `imported_at`, `incremental`) and `columns` (`name`, `data_type`), in file order.
 `path` comes from the file dialog (`dialog:allow-open`). The backend reads only the file at this path.
 Argument names are camelCase. Tauri converts them to the snake_case parameters of the command.
 
