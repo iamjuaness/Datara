@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { EyeOff, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { Button, Dialog, DialogContent, Menu } from "../../components/ui";
-import { useDictionary, useRunProfile, useSaveCatalog, type Catalog, type DatasetDetail, type Dictionary, type PersonalKind, type Step } from "../datasets/api";
+import { useDictionary, useProfile, useRunProfile, useSaveCatalog, type Catalog, type DatasetDetail, type Dictionary, type PersonalKind, type Step } from "../datasets/api";
 import { originOf, usesOf } from "../datasets/origin";
 import { describe, typeName } from "../datasets/steps";
 import { rowsQuery } from "../report/engine";
@@ -51,7 +51,8 @@ export function DictionaryDialog(props: Props) {
 function Editor({ dataset, steps, baseId, onStep, onClose, dictionary }: Props & { dictionary: Dictionary }) {
   const { project, datasets, tables, model, report } = useWorkspace();
   const save = useSaveCatalog(dataset.id);
-  const profile = useRunProfile(project.id);
+  const profile = useProfile(dataset.id, null);
+  const makeProfile = useRunProfile(project.id);
   const [catalog, setCatalog] = useState(dictionary.catalog);
   // The columns of the source tell which columns came from another table.
   const source = useQuery(rowsQuery(dataset.id, [], 1, baseId)).data?.columns.map((c) => c.name);
@@ -146,10 +147,10 @@ function Editor({ dataset, steps, baseId, onStep, onClose, dictionary }: Props &
         Datara never sends the values of a column with personal data to an AI provider. The step that hides a column changes the table and the report. The file and its first version on
         this computer keep the original values.
       </p>
-      {dictionary.personal.length === 0 && (
+      {profile.data === null && (
         <p className="text-xs text-text-muted">
-          Datara reads the profile of the table to find personal data.{" "}
-          <button type="button" className="text-accent underline" disabled={profile.isPending} onClick={() => profile.mutate({ datasetId: dataset.id, versionId: null })}>
+          Without the profile of the table, Datara finds personal data only from the names of the columns.{" "}
+          <button type="button" className="text-accent underline" disabled={makeProfile.isPending} onClick={() => makeProfile.mutate({ datasetId: dataset.id, versionId: null })}>
             Make the profile now
           </button>
         </p>

@@ -387,6 +387,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return jobs[0];
       case "dataset_profile":
         return profile;
+      case "job_get":
+        return jobs[0];
       case "dataset_profile_run":
         jobs = [{ ...job, operation: "dataset.profile", label: "Profile ventas version 1", status: "running", progress: 0.1, message: "Computing the statistics" }];
         setTimeout(() => {

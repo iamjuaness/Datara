@@ -1,10 +1,11 @@
-import { useProfile, useDictionary, useVersions, type DatasetDetail } from "../datasets/api";
+import { useDictionary, useVersions, type DatasetDetail } from "../datasets/api";
 import { PERSONAL } from "../data/DictionaryDialog";
 import { lineage } from "../datasets/lineage";
 import { originOf, usesOf } from "../datasets/origin";
 import { typeName } from "../datasets/steps";
 import { Card } from "../../components/ui";
 import { ChartList, TableProcess, useTableProcess } from "../guide/evidence";
+import { useProfiles, type TableProfile } from "../guide/useProfiles";
 import { useWorkspace } from "../workspace/context";
 import { limitsOf } from "./limits";
 
@@ -38,7 +39,8 @@ export function ReportCover() {
 
 /** The last pages of an exported report: how to get the same numbers, and what the data cannot tell. */
 export function ReportAnnex() {
-  const { datasets, report } = useWorkspace();
+  const { project, datasets, report } = useWorkspace();
+  const profiles = useProfiles(project.id, datasets);
   const own = lines(report.doc.about.limits);
   return (
     <>
@@ -49,7 +51,7 @@ export function ReportAnnex() {
             <li key={i}>{text}</li>
           ))}
           {datasets.map((dataset) => (
-            <TableLimits key={dataset.id} dataset={dataset} />
+            <TableLimits key={dataset.id} dataset={dataset} profile={profiles[dataset.id]} />
           ))}
         </ul>
       </Card>
@@ -64,12 +66,11 @@ export function ReportAnnex() {
   );
 }
 
-function TableLimits({ dataset }: { dataset: DatasetDetail }) {
+function TableLimits({ dataset, profile }: { dataset: DatasetDetail; profile: TableProfile }) {
   const { datasets, tables, model, report } = useWorkspace();
   const { steps, rows, verdicts, loading } = useTableProcess(dataset);
-  const profile = useProfile(dataset.id, null);
   const dictionary = useDictionary(dataset.id);
-  if (loading || profile.isLoading || dictionary.isLoading) return <li data-busy>…</li>;
+  if (loading || dictionary.isFetching || (!profile.profile && !profile.error)) return <li data-busy>…</li>;
   const table = tables.find((t) => t.id === dataset.id);
   const nameOf = (id: string) => datasets.find((d) => d.id === id)?.name ?? id;
   const facts = {
@@ -80,7 +81,7 @@ function TableLimits({ dataset }: { dataset: DatasetDetail }) {
     rows,
     verdicts,
     personal: dictionary.data?.personal ?? [],
-    profile: profile.data ?? null,
+    profile: profile.profile,
     used: table ? table.columns.map((c) => c.name).filter((c) => usesOf(table, c, model.doc, report.doc, nameOf).length > 0) : [],
   };
   return limitsOf(facts).map((text) => <li key={text}>{text}</li>);

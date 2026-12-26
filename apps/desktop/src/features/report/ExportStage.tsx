@@ -127,7 +127,7 @@ export function ExportStage({ mode, onDone }: { mode: ExportMode; onDone: () => 
           </div>
         ))}
         {about.annex && (
-          <div data-page="annex" data-name="Method and sources" data-flow className="export-annex flex w-[1080px] flex-col gap-4 bg-surface text-sm">
+          <div data-page="annex" data-name="Method and sources" data-flow className="export-annex flex w-[1080px] flex-col gap-4 bg-surface p-6 text-sm">
             <ReportAnnex />
           </div>
         )}

@@ -18,7 +18,7 @@ The report has three pages:
 - **Details**: a matrix, a table and the distribution of the values.
 
 To change a visual, select it. Then drag fields to the wells of the **Visualizations** pane.
-To share the report, select **Home > Export**. The HTML file and the PDF file work without a connection.
+To share the report, select **Home > Export**. Read [Give the report to another person](#give-the-report-to-another-person).
 
 ## Follow the guide
 
@@ -93,6 +93,49 @@ A rule tells what the data must meet. For example: the order number is in one ro
 A rule never changes the data. When a rule stops a refresh, the table and the report keep their last data.
 The list of tables shows the tables with rules that fail. The **Check** step of the guide shows all the results.
 
+## Explain the data and hide personal data
+
+The dictionary tells other people what each column means.
+
+1. In the **Data** view, select **Dictionary**.
+2. Write what the table is and what each column means. Include the unit, for example "in dollars".
+3. Look at the columns that Datara marks as personal data. If a mark is wrong, change it in the list.
+4. To hide a column with personal data, select **Hide**. Then select **Apply** in the ribbon.
+
+| Option | Result | Use it for |
+| --- | --- | --- |
+| Replace with codes | `ana@example.com` becomes `#7rnx85wdzg2z` | A column that joins two tables or that you count. Hide it in the two tables. |
+| Replace with asterisks | `3001234567` becomes `***4567` | A column that a person must recognize |
+| Remove the column | No column | A column that the analysis does not need |
+
+The dictionary also shows where each column comes from, and the measures and charts that use it.
+The **Data** pane of the report shows a description when you keep the pointer on a field.
+
+**Caution:** your file and the earlier versions of the table keep the original values. Do not give the project folder to another person.
+
+## Give the report to another person
+
+1. In the **Report** view, select **Export**. Then select the type of file.
+2. Write the title, the author and the conclusions. Write one conclusion on each line.
+3. Write the limits that you know, for example "The data do not include the costs".
+4. Select **Export**.
+
+| Type | Use it for |
+| --- | --- |
+| PDF | A document that nobody changes |
+| HTML | A file that opens in any browser without a connection |
+| PowerPoint | A presentation. You can change the texts and the tables. The charts are images. |
+
+The last pages have the method and the sources. Datara writes them from the real steps:
+
+- the file of each table, and the rows after each step
+- the results of the quality rules
+- the calculation of each chart
+- the dictionary
+- the limits that Datara finds: blanks, removed rows, rules that fail and personal data
+
+To export only the pages, remove the two check marks.
+
 ## Refresh the tables without your help
 
 The **Flow** view shows where the data come from. The files and the servers are at the left. Each table is at the right of the tables that it reads.
@@ -140,6 +183,8 @@ The check finds wrong numbers. It does not find a wrong interpretation, so read 
 | **Data** view, **Applied steps** | Power Query | Data Source page and Tableau Prep |
 | **Model** view | Model view | Relationships |
 | **Flow** view | Lineage view, Scheduled refresh | Tableau Prep flow, Extract refresh |
+| **Data > Dictionary** | Description of a column in the model | Description of a field in the catalog |
+| **Export > PowerPoint presentation** | Export to PowerPoint | Download > PowerPoint |
 | **SQL** view | No equal | Custom SQL |
 | **Analyze** view | Key influencers, Analytics pane | Analytics pane, Explain Data |
 | Fields in the **Data** pane | Data pane | Data pane |
@@ -229,4 +274,4 @@ Datara does all other work without AI. To ask questions in your words, open **An
 | Ollama | Free. It runs on your computer | The Ollama app and one model |
 | Claude | Paid | An API key of Anthropic |
 
-Datara sends the question, the column names and statistics of the columns. For the conclusions of a dashboard, it also sends the groups and the values of the charts. It never sends the rows. Read `docs/security/README.md`.
+Datara sends the question, the column names and statistics of the columns. For the conclusions of a dashboard, it also sends the groups and the values of the charts. It never sends the rows, or the values of a column with personal data. Read `docs/security/README.md`.

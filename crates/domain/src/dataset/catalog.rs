@@ -5,7 +5,7 @@ use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
-use super::profile::{ColumnProfile, DatasetProfile, SplitHint};
+use super::profile::{ColumnProfile, SplitHint, ValueCount};
 use crate::error::{DomainError, ErrorCode};
 
 /// The maximum number of characters of one description.
@@ -64,6 +64,28 @@ pub struct PersonalColumn {
     pub kind: PersonalKind,
 }
 
+/// What the search for personal data reads of a column. Without a profile, there are no values.
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnFacts<'a> {
+    pub name: &'a str,
+    pub data_type: &'a str,
+    /// The most frequent values.
+    pub values: &'a [ValueCount],
+    /// The profile found names of persons in the values.
+    pub person: bool,
+}
+
+impl<'a> From<&'a ColumnProfile> for ColumnFacts<'a> {
+    fn from(column: &'a ColumnProfile) -> Self {
+        Self {
+            name: &column.name,
+            data_type: &column.data_type,
+            values: &column.top_values,
+            person: matches!(&column.split, Some(SplitHint::Columns { mode, .. }) if mode.is_name()),
+        }
+    }
+}
+
 impl Catalog {
     /// Checks the texts before they are saved.
     ///
@@ -89,8 +111,11 @@ impl Catalog {
 
     /// The columns with personal data. The decision of the user comes before the decision of Datara.
     #[must_use]
-    pub fn personal(&self, profile: &DatasetProfile) -> Vec<PersonalColumn> {
-        let kind = |column: &ColumnProfile| {
+    pub fn personal<'a>(
+        &self,
+        columns: impl IntoIterator<Item = ColumnFacts<'a>>,
+    ) -> Vec<PersonalColumn> {
+        let kind = |column: ColumnFacts| {
             let note = self.columns.iter().find(|n| n.name == column.name);
             match note.and_then(|n| n.personal) {
                 Some(false) => None,
@@ -99,12 +124,11 @@ impl Catalog {
                 None => detect(column),
             }
         };
-        profile
-            .columns
-            .iter()
+        columns
+            .into_iter()
             .filter_map(|c| {
                 kind(c).map(|kind| PersonalColumn {
-                    column: c.name.clone(),
+                    column: c.name.to_owned(),
                     kind,
                 })
             })
@@ -262,8 +286,8 @@ fn is_hidden(text: &str) -> bool {
 }
 
 /// The share of the frequent values that pass a check is large.
-fn most(column: &ColumnProfile, check: fn(&str) -> bool) -> bool {
-    let values = &column.top_values;
+fn most(column: ColumnFacts, check: fn(&str) -> bool) -> bool {
+    let values = &column.values;
     let fit = values.iter().filter(|v| check(v.value.trim())).count();
     // A count of at most ten values.
     #[allow(clippy::cast_precision_loss)]
@@ -273,17 +297,16 @@ fn most(column: &ColumnProfile, check: fn(&str) -> bool) -> bool {
 
 /// Finds the type of the personal data of a column from its name and its frequent values.
 #[must_use]
-pub fn detect(column: &ColumnProfile) -> Option<PersonalKind> {
-    let words = words(&column.name);
+pub fn detect(column: ColumnFacts) -> Option<PersonalKind> {
+    let words = words(column.name);
     let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
     let most = |check| most(column, check);
     if most(is_hidden) {
         return None;
     }
     // The values are the best proof. A column without values has only its name.
-    let empty = column.top_values.is_empty();
+    let empty = column.values.is_empty();
     let is_text = column.data_type == "String";
-    let person = matches!(&column.split, Some(SplitHint::Columns { mode, .. }) if mode.is_name());
 
     if most(is_email) || (empty && has(&EMAIL)) {
         return Some(PersonalKind::Email);
@@ -292,7 +315,7 @@ pub fn detect(column: &ColumnProfile) -> Option<PersonalKind> {
         return Some(PersonalKind::Ip);
     }
     // One value in ten has a correct check digit by chance, so some values are necessary.
-    if column.top_values.len() >= 3 && most(is_card) {
+    if column.values.len() >= 3 && most(is_card) {
         return Some(PersonalKind::Card);
     }
     if has(&PHONE) && (empty || most(|v| (7..=15).contains(&digits(v)))) || most(is_foreign_phone) {
@@ -307,7 +330,7 @@ pub fn detect(column: &ColumnProfile) -> Option<PersonalKind> {
     if is_text && has(&ADDRESS) && (empty || most(|v| v.contains(' '))) {
         return Some(PersonalKind::Address);
     }
-    if person || (is_text && (has(&SURNAME) || (has(&NAME) && has(&PERSON)))) {
+    if column.person || (is_text && (has(&SURNAME) || (has(&NAME) && has(&PERSON)))) {
         return Some(PersonalKind::Name);
     }
     None
@@ -360,13 +383,12 @@ fn is_card(text: &str) -> bool {
             }
         })
         .sum();
-    sum % 10 == 0
+    sum.is_multiple_of(10)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataset::profile::ValueCount;
     use crate::dataset::transform::SplitMode;
 
     fn column(name: &str, data_type: &str, values: &[&str]) -> ColumnProfile {
@@ -461,7 +483,11 @@ mod tests {
             ("Apellidos", "String", &["G***z"], None),
         ];
         for (name, data_type, values, kind) in cases {
-            assert_eq!(detect(&column(name, data_type, values)), kind, "{name}");
+            assert_eq!(
+                detect((&column(name, data_type, values)).into()),
+                kind,
+                "{name}"
+            );
         }
         // The split of the names of persons uses the values.
         let mut people = column("autor", "String", &["Ana Ruiz", "Luis Gómez"]);
@@ -472,22 +498,16 @@ mod tests {
             example: "Ana Ruiz".into(),
             example_parts: vec!["Ana".into(), "Ruiz".into()],
         });
-        assert_eq!(detect(&people), Some(Name));
+        assert_eq!(detect((&people).into()), Some(Name));
     }
 
     #[test]
     fn the_user_decides_first() {
-        let profile = DatasetProfile {
-            version: 0,
-            row_count: 1,
-            duplicate_rows: 0,
-            columns: vec![
-                column("email", "String", &["a@b.co"]),
-                column("salario", "Int64", &["10"]),
-                column("telefono", "Int64", &["3001234567"]),
-            ],
-            correlations: vec![],
-        };
+        let columns = [
+            column("email", "String", &["a@b.co"]),
+            column("salario", "Int64", &["10"]),
+            column("telefono", "Int64", &["3001234567"]),
+        ];
         let note = |name: &str, personal| ColumnNote {
             name: name.into(),
             description: String::new(),
@@ -502,7 +522,7 @@ mod tests {
             ],
         };
         let found: Vec<_> = catalog
-            .personal(&profile)
+            .personal(columns.iter().map(ColumnFacts::from))
             .into_iter()
             .map(|p| (p.column, p.kind))
             .collect();

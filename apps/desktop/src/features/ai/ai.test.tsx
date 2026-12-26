@@ -1,3 +1,5 @@
+import { QueryClient } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +10,7 @@ import { EMPTY_MODEL, type ModelDoc, type Table } from "../model/doc";
 import { reportSchema } from "../report/doc";
 import { newVisual } from "../report/fields";
 import type { AiPlan, PlanChart, PlanStep } from "./api";
+import { resultsOf } from "./build";
 import { arrange, chartsOf, checkPlan, errorsOf, toStep, toVisual, without, type Engine, type Project } from "./plan";
 import { unverified, type ChartResult } from "./verify";
 
@@ -187,6 +190,23 @@ describe("the check of the numbers in a text", () => {
     ["The sales were 1,334,568 in 2025.", ["1,334,568"]],
     ["Las ventas fueron de 3 millones en 2024.", ["3 millones", "2024"]],
   ])("refuses %s", (text, missing) => expect(unverified(text, results, results[0])).toEqual(missing));
+});
+
+describe("the results for the model", () => {
+  afterEach(() => clearMocks());
+
+  it("leave out a chart whose groups are personal data, and wait for the profile", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    const table = { id: dataset.id, name: "ventas", columns: [{ name: "producto", data_type: "String" }, { name: "precio", data_type: "Float64" }] };
+    const chart = { ...newVisual("column", 0, 0), wells: { axis: [{ dataset: dataset.id, column: "producto" }], values: [{ dataset: dataset.id, column: "precio", fn: "sum" as const }] } };
+    const total = { ...newVisual("card", 0, 0), wells: { values: chart.wells.values } };
+    const titles = async () => (await resultsOf(new QueryClient(), [chart, total], [table], EMPTY_MODEL)).map((r) => r.visual.kind);
+    expect(await titles()).toEqual(["column", "card"]);
+    // The profile finds personal data in the values, so it is complete before the first result.
+    expect(calls.map((c) => c.cmd).indexOf("dataset_profile_run")).toBeLessThan(calls.map((c) => c.cmd).indexOf("dataset_preview"));
+    await invoke("dataset_save_catalog", { datasetId: dataset.id, catalog: { description: "", columns: [{ name: "producto", description: "", personal: true }] } });
+    expect(await titles()).toEqual(["card"]);
+  });
 });
 
 describe("the AI view", () => {

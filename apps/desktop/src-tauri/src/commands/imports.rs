@@ -1518,14 +1518,14 @@ mod tests {
         let one = json!({ "datasetId": people });
         let dictionary = || invoke(&app, "dataset_catalog", one.clone()).unwrap();
         assert_eq!(dictionary()["catalog"]["description"], "");
+        // Before the profile, the names of the columns tell the kind.
+        let email = json!([{ "column": "correo", "kind": "email" }]);
+        assert_eq!(dictionary()["personal"], email);
         run(
             "dataset_profile_run",
             json!({ "datasetId": people, "versionId": null }),
         );
-        assert_eq!(
-            dictionary()["personal"],
-            json!([{ "column": "correo", "kind": "email" }])
-        );
+        assert_eq!(dictionary()["personal"], email);
 
         // The user adds a description and marks another column.
         let catalog = json!({

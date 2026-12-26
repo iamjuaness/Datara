@@ -3,7 +3,7 @@ import { paginate, readPage, type Item, type Run } from "./slides";
 
 const FONT = "Segoe UI";
 /** The space around the content of a long page, in pixels of a slide. */
-const MARGIN = 40;
+const MARGIN = 16;
 
 export type Deck = { title: string; author: string; width: number; height: number; slides: { items: Item[]; scale: number; x: number; y: number }[] };
 

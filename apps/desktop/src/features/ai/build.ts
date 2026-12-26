@@ -1,5 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { dictionaryQuery, versionsQuery, type Step } from "../datasets/api";
+import { invokeCommand } from "../../lib/ipc";
+import { dictionaryQuery, profileQuery, versionsQuery, type Step } from "../datasets/api";
+import { isOpen, jobSchema } from "../jobs/api";
 import { lineage } from "../datasets/lineage";
 import { isNameMode } from "../datasets/steps";
 import { corrections, stepsOf } from "../guide/cleaning";
@@ -106,9 +108,29 @@ export async function makePlan(client: QueryClient, ask: Ask, project: Project, 
 /** The charts that have groups with values. The other charts show the rows, and rows do not go to a model. */
 const SUMMARIES = ["card", "kpi", "line", "area", "column", "bar", "donut", "heatmap", "table", "matrix"];
 
+/**
+ * Makes the profile of the current version of a table, if it has none. A plan makes new versions, and only
+ * the profile finds personal data in the values.
+ */
+async function completeProfile(client: QueryClient, datasetId: string) {
+  if (await client.fetchQuery({ ...profileQuery(datasetId, null), staleTime: 0 })) return;
+  let job = await invokeCommand("dataset_profile_run", jobSchema, { datasetId, versionId: null });
+  while (isOpen(job)) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    job = await invokeCommand("job_get", jobSchema, { jobId: job.id });
+  }
+  if (job.status !== "completed") throw new Error(job.message ?? "Datara could not look for personal data, so it sent nothing to the model.");
+}
+
 /** The columns whose values never go to a model, as `<table> <column>`. */
 async function personalColumns(client: QueryClient, tables: Table[]): Promise<Set<string>> {
-  const found = await Promise.all(tables.map(async (t) => (await client.fetchQuery(dictionaryQuery(t.id))).personal.map((p) => `${t.id} ${p.column}`)));
+  const found = await Promise.all(
+    tables.map(async (t) => {
+      await completeProfile(client, t.id);
+      const { personal } = await client.fetchQuery({ ...dictionaryQuery(t.id), staleTime: 0 });
+      return personal.map((p) => `${t.id} ${p.column}`);
+    }),
+  );
   return new Set(found.flat());
 }
 

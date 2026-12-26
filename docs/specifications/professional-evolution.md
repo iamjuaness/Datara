@@ -22,7 +22,7 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 15. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 16. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
@@ -32,8 +32,8 @@ El estado se comprobó con el código al terminar la Etapa 15. **Hecho** tiene p
 | D. Machine learning | Comparación automática, validación cruzada, matriz de confusión, importancia, predicción | Aviso de fuga de datos, modelos guardados | Curvas ROC y PR, ajustes de cada algoritmo, SHAP, versiones, drift |
 | E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel | — | Notebook de Python, explorador de variables, registro de experimentos |
 | F. BI | Páginas, 21 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica | Comparación de periodos con fórmulas | Jerarquías, drill-down, mapas, plantillas, alertas |
-| G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas | Linaje de cada tabla en el paso Check | Catálogo, diccionario, datos sensibles, enmascaramiento |
-| H. Entregables | HTML sin conexión, imágenes PNG, hallazgos en texto | PDF con la impresión del navegador | Informe con portada y metodología, PowerPoint, plantillas de empresa |
+| G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
+| H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
 | I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
 | J. Empresa | Proyectos separados, registro de decisiones, hashes y SBOM | — | Copia y exportación de un proyecto, actualización firmada, permisos |
 

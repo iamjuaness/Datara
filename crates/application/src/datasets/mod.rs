@@ -3,7 +3,7 @@
 
 mod rules;
 
-use datara_domain::dataset::catalog::{Catalog, PersonalColumn};
+use datara_domain::dataset::catalog::{Catalog, ColumnFacts, PersonalColumn};
 use datara_domain::dataset::profile::MAX_PROFILE_COLUMNS;
 use datara_domain::dataset::rules::{self as domain_rules, QualityRule, RuleResult};
 use datara_domain::dataset::transform::{self, Step, StepInputs};
@@ -657,7 +657,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     }
 
     /// Returns the data dictionary of a dataset, and the columns of its current version with
-    /// personal data. Without a profile, Datara does not know the columns.
+    /// personal data. Without a profile, Datara finds them only from their names.
     ///
     /// # Errors
     ///
@@ -666,9 +666,26 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         &self,
         id: DatasetId,
     ) -> Result<(Catalog, Vec<PersonalColumn>), DomainError> {
-        let profile = self.profile(id, None).await?;
+        let detail = self.get(id).await?;
         let catalog = self.datasets.catalog(id).await?;
-        let personal = profile.map_or(vec![], |p| catalog.personal(&p));
+        let personal = if let Some(profile) = self.datasets.profile(detail.version.id).await? {
+            catalog.personal(profile.columns.iter().map(ColumnFacts::from))
+        } else {
+            let hidden = |name: &str| {
+                detail
+                    .version
+                    .steps
+                    .iter()
+                    .any(|s| matches!(s, Step::Mask { column, .. } if column == name))
+            };
+            let columns = detail.columns.iter().filter(|c| !hidden(&c.name));
+            catalog.personal(columns.map(|c| ColumnFacts {
+                name: &c.name,
+                data_type: &c.data_type,
+                values: &[],
+                person: false,
+            }))
+        };
         Ok((catalog, personal))
     }
 

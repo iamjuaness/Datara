@@ -102,7 +102,7 @@ export function readPage(page: HTMLElement): Item[] {
       }
     }
     if (!inside(box, clip)) return;
-    if (marker) items.push({ kind: "text", x: box.x - 22, y: box.y, w: 18, h: line, runs: [{ ...runs[0], text: marker }], align: "right", wrap: false, line, heading: false });
+    if (marker) items.push({ kind: "text", x: box.x - 22, y: box.y, w: 18, h: box.h > line * 1.5 ? line : box.h, runs: [{ ...runs[0], text: marker }], align: "right", wrap: false, line, heading: false });
     items.push({ kind: "text", ...box, runs, align: alignOf(style), wrap: box.h > line * 1.5, line, heading: /^H\d$/.test(element.tagName) });
   }
 

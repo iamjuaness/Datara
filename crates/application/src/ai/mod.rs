@@ -275,7 +275,7 @@ where
         let (catalog, _) = self.datasets.catalog(dataset_id).await?;
         let personal = profile
             .as_ref()
-            .map(|p| catalog.personal(p))
+            .map(|p| catalog.personal(p.columns.iter().map(Into::into)))
             .unwrap_or_default();
         let statistics: Vec<_> = profile
             .iter()
