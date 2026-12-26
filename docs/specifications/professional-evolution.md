@@ -213,11 +213,63 @@ Objetivo: analizar con código las mismas tablas que usan los botones, y devolve
 6. El archivo `.ipynb` exportado se abre en Jupyter y da los mismos resultados.
 7. Un paquete que el usuario instala no cambia las versiones del entorno de Datara.
 
-## 8. Etapas siguientes
+## 8. Etapa 18 — Estadística de investigación
+
+Objetivo: responder una pregunta con un método que otra persona puede revisar y repetir.
+
+**Alcance**
+
+- El usuario elige una pregunta, no el nombre de una prueba. Datara elige el método y explica el motivo. El usuario puede cambiarlo.
+- Preguntas nuevas: dos medidas de la misma fila, relación entre dos números, qué cambia un resultado de sí o no, experimento A/B, tiempo hasta un suceso y probabilidad de llegar a una meta.
+- Cada resultado guarda la hipótesis del usuario, la hipótesis de la prueba, el método, los supuestos, el tamaño de efecto con su intervalo y los límites.
+- La regresión lineal y la logística aceptan categorías.
+- Comparaciones por pares después de una prueba con más de dos grupos.
+- Una calculadora del número de filas que necesita un experimento A/B.
+- Un aviso cuando el usuario hace muchas pruebas, con la corrección de Holm.
+- Gráficos: grupos, supervivencia y simulación.
+
+**Métodos**
+
+| Pregunta | Método automático | Alternativa |
+| --- | --- | --- |
+| Diferencia entre grupos | t de Welch o ANOVA de Welch | Mann-Whitney o Kruskal-Wallis |
+| Antes y después | t pareada | Wilcoxon |
+| Relación entre números | Pearson | Spearman, Kendall |
+| Relación entre categorías | Chi-cuadrado | Fisher, si la tabla es de 2 × 2 y tiene pocos datos |
+| Qué cambia un número | Regresión lineal | — |
+| Qué cambia un sí o no | Regresión logística | — |
+| Experimento A/B | Dos proporciones o t de Welch | — |
+| Tiempo hasta un suceso | Kaplan-Meier y log-rank | — |
+| Probabilidad de una meta | Simulación con Holt-Winters | — |
+
+**Fuera de alcance**
+
+- La inferencia causal con datos que no son de un experimento.
+- El análisis de componentes principales. Es de la Etapa 19.
+- Los experimentos A/B con más de dos variantes.
+
+**Reglas**
+
+- Un resultado nunca dice que una diferencia es una causa, excepto en un experimento A/B.
+- Un valor p pequeño con un efecto pequeño se describe como un efecto pequeño.
+- Un resultado sin diferencia dice qué diferencia podía encontrar la prueba con esas filas.
+- Un supuesto que no se cumple aparece en el resultado, no solo en la documentación.
+- Los análisis guardados con una versión anterior siguen visibles.
+
+**Criterios de aceptación**
+
+1. Con datos simétricos, Datara compara las medias. Con datos muy asimétricos, compara los rangos. Las dos veces explica el motivo.
+2. Los resultados son iguales a los de SciPy y statsmodels con los mismos datos.
+3. Cada resultado tiene método, supuestos, efecto y límites. El informe los recibe.
+4. Un experimento A/B con un reparto desigual avisa que el experimento puede tener un error.
+5. La regresión logística da la razón de probabilidades de cada columna y no falla con categorías.
+6. La supervivencia cuenta las filas que no tuvieron el suceso y no las elimina.
+7. La simulación da la probabilidad de llegar a una meta.
+8. La calculadora da el mismo número que la fórmula estándar de dos proporciones.
+
+## 9. Etapas siguientes
 
 El alcance final de cada etapa se escribe en este documento antes de empezarla.
-
-**Etapa 18 — Estadística de investigación.** Cada análisis guarda hipótesis, método, supuestos, resultado, tamaño de efecto y límites. Añade pruebas no paramétricas, regresión logística, experimentos A/B, supervivencia y simulación.
 
 **Etapa 19 — Ciencia de datos.** Curvas ROC y PR, búsqueda de ajustes, explicación de cada predicción, registro de experimentos, evaluación con datos posteriores y aviso de drift.
 
@@ -227,7 +279,7 @@ El alcance final de cada etapa se escribe en este documento antes de empezarla.
 
 **Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
 
-## 9. Prueba final del producto
+## 10. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 
