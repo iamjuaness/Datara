@@ -16,57 +16,64 @@ async function openTool(name: string) {
 afterEach(() => clearMocks());
 
 describe("the Analyze view", () => {
-  it("runs a statistics test as a job and shows the saved result", async () => {
+  it("answers a question with a job and shows its method, effect and limits", async () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Statistics");
-    const form = within(await screen.findByRole("form", { name: "Run a test" }));
-    fireEvent.change(form.getByLabelText("Test"), { target: { value: "t_test" } });
+    const form = within(await screen.findByRole("form", { name: "Ask a question" }));
+    fireEvent.change(form.getByLabelText("Question"), { target: { value: "compare" } });
     // Datara suggests a number for the value and another column for the group.
     expect(form.getByLabelText("Value column")).toHaveValue("precio");
     expect(form.getByLabelText("Group column")).toHaveValue("producto");
     fireEvent.change(form.getByLabelText("Value column"), { target: { value: "producto" } });
     // The suggestion for the group changes, so the user must select the same column.
     fireEvent.change(form.getByLabelText("Group column"), { target: { value: "producto" } });
-    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
     expect(await form.findByRole("alert")).toHaveTextContent("Select a group column that is not the value column.");
 
     fireEvent.change(form.getByLabelText("Value column"), { target: { value: "precio" } });
-    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    fireEvent.change(form.getByLabelText(/What do you expect/), { target: { value: " Café costs more " } });
+    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "statistics_run")).toBe(true));
     expect(calls.find((c) => c.cmd === "statistics_run")?.args).toEqual({
       datasetId: dataset.id,
       versionId: null,
       steps: [],
-      test: { test: "t_test", column: "precio", group: "producto" },
+      test: { test: "compare", column: "precio", group: "producto", method: "auto" },
+      expectation: "Café costs more",
     });
     const list = within(await screen.findByRole("list", { name: "Analyses" }));
-    expect(list.getByText("t-test of precio by producto")).toBeInTheDocument();
+    expect(list.getByText("precio by producto")).toBeInTheDocument();
+    expect(list.getByText("Mean of Café minus mean of Té: 2.1 (95% interval: 0.3 to 3.9), large")).toBeInTheDocument();
+    // An assumption that is not true shows without a click.
+    expect(list.getByText("Sufficient rows: no. The smallest group has 3 rows.")).toBeInTheDocument();
+    expect(within(list.getByRole("list", { name: "Assumptions" })).getByLabelText("You must check it")).toBeInTheDocument();
     expect(list.getByText("0.012")).toBeInTheDocument();
     expect(list.getByText("n/a")).toBeInTheDocument();
     expect(list.getByText(/the means of Café and Té are different/)).toBeInTheDocument();
     fireEvent.click(list.getByRole("button", { name: "Add to report" }));
     expect(screen.getByText(/added the result to the page Findings/)).toBeInTheDocument();
-    fireEvent.click(list.getByRole("button", { name: "Delete t-test of precio by producto" }));
+    fireEvent.click(list.getByRole("button", { name: "Delete precio by producto" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Analyses" })).not.toBeInTheDocument());
   });
 
   it("runs an opportunity discovery with dimensions", async () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Statistics");
-    const form = within(await screen.findByRole("form", { name: "Run a test" }));
-    expect(form.getByLabelText("Test")).toHaveValue("discover");
+    const form = within(await screen.findByRole("form", { name: "Ask a question" }));
+    expect(form.getByLabelText("Question")).toHaveValue("discover");
     expect(form.getByLabelText("Measure")).toHaveValue("precio");
-    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
     expect(await form.findByRole("alert")).toHaveTextContent("Select from 1 to 10 dimensions.");
 
     fireEvent.click(form.getByLabelText("producto"));
-    fireEvent.click(form.getByRole("button", { name: "Run test" }));
+    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
     await waitFor(() =>
       expect(calls.find((c) => c.cmd === "statistics_run")?.args).toEqual({
         datasetId: dataset.id,
         versionId: null,
         steps: [],
         test: { test: "discover", measure: "precio", dimensions: ["producto"], date: null },
+        expectation: null,
       }),
     );
   });

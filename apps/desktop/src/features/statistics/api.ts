@@ -4,10 +4,17 @@ import { invokeCommand } from "../../lib/ipc";
 import { stepSchema, type Step } from "../datasets/api";
 import { jobSchema, jobsKey } from "../jobs/api";
 
+const comparison = z.enum(["auto", "means", "ranks"]);
+
 // Keep in sync with crates/domain/src/statistics.rs.
 export const testSchema = z.discriminatedUnion("test", [
-  z.object({ test: z.literal("t_test"), column: z.string(), group: z.string() }),
-  z.object({ test: z.literal("anova"), column: z.string(), group: z.string() }),
+  z.object({ test: z.literal("compare"), column: z.string(), group: z.string(), method: comparison }),
+  z.object({ test: z.literal("paired"), before: z.string(), after: z.string(), method: comparison }),
+  z.object({ test: z.literal("correlation"), left: z.string(), right: z.string(), method: z.enum(["auto", "pearson", "spearman", "kendall"]) }),
+  z.object({ test: z.literal("logistic"), target: z.string(), features: z.array(z.string()), positive: z.string().nullable() }),
+  z.object({ test: z.literal("ab_test"), variant: z.string(), outcome: z.string(), control: z.string().nullable() }),
+  z.object({ test: z.literal("survival"), duration: z.string(), event: z.string().nullable(), group: z.string().nullable() }),
+  z.object({ test: z.literal("simulation"), date: z.string(), value: z.string(), horizon: z.number().int(), target: z.number().nullable() }),
   z.object({ test: z.literal("chi_square"), left: z.string(), right: z.string() }),
   z.object({ test: z.literal("normality"), column: z.string() }),
   z.object({ test: z.literal("regression"), target: z.string(), features: z.array(z.string()) }),
@@ -22,6 +29,20 @@ export const testSchema = z.discriminatedUnion("test", [
 
 export type StatTest = z.infer<typeof testSchema>;
 
+const tableSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())) });
+export type StatTable = z.infer<typeof tableSchema>;
+
+const studySchema = z.object({
+  expectation: z.string().nullable(),
+  method: z.string(),
+  reason: z.string(),
+  hypothesis: z.string().nullable(),
+  assumptions: z.array(z.object({ name: z.string(), ok: z.boolean().nullable(), detail: z.string() })),
+  effect: z.object({ name: z.string(), value: z.number().nullable(), low: z.number().nullable(), high: z.number().nullable(), size: z.string() }).nullable(),
+  limits: z.array(z.string()),
+  details: tableSchema.nullable(),
+});
+
 const analysisSchema = z.object({
   id: z.string(),
   dataset_id: z.string(),
@@ -31,8 +52,10 @@ const analysisSchema = z.object({
   steps: z.array(stepSchema),
   result: z.object({
     metrics: z.array(z.object({ name: z.string(), value: z.number().nullable() })),
-    table: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())) }).nullable(),
+    table: tableSchema.nullable(),
     conclusion: z.string(),
+    /** The analyses before stage 18 have none. */
+    study: studySchema.optional(),
   }),
   created_at: z.string(),
 });
@@ -66,7 +89,7 @@ export function useAnalyses(datasetId: string) {
 export function useRunTest(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (args: { datasetId: string; versionId: string | null; steps: Step[]; test: StatTest }) =>
+    mutationFn: (args: { datasetId: string; versionId: string | null; steps: Step[]; test: StatTest; expectation: string | null }) =>
       invokeCommand("statistics_run", jobSchema, args),
     onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });
