@@ -84,7 +84,8 @@ function countryMap(input: ChartInput, world: World, adds: boolean): Chart {
       ...settings,
       grid: undefined,
       tooltip: { ...settings.tooltip, trigger: "item" },
-      visualMap: {
+      // ECharts cannot draw a scale without a value.
+      visualMap: numbers.length > 0 && {
         min: low === high ? Math.min(0, low) : low,
         max: high,
         left: 0,
@@ -92,7 +93,7 @@ function countryMap(input: ChartInput, world: World, adds: boolean): Chart {
         itemWidth: 10,
         itemHeight: 70,
         textStyle: { color: c.muted, fontSize: 10 },
-        text: numbers.length > 0 ? [formatTick(high, formats[0]), formatTick(low, formats[0])] : undefined,
+        text: [formatTick(high, formats[0]), formatTick(low, formats[0])],
         inRange: { color: c.ramp },
       },
       series: [

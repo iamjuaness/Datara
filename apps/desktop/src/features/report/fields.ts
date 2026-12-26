@@ -183,6 +183,10 @@ export function addField(visual: Visual, well: Well, field: Field, tables: Table
 export function defaultWell(visual: Visual, field: Field, tables: Table[]): Well | null {
   const specs = VISUAL_WELLS[visual.kind];
   const number = field.measure || (isNumberType(fieldType(field, tables)) && !isKey(field.column));
+  if (visual.kind === "map" && number && !field.measure) {
+    const place = /^lat(itud(e)?)?$/i.test(field.column) ? "lat" : /^(lon|lng|long)(gitud(e)?)?$/i.test(field.column) ? "lon" : null;
+    if (place && !visual.wells[place]?.length) return place;
+  }
   // A second level of the axis is a decision of the user, so an empty well comes first.
   const fits = (s: WellSpec) => accepts(s, field) && (visual.wells[s.well]?.length ?? 0) < (s.well === "axis" ? 1 : s.max);
   const best = specs.find((s) => fits(s) && (s.value === true) === number) ?? specs.find(fits) ?? specs.find((s) => accepts(s, field));

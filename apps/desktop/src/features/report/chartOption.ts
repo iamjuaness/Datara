@@ -592,7 +592,7 @@ function heatChart({ visual, rows, groups, values, formats, theme }: ChartInput)
       tooltip: { ...settings.tooltip, trigger: "item", valueFormatter: (v: unknown) => (typeof v === "number" ? formatNumber(v, formats[0]) : "–") },
       xAxis: groupAxis(theme, xs.map((v) => formatGroup(v, groups[0].part))),
       yAxis: { ...groupAxis(theme, ys.map((v) => formatGroup(v, groups[1].part)), true), inverse: true },
-      visualMap: {
+      visualMap: numbers.length > 0 && {
         min: Math.min(...numbers),
         max: Math.max(...numbers),
         right: 0,

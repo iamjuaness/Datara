@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Field } from "./doc";
-import { newVisual } from "./fields";
+import { defaultWell, newVisual } from "./fields";
 import { AUTO } from "./format";
 import { mapChart } from "./mapOption";
 import type { Cell } from "./query";
@@ -32,6 +32,18 @@ describe("the map", () => {
     expect(note).toBe("Not on the map: Narnia, (Blank).");
     expect(pick(0, 1)).toEqual(["Perú"]);
     expect(pick(0, 100)).toBeNull();
+  });
+
+  it("has no scale of colors when it knows no country", () => {
+    const { option, note } = chart([["Narnia", 9]]);
+    expect(option.visualMap).toBe(false);
+    expect(note).toBe("Not on the map: Narnia.");
+  });
+
+  it("puts a latitude and a longitude in their wells", () => {
+    const columns = ["Latitud", "lon", "sales"].map((name) => ({ name, data_type: "Float64" }));
+    const wells = columns.map((c) => defaultWell(newVisual("map", 0, 0), field(c.name), [{ id: "t", name: "t", columns }]));
+    expect(wells).toEqual(["lat", "lon", "values"]);
   });
 
   it("does not add two averages", () => {

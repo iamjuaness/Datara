@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
+import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { cn, Popover } from "../../components/ui";
 import { useTheme } from "../../lib/theme";
 import { ValuePicker } from "../data/ValuePicker";
@@ -34,8 +35,17 @@ export type BodyProps = {
   asTable?: boolean;
 };
 
-/** The content of a visual. */
+/** The content of a visual. A fault in one visual keeps the page and the panes, so the user can correct it. */
 export function VisualBody(props: BodyProps) {
+  const { visual, filters, asTable } = props;
+  return (
+    <ErrorBoundary retry={JSON.stringify([visual.kind, visual.wells, visual.options, visual.drill, filters, asTable])}>
+      <Content {...props} />
+    </ErrorBoundary>
+  );
+}
+
+function Content(props: BodyProps) {
   switch (props.visual.kind) {
     case "text":
       return <TextBox {...props} />;
