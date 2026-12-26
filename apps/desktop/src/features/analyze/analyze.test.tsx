@@ -156,6 +156,9 @@ describe("the Analyze view", () => {
     expect(await attempt.findByRole("status")).toHaveTextContent("precio: 12.5 The usual error is 2.");
     expect(calls.find((c) => c.cmd === "model_predict_one")?.args).toEqual({ modelId: model.id, values: { producto: "leche" } });
 
+    expect(attempt.getByRole("table", { name: "Parts of the prediction" })).toHaveTextContent("producto = leche+2.5");
+    expect(attempt.getByText(/starts at 10, .* The result is 12.5\./)).toBeInTheDocument();
+
     fireEvent.click(list.getByRole("button", { name: "Add predictions to the table" }));
     await waitFor(() =>
       expect(calls.find((c) => c.cmd === "model_predict")?.args).toEqual({
@@ -163,7 +166,12 @@ describe("the Analyze view", () => {
         datasetId: dataset.id,
         versionId: null,
         steps: [],
+        threshold: null,
       }),
+    );
+    fireEvent.click(list.getByRole("button", { name: "Check with this table" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "model_check")?.args).toEqual({ modelId: model.id, datasetId: dataset.id, versionId: null, steps: [] }),
     );
     fireEvent.click(list.getByRole("button", { name: "Delete Price model" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Models" })).not.toBeInTheDocument());

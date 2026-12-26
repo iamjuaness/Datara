@@ -15,6 +15,7 @@ export const testSchema = z.discriminatedUnion("test", [
   z.object({ test: z.literal("ab_test"), variant: z.string(), outcome: z.string(), control: z.string().nullable() }),
   z.object({ test: z.literal("survival"), duration: z.string(), event: z.string().nullable(), group: z.string().nullable() }),
   z.object({ test: z.literal("simulation"), date: z.string(), value: z.string(), horizon: z.number().int(), target: z.number().nullable() }),
+  z.object({ test: z.literal("components"), columns: z.array(z.string()) }),
   z.object({ test: z.literal("chi_square"), left: z.string(), right: z.string() }),
   z.object({ test: z.literal("normality"), column: z.string() }),
   z.object({ test: z.literal("regression"), target: z.string(), features: z.array(z.string()) }),

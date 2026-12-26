@@ -12,6 +12,7 @@ const DETAILS: Partial<Record<Analysis["test"]["test"], string>> = {
   compare: "Comparison of each pair",
   chi_square: "The combinations that are different",
   survival: "Groups",
+  components: "The weight of each column, from -1 to 1",
 };
 
 type Effect = NonNullable<NonNullable<Analysis["result"]["study"]>["effect"]>;

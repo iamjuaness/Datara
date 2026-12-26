@@ -7,10 +7,16 @@ import { formatMetric, plain } from "../report/format";
 import { COLORS } from "../report/palette";
 import { usePredictOne, type Model, type ModelReport, type ModelSpec } from "./api";
 import { predictionOption } from "./chart";
+import { Checks } from "./Checks";
+import { countsAt, settingsText, usualPoint } from "./decide";
+import { Decision } from "./Decision";
 import { ALGORITHMS, hasTarget } from "./goals";
 
 /** The name of a model in the comparison. The segments have their number as the name. */
-const candidateName = (name: string) => (name === "baseline" ? "Simple rule" : (ALGORITHMS[name as ModelSpec["algorithm"]] ?? name));
+const candidateName = (name: string) => {
+  const [algorithm, tuned] = name.split(":");
+  return name === "baseline" ? "Simple rule" : `${ALGORITHMS[algorithm as ModelSpec["algorithm"]] ?? name}${tuned ? ", with a search" : ""}`;
+};
 
 const LEVELS = {
   good: { predicts: "Good model", groups: "Clear segments", icon: CircleCheck, color: "text-success" },
@@ -20,15 +26,32 @@ const LEVELS = {
 
 const APPLY: Record<ModelSpec["task"], { label: string; title: string }> = {
   regression: { label: "Add predictions to the table", title: "Adds the column prediction and saves a new version" },
-  classification: { label: "Add predictions to the table", title: "Adds the columns prediction and prediction_confidence, and saves a new version" },
+  classification: { label: "Add predictions to the table", title: "Adds the columns prediction, prediction_confidence and, with two classes, prediction_chance, and saves a new version" },
   segments: { label: "Add the segment to the table", title: "Adds the column segment and saves a new version" },
   anomalies: { label: "Mark the unusual rows", title: "Adds the columns unusual and unusual_score, and saves a new version" },
 };
 
 /** A trained model: its quality, the reasons, the comparison and a form to use it with one row. */
-export function ModelItem({ model, open, onPredict, onDelete, onFinding }: { model: Model; open: boolean; onPredict: () => void; onDelete: () => void; onFinding: () => void }) {
+export function ModelItem({
+  model,
+  open,
+  onPredict,
+  onCheck,
+  onDelete,
+  onFinding,
+}: {
+  model: Model;
+  open: boolean;
+  /** `threshold` is the limit of the user, or `null` for the usual decision of the model. */
+  onPredict: (threshold: number | null) => void;
+  onCheck: () => void;
+  onDelete: () => void;
+  onFinding: () => void;
+}) {
   const { result, spec } = model;
   const { report } = result;
+  const [point, setPoint] = useState<number | null>(null);
+  const curve = report?.curve;
   const algorithm = report?.algorithm ?? (spec.algorithm === "auto" ? null : spec.algorithm);
   const level = report?.level ? LEVELS[report.level] : null;
   return (
@@ -41,9 +64,14 @@ export function ModelItem({ model, open, onPredict, onDelete, onFinding }: { mod
             {algorithm && ALGORITHMS[algorithm]}
           </span>
         </h3>
-        <Button variant="secondary" size="sm" title={APPLY[spec.task].title} onClick={onPredict}>
+        <Button variant="secondary" size="sm" title={APPLY[spec.task].title} onClick={() => onPredict(curve && point !== null ? countsAt(curve, point).limit : null)}>
           {APPLY[spec.task].label}
         </Button>
+        {hasTarget(spec.task) && report && (
+          <Button variant="secondary" size="sm" title="Compares the selected table with the training data, and tells if the model still works" onClick={onCheck}>
+            Check with this table
+          </Button>
+        )}
         <Button variant="secondary" size="sm" onClick={onFinding}>
           Add to report
         </Button>
@@ -80,15 +108,18 @@ export function ModelItem({ model, open, onPredict, onDelete, onFinding }: { mod
           ))}
         </ul>
       )}
+      <Checks checks={report?.checks ?? []} name={model.name} />
       <details open={open}>
         <summary className="cursor-pointer font-medium">Details of the model</summary>
         <div className="mt-3 grid gap-5 lg:grid-cols-2">
           {result.table && <ResultTable model={model} wide={!hasTarget(spec.task)} />}
           {report && report.candidates.length > 0 && <Comparison report={report} name={model.name} />}
           {report?.confusion && <Confusion {...report.confusion} name={model.name} />}
+          {curve && report.positive && <Decision curve={curve} positive={report.positive} name={model.name} point={point ?? usualPoint(curve)} onPoint={setPoint} />}
           {report && report.points.length > 0 && <Points report={report} spec={spec} name={model.name} />}
         </div>
         {!report && <p className="mt-2 text-xs text-text-muted">{plain(result.conclusion)}</p>}
+        {settingsText(model) && <p className="mt-3 text-xs text-text-muted">Settings to repeat the training: {settingsText(model)}.</p>}
       </details>
       {report && report.inputs.length > 0 && <TryIt model={model} inputs={report.inputs} />}
     </li>
@@ -301,7 +332,7 @@ function TryIt({ model, inputs }: { model: Model; inputs: ModelReport["inputs"] 
             ),
           )}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button type="submit" variant="secondary" disabled={predict.isPending}>
             {predict.isPending ? "Calculating…" : "Calculate"}
           </Button>
@@ -316,8 +347,51 @@ function TryIt({ model, inputs }: { model: Model; inputs: ModelReport["inputs"] 
             </output>
           )}
         </div>
+        {predict.data?.table && <Reasons rows={predict.data.table.rows} regression={model.spec.task === "regression"} />}
       </form>
     </details>
+  );
+}
+
+const MAX_REASONS = 10;
+
+/** How much each column adds to one prediction. The first row is the mean of the training rows. */
+function Reasons({ rows: [[, , start], ...parts], regression }: { rows: string[][]; regression: boolean }) {
+  const amount = (value: number) => (regression ? formatMetric(value) : `${(value * 100).toFixed(1)}%`);
+  const signed = (value: number) => `${value >= 0 ? "+" : "−"}${amount(Math.abs(value))}`;
+  const most = Math.max(...parts.map((row) => Math.abs(Number(row[2]))));
+  const rest = parts.slice(MAX_REASONS).reduce((sum, row) => sum + Number(row[2]), 0);
+  const total = parts.reduce((sum, row) => sum + Number(row[2]), Number(start));
+  return (
+    <Part title="Why this answer" text={`The model starts at ${amount(Number(start))}, the mean of its training rows. Each column moves the answer up or down. The result is ${amount(total)}. A part is not a cause.`}>
+      <table aria-label="Parts of the prediction" className="self-start text-sm">
+        <tbody>
+          {parts.slice(0, MAX_REASONS).map(([column, value, part]) => {
+            const size = most > 0 ? (Math.abs(Number(part)) / most) * 50 : 0;
+            return (
+              <tr key={column} className="border-t border-border">
+                <th scope="row" className={HEAD}>
+                  {column} <span className="font-normal text-text-muted">= {value}</span>
+                </th>
+                <td className="px-2 py-1 text-right font-mono">{signed(Number(part))}</td>
+                <td className="px-2 py-1">
+                  {/* The middle is zero: the parts that lower the answer go to the left. */}
+                  <span aria-hidden className="relative block h-2.5 w-48">
+                    <span className="absolute inset-y-0 left-1/2 w-px bg-border" />
+                    <span className={cn("absolute inset-y-0", Number(part) >= 0 ? "left-1/2 rounded-r-sm bg-accent" : "right-1/2 rounded-l-sm bg-warning")} style={{ width: `${size}%` }} />
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {parts.length > MAX_REASONS && (
+        <p className="text-xs text-text-muted">
+          The other {parts.length - MAX_REASONS} columns: {signed(rest)}.
+        </p>
+      )}
+    </Part>
   );
 }
 

@@ -6,6 +6,7 @@ export type Kind = StatTest["test"];
 export const QUESTIONS: Record<string, Partial<Record<Kind, { label: string; help: string }>>> = {
   Explore: {
     discover: { label: "What patterns does a measure have?", help: "Datara looks for the groups and the months that explain the measure." },
+    components: { label: "Which columns change together? (principal components)", help: "Datara changes many number columns into some components, and draws a map of the rows." },
     normality: { label: "Do the values follow the normal distribution?", help: "Some methods need it. Datara checks it by itself in the other questions." },
   },
   Compare: {

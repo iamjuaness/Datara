@@ -6,7 +6,8 @@ import type { Step } from "../datasets/api";
 import { StartedJob, useStartedJob } from "../jobs/StartedJob";
 import { formatMetric, plain } from "../report/format";
 import { useStatisticsStatus } from "../statistics/api";
-import { useDeleteModel, useModels, usePredict, useTrainModel, type Model, type ModelSpec } from "./api";
+import { useCheckModel, useDeleteModel, useModels, usePredict, useTrainModel, type Model, type ModelSpec } from "./api";
+import { Experiments } from "./Experiments";
 import { ALGORITHMS, featuresOf, goalsOf, hasTarget, type ModelTask } from "./goals";
 import { ModelItem } from "./ModelItem";
 
@@ -46,14 +47,16 @@ export function ModelsCard({
   const models = useModels(projectId).data ?? [];
   const train = useTrainModel(projectId);
   const predict = usePredict(projectId);
+  const check = useCheckModel(projectId);
   const remove = useDeleteModel(projectId);
-  const { running, job } = useStartedJob(projectId, predict.data ?? train.data);
+  const { running, job } = useStartedJob(projectId, check.data ?? predict.data ?? train.data);
   // `null` is the suggestion of Datara.
   const [name, setName] = useState<string | null>(null);
   const [task, setTask] = useState<ModelTask | null>(null);
   const [algorithm, setAlgorithm] = useState<ModelSpec["algorithm"]>("auto");
   const [target, setTarget] = useState<string | null>(null);
   const [date, setDate] = useState("");
+  const [tune, setTune] = useState(false);
   const [checked, setChecked] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const goals = goalsOf(roles);
@@ -65,6 +68,12 @@ export function ModelsCard({
   const segmented = models.some((m) => m.dataset_id === datasetId && m.spec.task === "segments");
   const features = checked ?? featuresOf(roles, chosenTask, chosenTarget, MAX_FEATURES).filter((c) => !segmented || c !== "segment");
 
+  /** Only the job of the last action is on the screen. */
+  function start(action: () => void) {
+    for (const other of [train, predict, check]) other.reset();
+    action();
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     const chosen = columns.filter((c) => features.includes(c) && c !== chosenTarget);
@@ -72,14 +81,15 @@ export function ModelsCard({
     if (chosen.length === 0 || chosen.length > MAX_FEATURES)
       return setError(`Select from 1 to ${MAX_FEATURES} columns to learn from.`);
     setError(null);
-    predict.reset();
-    train.mutate({
-      datasetId,
-      versionId,
-      steps,
-      name: chosenName.trim(),
-      spec: { task: chosenTask, algorithm: predicts ? algorithm : "auto", target: chosenTarget, features: chosen, ...(predicts && date ? { date } : {}) },
-    });
+    const spec: ModelSpec = {
+      task: chosenTask,
+      algorithm: predicts ? algorithm : "auto",
+      target: chosenTarget,
+      features: chosen,
+      ...(predicts && date ? { date } : {}),
+      ...(predicts && tune ? { tune } : {}),
+    };
+    start(() => train.mutate({ datasetId, versionId, steps, name: chosenName.trim(), spec }));
   }
 
   if (status.data && !status.data.available) {
@@ -159,16 +169,24 @@ export function ModelsCard({
                 )}
                 <TextField label="Name" value={chosenName} onChange={(e) => setName(e.target.value)} className="w-52" />
               </div>
+              {predicts && (
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={tune} onChange={(e) => setTune(e.target.checked)} />
+                  Search for better settings <span className="text-text-muted">(up to 3 minutes more)</span>
+                </label>
+              )}
               <ColumnChecks legend="Columns to learn from" columns={columns.filter((c) => c !== chosenTarget)} checked={features} onChange={setChecked} />
             </div>
           </details>
-          {(error ?? train.error ?? predict.error) && (
+          {(error ?? train.error ?? predict.error ?? check.error) && (
             <p role="alert" className="text-danger-text">
-              {error ?? plain(train.error?.message ?? predict.error?.message ?? "")}
+              {error ?? plain((train.error ?? predict.error ?? check.error)?.message ?? "")}
             </p>
           )}
           <StartedJob job={job} />
         </form>
+
+        <Experiments models={models} disabled={running} onAgain={(m) => start(() => train.mutate({ datasetId: m.dataset_id, versionId: null, steps: m.steps, name: m.name, spec: m.spec }))} />
 
         {models.length > 0 && (
           <ul aria-label="Models" className="flex flex-col gap-3">
@@ -177,7 +195,8 @@ export function ModelsCard({
                 key={model.id}
                 model={model}
                 open={i === 0}
-                onPredict={() => predict.mutate({ modelId: model.id, datasetId, versionId, steps })}
+                onPredict={(threshold) => start(() => predict.mutate({ modelId: model.id, datasetId, versionId, steps, threshold }))}
+                onCheck={() => start(() => check.mutate({ modelId: model.id, datasetId, versionId, steps }))}
                 onDelete={() => remove.mutate(model.id)}
                 onFinding={() => onFinding(model.name, findingText(model))}
               />

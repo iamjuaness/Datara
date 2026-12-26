@@ -263,6 +263,7 @@ You do not need to know the names of the tests. You select a question, and Datar
 | What are the next values? | The sales of the next 12 months |
 | What is the chance to get to a target? | The chance to sell 50,000 in the next 3 months |
 | How long until something happens? | The months until a client leaves |
+| Which columns change together? | The columns that you can join into one, and a map of the rows |
 
 Read the result in this order:
 
@@ -301,8 +302,39 @@ Datara tests a model with rows that the model did not see. It uses the simplest 
 - **Try it with your values** gives the prediction for one row that you write.
 - **Add predictions to the table** makes a new version with the prediction of each row. You can use it in a chart.
 - **Options** changes the columns, the algorithm and the test rows. For data with dates, use the newest rows for the test.
+- **Options > Search for better settings** tries many settings of each algorithm. It uses them only if they are clearly better.
 
 **Caution:** a model finds relations, not causes. Do not use a weak model to decide.
+
+#### Know why the model gives an answer
+
+**Try it with your values** also shows **Why this answer**. The model starts at the mean of its training rows. Each column moves the answer up or down. The parts add up to the prediction.
+
+#### Select when the model says yes
+
+Some errors cost more than others. For example, to lose a client can cost more than one call. A model with two answers has a limit that you can move:
+
+1. Open **Details of the model**.
+2. Find **When does the model say**.
+3. Write the **Cost of a missed row** and the **Cost of a false alarm**.
+4. Select **Use the cheapest limit**. You can also move the limit yourself.
+5. Select **Add predictions to the table**. The predictions use your limit.
+
+The column `prediction_chance` has the chance of each row. The curves **ROC** and **Precision and recall** show all the limits.
+
+#### Check a model with later data
+
+A model becomes older when the data change. Check it before you use it with new rows:
+
+1. Select the table with the new rows at the top of **Analyze**.
+2. Select **Check with this table** in the model.
+3. Read the result: **Works as before**, **Look at it again soon** or **Train it again**.
+
+Datara compares each column with the training data. If the table has the real values, it also compares the score. If the model has a date column for the test rows, the check uses only the rows after the training.
+
+#### Compare your experiments
+
+The table **Experiments** has all the models that predict a column, with their scores, columns and settings. Datara compares only the models with the same test rows. To repeat one with the current data, select its button **Train again**.
 
 ## Use Python and SQL in a notebook
 
