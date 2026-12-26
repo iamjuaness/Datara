@@ -351,9 +351,42 @@ To compare with the year before, use the [options of the visual](#compare-with-t
 Open **Analyze** and select a table.
 
 - **Profile and quality** shows the blanks, the duplicates and the outliers of each column.
+- **Research** proposes hypotheses for your question, and tests the ones that you select.
 - **Statistics** answers a question about the table, and tells the method and its limits. The first run downloads Python and its packages.
 - **Machine learning** recommends what to predict, compares the models and tells you if you can use the best one.
 - **Add to report** puts a result on the page **Findings**.
+
+### Research a question
+
+Use this tool if you have a question and you do not know which test answers it.
+
+1. Open **Analyze > Research** and select the table.
+2. Write your question. Use the names of the columns, for example: what changes the monthly charge?
+3. Select **Propose ideas**. Datara writes hypotheses from the role of each column.
+4. Remove the check mark of each idea that does not help.
+5. Select **Check**. Datara runs one test for each idea.
+6. Read the verdict of each hypothesis. Open **See the complete result** for the method, the effect and the chart.
+7. Select **Add all to the report**. The note has all the hypotheses, also the ones without a relation.
+
+| Verdict | Meaning |
+| ------- | ------- |
+| Relation found | The data show a relation. Read its direction in the result. |
+| Very small relation | The relation is not chance, but it is too small for most decisions. |
+| Can be chance | One test found a relation, but it is not sufficient after the correction for all the tests of the table. |
+| No relation found | The data do not show a relation. This does not prove that the hypothesis is false. |
+| No answer | The data are not sufficient for the test. |
+
+A relation is not a cause. **Statistics** keeps each test with its hypothesis. The list of ideas stays while the project is open.
+
+An AI model can propose more ideas. This is optional:
+
+1. Open **Ask an AI model for more ideas** and select a provider.
+2. Select **Ask the model for ideas**. Datara checks each idea with your table, and tells you why it leaves one out.
+3. If an idea has an error, select **Ask for corrected ideas**.
+4. After the first results, select **Ask for ideas from the results**. The model reads the results and proposes the next step.
+5. Select **Write the conclusions with AI**. Datara looks for each number of the text in the results.
+
+A model can also write a SQL query or Python code. Datara runs the query on your computer and shows its result. Datara does not run the Python code. Select **Open in the notebook**, read the code, and run the cell if you agree with it.
 
 ### Statistics
 
@@ -489,4 +522,4 @@ Datara does all other work without AI. To ask questions in your words, open **An
 | Ollama | Free. It runs on your computer | The Ollama app and one model |
 | Claude | Paid | An API key of Anthropic |
 
-Datara sends the question, the column names and statistics of the columns. For the conclusions of a dashboard, it also sends the groups and the values of the charts. It never sends the rows, or the values of a column with personal data. Read `docs/security/README.md`.
+Datara sends the question, the column names and statistics of the columns. For the conclusions of a dashboard, it also sends the groups and the values of the charts. In **Research**, it also sends the results of the tests. It never sends the rows, or the values of a column with personal data. Read `docs/security/README.md`.

@@ -22,7 +22,7 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 21. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 22. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ El estado se comprobó con el código al terminar la Etapa 21. **Hecho** tiene p
 | F. BI | Páginas, 22 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica con subtotales, jerarquías, marca que abre otra página, comparación con el año anterior, mapa sin conexión, alertas, plantillas de cinco áreas | Alertas: solo con el proyecto abierto | Mapas de estados y ciudades con su forma, tooltips propios |
 | G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
 | H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
-| I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
+| I. IA | Preguntas con SQL, plan de análisis con verificación, investigación con hipótesis que el usuario aprueba, código de Python para el notebook, conclusiones con números comprobados | — | Ayuda de la IA dentro del editor de SQL y del notebook, explicación de modelos |
 | J. Empresa | Proyectos separados, proyecto completo en un archivo `.dtr`, copia de todos los proyectos, copia diaria de los metadatos, registro de decisiones, hashes y SBOM | — | Actualización firmada, permisos |
 
 El motor de SQL es Polars. DuckDB no está en la aplicación, porque Polars cubre las consultas y evita una compilación larga.
