@@ -2,9 +2,10 @@
 
 use datara_domain::dataset::transform::Step;
 use datara_domain::dataset::{DatasetReader, DatasetRepository};
-use datara_domain::error::DomainError;
+use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::statistics::{
-    self, Analysis, AnalysisRepository, EngineStatus, StatTest, StatisticsEngine,
+    self, Analysis, AnalysisRepository, EngineStatus, MAX_EXPECTATION_CHARS, StatTest,
+    StatisticsEngine,
 };
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{AnalysisId, DatasetId, DatasetVersionId, ProjectId};
@@ -28,6 +29,7 @@ pub struct StatisticsService<D, S, R, E, A> {
 pub struct PreparedAnalysis {
     extract: PreparedExtract,
     test: StatTest,
+    expectation: Option<String>,
     label: String,
 }
 
@@ -66,7 +68,8 @@ where
         self.engine.status().await
     }
 
-    /// Checks a test before its job starts. `None` uses the current version.
+    /// Checks a test before its job starts. `None` uses the current version. `expectation` is the
+    /// idea of the user before the test.
     ///
     /// # Errors
     ///
@@ -77,8 +80,21 @@ where
         version: Option<DatasetVersionId>,
         steps: &[Step],
         test: StatTest,
+        expectation: Option<String>,
     ) -> Result<PreparedAnalysis, DomainError> {
         statistics::validate(&test, steps)?;
+        let expectation = expectation
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+        if expectation
+            .as_ref()
+            .is_some_and(|text| text.chars().count() > MAX_EXPECTATION_CHARS)
+        {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                format!("Write a maximum of {MAX_EXPECTATION_CHARS} characters."),
+            ));
+        }
         let extract = self
             .datasets
             .prepare_extract(dataset_id, version, steps)
@@ -92,6 +108,7 @@ where
         Ok(PreparedAnalysis {
             extract,
             test,
+            expectation,
             label,
         })
     }
@@ -123,10 +140,13 @@ where
                 0.3,
                 "Running the test. The first test also installs Python packages",
             );
-            let result = tokio::select! {
+            let mut result = tokio::select! {
                 result = self.engine.run(&path, &request.test) => result?,
                 () = job.cancelled() => return Err(crate::jobs::cancelled_error()),
             };
+            if let Some(study) = &mut result.study {
+                study.expectation = request.expectation;
+            }
             job.report(0.9, "Saving the result");
             let analysis = Analysis {
                 id,

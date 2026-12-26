@@ -70,7 +70,8 @@ pub async fn statistics_status(statistics: State<'_, Statistics>) -> Result<Stat
     })
 }
 
-/// Starts a job that runs `test` on the recipe result of a version. `None` uses the current version.
+/// Starts a job that runs `test` on the recipe result of a version. `expectation` is the idea of the user.
+/// `None` uses the current version.
 /// The job `result_ref` is the id of the saved analysis.
 #[tauri::command]
 pub async fn statistics_run(
@@ -80,9 +81,10 @@ pub async fn statistics_run(
     version_id: Option<DatasetVersionId>,
     steps: Vec<Step>,
     test: StatTest,
+    expectation: Option<String>,
 ) -> Result<JobDto, IpcError> {
     let request = statistics
-        .prepare(dataset_id, version_id, &steps, test)
+        .prepare(dataset_id, version_id, &steps, test, expectation)
         .await?;
     let label = request.label().to_owned();
     let project_id = request.project_id();

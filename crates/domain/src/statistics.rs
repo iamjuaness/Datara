@@ -21,19 +21,92 @@ pub const MAX_DIMENSIONS: usize = 10;
 /// The maximum number of periods of a forecast.
 pub const MAX_HORIZON: u32 = 365;
 
-/// A statistics test on the columns of a dataset version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The maximum number of characters of the idea that the user writes before a test.
+pub const MAX_EXPECTATION_CHARS: usize = 1000;
+
+/// What a comparison reads. `Auto` lets the engine select it from the data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Comparison {
+    #[default]
+    Auto,
+    Means,
+    Ranks,
+}
+
+/// The measure of a relation between two numbers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Correlation {
+    #[default]
+    Auto,
+    Pearson,
+    Spearman,
+    Kendall,
+}
+
+/// A question about the columns of a dataset version.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "test", rename_all = "snake_case")]
 pub enum StatTest {
-    /// Compares the means of a number column in 2 groups (Welch t-test).
-    TTest { column: String, group: String },
-    /// Compares the means of a number column in 2 or more groups (one-way ANOVA).
-    Anova { column: String, group: String },
+    /// Is a number different in 2 or more groups? The analyses before stage 18 have the names
+    /// `t_test` and `anova`.
+    #[serde(alias = "t_test", alias = "anova")]
+    Compare {
+        column: String,
+        group: String,
+        #[serde(default)]
+        method: Comparison,
+    },
+    /// Are two numbers of the same row different?
+    Paired {
+        before: String,
+        after: String,
+        #[serde(default)]
+        method: Comparison,
+    },
+    /// Are two numbers related?
+    Correlation {
+        left: String,
+        right: String,
+        #[serde(default)]
+        method: Correlation,
+    },
+    /// What changes the chance of one of the two values of `target`? `positive` is that value.
+    Logistic {
+        target: String,
+        features: Vec<String>,
+        #[serde(default)]
+        positive: Option<String>,
+    },
+    /// Which of the two variants of an experiment is better? `control` is the usual variant.
+    AbTest {
+        variant: String,
+        outcome: String,
+        #[serde(default)]
+        control: Option<String>,
+    },
+    /// How long is the time until an event? Without `event`, all the rows have the event.
+    Survival {
+        duration: String,
+        #[serde(default)]
+        event: Option<String>,
+        #[serde(default)]
+        group: Option<String>,
+    },
+    /// What is the chance that the sum of `value` in the next periods gets to `target`?
+    Simulation {
+        date: String,
+        value: String,
+        horizon: u32,
+        #[serde(default)]
+        target: Option<f64>,
+    },
     /// Tests if two category columns are independent.
     ChiSquare { left: String, right: String },
     /// Tests if a number column has a normal distribution.
     Normality { column: String },
-    /// Fits a linear regression of `target` on the `features`, with an intercept.
+    /// Fits a linear regression of `target` on the `features`. A feature is a number or a category.
     Regression {
         target: String,
         features: Vec<String>,
@@ -58,11 +131,40 @@ impl StatTest {
     #[must_use]
     pub fn columns(&self) -> Vec<String> {
         let mut columns: Vec<String> = match self {
-            Self::TTest { column, group } | Self::Anova { column, group } => {
-                vec![column.clone(), group.clone()]
+            Self::Compare {
+                column: a,
+                group: b,
+                ..
             }
-            Self::ChiSquare { left, right } => vec![left.clone(), right.clone()],
-            Self::Forecast { date, value, .. } => vec![date.clone(), value.clone()],
+            | Self::Paired {
+                before: a,
+                after: b,
+                ..
+            }
+            | Self::Correlation {
+                left: a, right: b, ..
+            }
+            | Self::ChiSquare { left: a, right: b }
+            | Self::AbTest {
+                variant: a,
+                outcome: b,
+                ..
+            }
+            | Self::Forecast {
+                date: a, value: b, ..
+            }
+            | Self::Simulation {
+                date: a, value: b, ..
+            } => vec![a.clone(), b.clone()],
+            Self::Survival {
+                duration,
+                event,
+                group,
+            } => std::iter::once(duration)
+                .chain(event)
+                .chain(group)
+                .cloned()
+                .collect(),
             Self::Discover {
                 measure,
                 dimensions,
@@ -73,9 +175,10 @@ impl StatTest {
                 .cloned()
                 .collect(),
             Self::Normality { column } => vec![column.clone()],
-            Self::Regression { target, features } => {
-                std::iter::once(target).chain(features).cloned().collect()
-            }
+            Self::Regression { target, features }
+            | Self::Logistic {
+                target, features, ..
+            } => std::iter::once(target).chain(features).cloned().collect(),
         };
         let mut seen = std::collections::HashSet::new();
         columns.retain(|c| seen.insert(c.clone()));
@@ -86,8 +189,24 @@ impl StatTest {
     #[must_use]
     pub fn title(&self) -> String {
         match self {
-            Self::TTest { column, group } => format!("t-test of {column} by {group}"),
-            Self::Anova { column, group } => format!("ANOVA of {column} by {group}"),
+            Self::Compare { column, group, .. } => format!("{column} by {group}"),
+            Self::Paired { before, after, .. } => format!("Change from {before} to {after}"),
+            Self::Correlation { left, right, .. } => format!("Relation of {left} and {right}"),
+            Self::Logistic {
+                target, features, ..
+            } => format!("What changes {target}: {}", features.join(", ")),
+            Self::AbTest {
+                variant, outcome, ..
+            } => format!("Experiment: {outcome} by {variant}"),
+            Self::Survival {
+                duration,
+                group: Some(group),
+                ..
+            } => format!("Time until the event: {duration} by {group}"),
+            Self::Survival { duration, .. } => format!("Time until the event: {duration}"),
+            Self::Simulation { value, horizon, .. } => {
+                format!("Simulation of {value}, {horizon} periods")
+            }
             Self::ChiSquare { left, right } => format!("Chi-square of {left} and {right}"),
             Self::Normality { column } => format!("Normality of {column}"),
             Self::Forecast {
@@ -110,17 +229,36 @@ impl StatTest {
     pub fn validate(&self) -> Result<(), DomainError> {
         let invalid = |message: &str| DomainError::new(ErrorCode::ValidationFailed, message);
         match self {
-            Self::TTest { column, group } | Self::Anova { column, group } if column == group => {
-                Err(invalid(
-                    "Select a group column that is not the value column.",
-                ))
-            }
-            Self::ChiSquare { left, right } if left == right => {
+            Self::Compare { column, group, .. } if column == group => Err(invalid(
+                "Select a group column that is not the value column.",
+            )),
+            Self::Paired { .. }
+            | Self::Correlation { .. }
+            | Self::ChiSquare { .. }
+            | Self::AbTest { .. }
+                if self.columns().len() < 2 =>
+            {
                 Err(invalid("Select two different columns."))
             }
-            Self::Forecast { date, value, .. } if date == value => Err(invalid(
-                "Select a value column that is not the date column.",
-            )),
+            Self::Survival { event, group, .. }
+                if self.columns().len()
+                    != 1 + usize::from(event.is_some()) + usize::from(group.is_some()) =>
+            {
+                Err(invalid(
+                    "Select different columns for the time, the event and the group.",
+                ))
+            }
+            Self::Simulation {
+                target: Some(target),
+                ..
+            } if !target.is_finite() => Err(invalid("Enter a number for the target.")),
+            Self::Forecast { date, value, .. } | Self::Simulation { date, value, .. }
+                if date == value =>
+            {
+                Err(invalid(
+                    "Select a value column that is not the date column.",
+                ))
+            }
             Self::Discover { dimensions, .. }
                 if dimensions.is_empty() || dimensions.len() > MAX_DIMENSIONS =>
             {
@@ -133,10 +271,14 @@ impl StatTest {
             } if self.columns().len() != 1 + dimensions.len() + usize::from(date.is_some()) => Err(
                 invalid("Select different columns for the measure, the dimensions and the date."),
             ),
-            Self::Forecast { horizon, .. } if !(1..=MAX_HORIZON).contains(horizon) => Err(invalid(
-                &format!("Enter a horizon from 1 to {MAX_HORIZON} periods."),
-            )),
-            Self::Regression { features, .. }
+            Self::Forecast { horizon, .. } | Self::Simulation { horizon, .. }
+                if !(1..=MAX_HORIZON).contains(horizon) =>
+            {
+                Err(invalid(&format!(
+                    "Enter a horizon from 1 to {MAX_HORIZON} periods."
+                )))
+            }
+            Self::Regression { features, .. } | Self::Logistic { features, .. }
                 if features.is_empty() || features.len() > MAX_FEATURES =>
             {
                 Err(invalid(&format!(
@@ -144,12 +286,11 @@ impl StatTest {
                 )))
             }
             Self::Regression { target, features }
-                if features.contains(target) || self.columns().len() != features.len() + 1 =>
-            {
-                Err(invalid(
-                    "Each feature must be a different column, not the target.",
-                ))
-            }
+            | Self::Logistic {
+                target, features, ..
+            } if features.contains(target) || self.columns().len() != features.len() + 1 => Err(
+                invalid("Each feature must be a different column, not the target."),
+            ),
             _ => Ok(()),
         }
     }
@@ -169,6 +310,43 @@ pub struct StatTable {
     pub rows: Vec<Vec<String>>,
 }
 
+/// Something that must be true for the method. `ok` is `None` if the data cannot show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assumption {
+    pub name: String,
+    pub ok: Option<bool>,
+    pub detail: String,
+}
+
+/// The size of a difference or of a relation, with its 95% interval.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Effect {
+    pub name: String,
+    pub value: Option<f64>,
+    pub low: Option<f64>,
+    pub high: Option<f64>,
+    /// The size in words, for example `small (Hedges' g: 0.24)`.
+    pub size: String,
+}
+
+/// What another person needs to check a result.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Study {
+    /// The idea of the user before the test.
+    #[serde(default)]
+    pub expectation: Option<String>,
+    pub method: String,
+    /// Why the engine used this method.
+    pub reason: String,
+    /// The statement that the test tries to refuse. A description has none.
+    pub hypothesis: Option<String>,
+    pub assumptions: Vec<Assumption>,
+    pub effect: Option<Effect>,
+    pub limits: Vec<String>,
+    /// A second table, for example the comparison of each pair of groups.
+    pub details: Option<StatTable>,
+}
+
 /// The result of a statistics test.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StatResult {
@@ -177,6 +355,9 @@ pub struct StatResult {
     pub table: Option<StatTable>,
     /// The meaning of the result for a person.
     pub conclusion: String,
+    /// The method and the limits. The analyses before stage 18 have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study: Option<Study>,
     /// The details of a trained model. A test has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<ModelReport>,
@@ -283,22 +464,48 @@ mod tests {
                 .unwrap();
         assert_eq!(test.columns(), ["y", "a", "b"]);
         assert_eq!(test.title(), "Regression of y on a, b");
-        let t = StatTest::TTest {
-            column: "price".into(),
-            group: "region".into(),
-        };
+        // An analysis of an earlier version stays readable.
+        let old: StatTest =
+            serde_json::from_str(r#"{"test":"t_test","column":"price","group":"region"}"#).unwrap();
         assert_eq!(
-            serde_json::to_value(&t).unwrap(),
-            serde_json::json!({"test":"t_test","column":"price","group":"region"})
+            serde_json::to_value(&old).unwrap(),
+            serde_json::json!({"test":"compare","column":"price","group":"region","method":"auto"})
         );
+        let time: StatTest =
+            serde_json::from_str(r#"{"test":"survival","duration":"months","group":"plan"}"#)
+                .unwrap();
+        assert_eq!(time.columns(), ["months", "plan"]);
+        assert!(time.validate().is_ok());
     }
 
     #[test]
     fn validation_refuses_repeated_columns() {
         let bad = [
-            StatTest::Anova {
+            StatTest::Compare {
                 column: "a".into(),
                 group: "a".into(),
+                method: Comparison::Auto,
+            },
+            StatTest::Paired {
+                before: "a".into(),
+                after: "a".into(),
+                method: Comparison::Ranks,
+            },
+            StatTest::Survival {
+                duration: "a".into(),
+                event: Some("b".into()),
+                group: Some("b".into()),
+            },
+            StatTest::Logistic {
+                target: "y".into(),
+                features: vec!["y".into()],
+                positive: None,
+            },
+            StatTest::Simulation {
+                date: "d".into(),
+                value: "v".into(),
+                horizon: 3,
+                target: Some(f64::NAN),
             },
             StatTest::ChiSquare {
                 left: "a".into(),

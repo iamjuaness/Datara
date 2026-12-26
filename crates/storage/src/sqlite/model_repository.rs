@@ -130,6 +130,7 @@ mod tests {
                 metrics: vec![],
                 table: None,
                 conclusion: String::new(),
+                study: None,
                 report: Some(ModelReport {
                     algorithm: Some(Algorithm::Linear),
                     level: Some(ModelLevel::Good),

@@ -121,18 +121,22 @@ def forecast(data, date: str, value: str, horizon: int):
         margin = 1.96 * spread * math.sqrt(h)
         rows.append([day.strftime("%Y-%m-%d"), "forecast", text(v, 6), text(v - margin, 6), text(v + margin, 6)])
     season = f"a season of {period} {unit}s" if model.model.seasonal else "no season"
-    return {
-        "metrics": [
+    return research.answer(
+        method="Holt-Winters forecast",
+        reason="It continues the level, the trend and the season of the past, and gives more weight to the last periods.",
+        assumptions=[
+            research.assumption("Sufficient history", len(series) >= 24, f"{len(series)} {unit}s of history. The usual minimum is 24."),
+            research.assumption("The future is like the past", None, "The forecast does not know new prices, new competitors or new rules."),
+        ],
+        limits=["The last period can be incomplete. If it is, remove it before the forecast.", "The 95% interval is an approximation."],
+        metrics=[
             metric("Periods of history", len(series)),
             metric("Mean absolute error on the last periods", mae),
             metric("Mean absolute percentage error (%)", mape),
         ],
-        "table": {"columns": ["Date", "Kind", "Value", "Lower 95%", "Upper 95%"], "rows": rows},
-        "conclusion": (
-            f"Holt-Winters forecast of {horizon} {unit}s with a damped trend and {season}. "
-            "The 95% interval is an approximation."
-        ),
-    }
+        table={"columns": ["Date", "Kind", "Value", "Lower 95%", "Upper 95%"], "rows": rows},
+        conclusion=f"Holt-Winters forecast of {horizon} {unit}s with a damped trend and {season}. The 95% interval is an approximation.",
+    )
 
 
 MAX_DIMENSIONS = 10
@@ -237,18 +241,24 @@ def discover(data, measure: str, dimensions: list[str], date: str | None):
         found += trend_findings(frame, measure, date)
     found.sort(key=lambda f: f[0], reverse=True)
     found = found[:MAX_FINDINGS]
-    return {
-        "metrics": [metric("Findings", len(found)), metric("Rows", len(frame))],
-        "table": {
+    return research.answer(
+        method="Search for patterns",
+        reason="Datara compares the total and the mean of each group, and the trend of the months.",
+        limits=[
+            f"Datara looked at {len(dimensions)} columns. With many comparisons, some patterns are chance. Test each important one with a question.",
+            research.NOT_A_CAUSE,
+        ],
+        metrics=[metric("Findings", len(found)), metric("Rows", len(frame))],
+        table={
             "columns": ["Finding", "Detail", "Strength"],
             "rows": [[title, detail, text(score, 2)] for score, title, detail in found],
         },
-        "conclusion": (
+        conclusion=(
             "The findings are sorted by strength, from 0 to 1. A pattern is not a cause: check each finding before you act."
             if found
             else "Datara found no strong pattern. Try other dimensions, or more rows."
         ),
-    }
+    )
 
 
 MAX_CLASSES = 50
