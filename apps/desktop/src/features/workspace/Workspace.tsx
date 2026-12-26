@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ChartColumn, FlaskConical, Home, ListChecks, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints, Workflow } from "lucide-react";
+import { ChartColumn, FlaskConical, Home, NotebookPen, ListChecks, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints, Workflow } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -20,6 +20,8 @@ import { detect } from "../model/detect";
 import { EMPTY_MODEL, modelSchema, type ModelDoc } from "../model/doc";
 import { engineFacts } from "../model/facts";
 import { ModelView } from "../model/ModelView";
+import { EMPTY_NOTEBOOKS, notebookDocSchema, type NotebookDoc } from "../notebook/doc";
+import { NotebookView } from "../notebook/NotebookView";
 import { useProject, type Project } from "../projects/api";
 import { newId, reportSchema, type ReportDoc } from "../report/doc";
 import { initialReport } from "../report/migrate";
@@ -36,12 +38,13 @@ const VIEWS = [
   { id: "model", label: "Model", icon: Waypoints, Component: ModelView },
   { id: "flow", label: "Flow", icon: Workflow, Component: FlowView },
   { id: "sql", label: "SQL", icon: SquareTerminal, Component: SqlView },
+  { id: "notebook", label: "Notebook", icon: NotebookPen, Component: null },
   { id: "analyze", label: "Analyze", icon: FlaskConical, Component: AnalyzeView },
 ] as const;
 
 const REFRESHES = ["dataset.refresh", "project.refresh"];
 
-/** Loads a project, then shows its guide, report, data, model, flow, SQL and analysis views (spec 11.20). */
+/** Loads a project, then shows its guide, report, data, model, flow, SQL, notebook and analysis views (spec 11.20). */
 export function Workspace() {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
@@ -49,6 +52,7 @@ export function Workspace() {
   const details = useQueries({ queries: (datasets.data ?? []).map((d) => datasetQuery(d.id)) });
   const model = useDocument<ModelDoc>(projectId, "model", modelSchema, () => EMPTY_MODEL);
   const report = useDocument<ReportDoc>(projectId, "report", reportSchema, () => initialReport(projectId));
+  const notebook = useDocument<NotebookDoc>(projectId, "notebook", notebookDocSchema, () => EMPTY_NOTEBOOKS);
   const [finished, setFinished] = useState<Job | null>(null);
   useJobEvents(projectId, setFinished);
 
@@ -56,13 +60,14 @@ export function Workspace() {
   const error = project.error ?? datasets.error ?? details.find((d) => d.error)?.error ?? null;
   const { doc: modelDoc } = model;
   const { doc: reportDoc } = report;
-  const ready = project.data && datasets.data && loaded.length === datasets.data.length && modelDoc && reportDoc;
+  const { doc: notebookDoc } = notebook;
+  const ready = project.data && datasets.data && loaded.length === datasets.data.length && modelDoc && reportDoc && notebookDoc;
   // Keep the last tables while a new table loads, so the view and its state stay.
   const [current, setCurrent] = useState<DatasetDetail[] | null>(null);
   if (ready && (current?.length !== loaded.length || loaded.some((d, i) => d !== current[i]))) setCurrent(loaded);
 
-  if (!project.data || !current || !modelDoc || !reportDoc) {
-    const message = error?.message ?? model.error?.message ?? report.error?.message;
+  if (!project.data || !current || !modelDoc || !reportDoc || !notebookDoc) {
+    const message = error?.message ?? model.error?.message ?? report.error?.message ?? notebook.error?.message;
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3">
         {message ? (
@@ -85,6 +90,7 @@ export function Workspace() {
       datasets={current}
       model={{ ...model, doc: modelDoc }}
       report={{ ...report, doc: reportDoc }}
+      notebook={{ ...notebook, doc: notebookDoc }}
       finished={finished}
     />
   );
@@ -95,12 +101,14 @@ function Loaded({
   datasets,
   model,
   report,
+  notebook,
   finished,
 }: {
   project: Project;
   datasets: DatasetDetail[];
   model: WorkspaceState["model"];
   report: WorkspaceState["report"];
+  notebook: WorkspaceState["notebook"];
   /** The last job that ended while the project is open. */
   finished: Job | null;
 }) {
@@ -108,6 +116,9 @@ function Loaded({
   const [home] = useState(report.doc.pages.some((p) => p.visuals.length > 0) ? "report" : "guide");
   const { view: viewId = home } = useParams();
   const view = VIEWS.find((v) => v.id === viewId) ?? VIEWS[0];
+  const inNotebook = view.id === "notebook";
+  const [notebookUsed, setNotebookUsed] = useState(false);
+  if (inNotebook && !notebookUsed) setNotebookUsed(true);
   const client = useQueryClient();
   const jobs = useJobs(project.id).data;
   const location = useLocation();
@@ -213,6 +224,7 @@ function Loaded({
     tables,
     model,
     report,
+    notebook,
     tableId,
     selectTable: setSelected,
     drafts,
@@ -240,12 +252,12 @@ function Loaded({
     setAiWork,
   };
   // Undo changes the document of the view.
-  const history = view.id === "report" ? report : view.id === "model" ? model : null;
+  const history = view.id === "report" ? report : view.id === "model" ? model : inNotebook ? notebook : null;
 
   return (
     <WorkspaceContext value={workspace}>
       <div className="flex h-full flex-col">
-        <TitleBar name={project.name} history={history} saved={report.saved && model.saved} error={report.error ?? model.error} />
+        <TitleBar name={project.name} history={history} saved={report.saved && model.saved && notebook.saved} error={report.error ?? model.error ?? notebook.error} />
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Views" className="flex w-14 shrink-0 flex-col items-stretch border-r border-border bg-surface pt-1">
             {VIEWS.map(({ id, label, icon: Icon }) => (
@@ -266,9 +278,12 @@ function Loaded({
             ))}
           </nav>
           <main className="flex min-w-0 flex-1 flex-col">
-            <ErrorBoundary key={view.id}>
-              <view.Component />
-            </ErrorBoundary>
+            {(inNotebook || notebookUsed) && <NotebookView visible={inNotebook} />}
+            {view.Component && (
+              <ErrorBoundary key={view.id}>
+                <view.Component />
+              </ErrorBoundary>
+            )}
           </main>
         </div>
         {notice && (

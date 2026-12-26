@@ -31,6 +31,8 @@
     "resources": {
       "../../../runtimes/python/worker/worker.py": "worker/worker.py",
       "../../../runtimes/python/worker/databases.py": "worker/databases.py",
+      "../../../runtimes/python/worker/notebook.py": "worker/notebook.py",
+      "../../../runtimes/python/worker/notebook_figures.py": "worker/notebook_figures.py",
       "../../../runtimes/python/worker/pyproject.toml": "worker/pyproject.toml",
       "../../../runtimes/python/worker/uv.lock": "worker/uv.lock"
     },

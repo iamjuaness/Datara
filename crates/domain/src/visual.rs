@@ -85,6 +85,10 @@ pub enum DocumentKind {
     Model,
     /// The pages and the visuals.
     Report,
+    /// The cells of the notebooks.
+    Notebook,
+    /// The last outputs of the cells.
+    NotebookOutputs,
 }
 
 impl DocumentKind {
@@ -93,6 +97,8 @@ impl DocumentKind {
         match self {
             Self::Model => "model",
             Self::Report => "report",
+            Self::Notebook => "notebook",
+            Self::NotebookOutputs => "notebook_outputs",
         }
     }
 }

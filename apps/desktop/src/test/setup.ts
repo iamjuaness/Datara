@@ -9,6 +9,10 @@ afterEach(() => {
   cleanup();
 });
 
+// The code editor measures its text, and jsdom has no layout.
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect = () => new DOMRect();
+
 // jsdom does no layout, so nothing changes its size.
 globalThis.ResizeObserver = class {
   observe() {}

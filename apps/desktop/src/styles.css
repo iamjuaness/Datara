@@ -17,6 +17,10 @@
   --color-success: #107c10;
   --color-warning: #8a5a00;
   --color-focus: #2563c4;
+  --color-code-keyword: #7c2fb8;
+  --color-code-string: #0b6b2e;
+  --color-code-number: #a3470b;
+  --color-code-function: #1d53a8;
 
   --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
@@ -38,6 +42,10 @@
   --color-success: #3fb27f;
   --color-warning: #e0b04c;
   --color-focus: #7aa7ff;
+  --color-code-keyword: #c792ea;
+  --color-code-string: #8fd19e;
+  --color-code-number: #f0a870;
+  --color-code-function: #8ab4ff;
   color-scheme: dark;
 }
 

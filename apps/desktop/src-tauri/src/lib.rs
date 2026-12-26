@@ -15,7 +15,7 @@ use tauri::Manager;
 use datara_application::refresh::RefreshService;
 use datara_infrastructure::plugins::WasmPlugins;
 use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
-use datara_infrastructure::python::PythonWorker;
+use datara_infrastructure::python::{PythonNotebooks, PythonWorker};
 use datara_storage::sqlite::{
     SqliteAnalysisRepository, SqliteConnectionRepository, SqliteDatasetRepository,
     SqliteFlowRepository, SqliteJobRepository, SqliteModelRepository, SqliteVisualRepository,
@@ -26,6 +26,7 @@ use crate::commands::flow::Flows;
 use crate::commands::imports::Imports;
 use crate::commands::jobs::{EventNotifier, Jobs};
 use crate::commands::models::Models;
+use crate::commands::notebook::Notebooks;
 use crate::commands::projects::Projects;
 use crate::commands::statistics::Statistics;
 use crate::commands::visuals::Visuals;
@@ -111,6 +112,13 @@ pub fn run() {
                 SqliteAnalysisRepository::new(pool.clone()),
             ));
             app.manage(commands::ai::service(datasets.clone()));
+            app.manage(Notebooks::new(
+                datasets.clone(),
+                PythonNotebooks::new(
+                    worker.clone(),
+                    data_dir.join("python").join("notebook-packages"),
+                ),
+            ));
             app.manage(Models::new(
                 datasets.clone(),
                 worker,
@@ -171,6 +179,13 @@ pub fn run() {
             commands::visuals::chart_export_png,
             commands::visuals::report_save,
             commands::visuals::report_save_pptx,
+            commands::visuals::notebook_save_file,
+            commands::notebook::notebook_state,
+            commands::notebook::notebook_run,
+            commands::notebook::notebook_interrupt,
+            commands::notebook::notebook_stop,
+            commands::notebook::notebook_packages,
+            commands::notebook::notebook_install,
             commands::statistics::statistics_status,
             commands::statistics::statistics_run,
             commands::statistics::analysis_list,

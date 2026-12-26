@@ -4,6 +4,7 @@ import type { AiWork } from "../ai/build";
 import type { DatasetDetail, Step } from "../datasets/api";
 import type { ModelDoc, Table } from "../model/doc";
 import type { Project } from "../projects/api";
+import type { NotebookDoc } from "../notebook/doc";
 import type { ReportDoc } from "../report/doc";
 import type { Recipes } from "../report/engine";
 
@@ -19,6 +20,7 @@ export type Workspace = {
   tables: Table[];
   model: Loaded<ModelDoc>;
   report: Loaded<ReportDoc>;
+  notebook: Loaded<NotebookDoc>;
   /** The selected table of the Data, SQL and Analyze views. */
   tableId: string | null;
   selectTable: (id: string) => void;

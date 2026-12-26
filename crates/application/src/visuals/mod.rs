@@ -81,6 +81,35 @@ impl<R: VisualRepository, S: StorageProvider> VisualService<R, S> {
         self.storage.write_export(target, html.as_bytes())
     }
 
+    /// Writes a notebook as a Jupyter file or as a Python script. An existing file is replaced only
+    /// when the write succeeds.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a path that is not a full `.ipynb` or `.py` path, or a text that is
+    /// not correct for the file or is too large. A storage error code if the write fails.
+    pub fn write_notebook(&self, target: &Path, text: &str) -> Result<(), DomainError> {
+        let is = |extension: &str| {
+            target
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+        };
+        if !target.is_absolute() || !(is("ipynb") || is("py")) {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Select a full file path that ends with .ipynb or .py.",
+            ));
+        }
+        let correct = is("py") || serde_json::from_str::<serde_json::Value>(text).is_ok();
+        if !correct || text.len() > MAX_REPORT_BYTES {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "The notebook is not a correct file of 50 MB or less.",
+            ));
+        }
+        self.storage.write_export(target, text.as_bytes())
+    }
+
     /// Writes a PowerPoint presentation to a file that the user selected. An existing file is
     /// replaced only when the write succeeds.
     ///

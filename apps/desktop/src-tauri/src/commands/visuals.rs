@@ -97,6 +97,16 @@ pub async fn report_save(
     Ok(visuals.write_report(&path, &html)?)
 }
 
+/// Writes a notebook as a Jupyter file or as a Python script. `path` comes from the save dialog.
+#[tauri::command]
+pub async fn notebook_save_file(
+    visuals: State<'_, Visuals>,
+    path: PathBuf,
+    text: String,
+) -> Result<(), IpcError> {
+    Ok(visuals.write_notebook(&path, &text)?)
+}
+
 /// Writes the report as a PowerPoint presentation. `path` comes from the save dialog.
 #[tauri::command]
 pub async fn report_save_pptx(
@@ -191,7 +201,8 @@ mod tests {
                 document_save,
                 chart_export_png,
                 report_save,
-                report_save_pptx
+                report_save_pptx,
+                notebook_save_file
             ])
             .build(mock_context(noop_assets()))
             .unwrap();
@@ -254,6 +265,22 @@ mod tests {
         }
 
         let slides = dir.path().join("report.pptx");
+        // A notebook is a Jupyter file or a script.
+        let folder = std::path::absolute(dir.path()).unwrap();
+        let save = |name: &str, text: &str| {
+            let args = json!({ "path": folder.join(name), "text": text });
+            invoke(&webview, "notebook_save_file", args)
+        };
+        save("a.ipynb", r#"{"cells":[]}"#).unwrap();
+        save("a.py", "print(1)").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("a.py")).unwrap(),
+            "print(1)"
+        );
+        for (name, text) in [("b.ipynb", "print(1)"), ("b.exe", "x"), ("b", "x")] {
+            assert_eq!(save(name, text).unwrap_err()["code"], "VALIDATION_FAILED");
+        }
+
         let zip = b"PK\x03\x04slides".to_vec();
         let save = |path: &std::path::Path, bytes: &[u8]| {
             let args = json!({ "path": path, "bytes": bytes });

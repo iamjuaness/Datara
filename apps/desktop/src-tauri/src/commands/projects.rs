@@ -8,6 +8,7 @@ use datara_storage::sqlite::SqliteProjectRepository;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::commands::notebook::Notebooks;
 use crate::error::IpcError;
 
 /// The project service that the app keeps in its state.
@@ -89,8 +90,11 @@ pub async fn project_update(
 #[tauri::command]
 pub async fn project_delete(
     projects: State<'_, Projects>,
+    notebooks: State<'_, Notebooks>,
     project_id: ProjectId,
 ) -> Result<(), IpcError> {
+    // The process of the notebook has its working folder in the project.
+    notebooks.stop(project_id).await;
     Ok(projects.delete(project_id).await?)
 }
 
@@ -116,8 +120,22 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let app = mock_builder()
             .manage(Projects::new(
-                SqliteProjectRepository::new(pool),
+                SqliteProjectRepository::new(pool.clone()),
                 LocalStorageProvider::new(data.path()),
+            ))
+            .manage(Notebooks::new(
+                datara_application::datasets::DatasetService::new(
+                    datara_storage::sqlite::SqliteDatasetRepository::new(pool),
+                    LocalStorageProvider::new(data.path()),
+                    datara_infrastructure::polars::PolarsDatasetReader::default(),
+                ),
+                datara_infrastructure::python::PythonNotebooks::new(
+                    datara_infrastructure::python::PythonWorker::new(
+                        data.path().join("worker"),
+                        data.path().join("env"),
+                    ),
+                    data.path().join("packages"),
+                ),
             ))
             .invoke_handler(tauri::generate_handler![
                 project_create,

@@ -5,6 +5,8 @@
 //! each request. The process stays for the next request, because the import of the packages takes
 //! some seconds. Two requests at the same time use two processes.
 
+mod notebook;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -20,6 +22,8 @@ use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Mutex, OnceCell};
+
+pub use notebook::PythonNotebooks;
 
 /// The version of the NDJSON protocol between the app and the worker.
 pub const PROTOCOL_VERSION: &str = "1.0";
@@ -137,33 +141,41 @@ impl PythonWorker {
         Ok(())
     }
 
-    async fn start(&self) -> Result<Process, DomainError> {
+    /// Makes the environment ready and returns the `uv` program.
+    async fn prepare(&self) -> Result<PathBuf, DomainError> {
         let (uv, _) = self
             .uv()
             .await
             .ok_or_else(|| unavailable(INSTALL_MESSAGE))?;
         self.synced.get_or_try_init(|| self.sync(uv)).await?;
+        Ok(uv.clone())
+    }
+
+    /// Starts a script of the worker folder.
+    async fn launch(&self, script: &str, arguments: &[&Path]) -> Result<Process, DomainError> {
+        self.prepare().await?;
         let mut command = Command::new(self.python());
         quiet(&mut command)
             // `-I` ignores the user environment variables and the user site folder.
             .arg("-I")
-            .arg(self.worker_dir.join("worker.py"))
+            .arg(self.worker_dir.join(script))
+            .args(arguments)
             .current_dir(&self.worker_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // A dropped future (cancel or time limit) stops the process.
             .kill_on_drop(true);
-        let mut child = command.spawn().map_err(|e| {
-            unavailable("The statistics worker did not start.").with_detail(e.to_string())
-        })?;
+        let mut child = command
+            .spawn()
+            .map_err(|e| unavailable("Python did not start.").with_detail(e.to_string()))?;
         let stdin = child.stdin.take().ok_or_else(internal)?;
         let stdout = BufReader::new(child.stdout.take().ok_or_else(internal)?);
         let mut log = BufReader::new(child.stderr.take().ok_or_else(internal)?).lines();
         // A full stderr pipe stops the worker, so a task reads it until the process ends.
         tokio::spawn(async move {
             while let Ok(Some(line)) = log.next_line().await {
-                tracing::warn!(log = %line.trim(), "the statistics worker wrote to stderr");
+                tracing::warn!(log = %line.trim(), "a Python process wrote to stderr");
             }
         });
         Ok(Process {
@@ -200,7 +212,7 @@ impl PythonWorker {
         {
             return parse_response(&line);
         }
-        let process = self.start().await?;
+        let process = self.launch("worker.py", &[]).await?;
         match self.answer(process, &request, limit).await? {
             Some(line) => parse_response(&line),
             None => Err(internal().with_detail("the worker stopped without a response")),

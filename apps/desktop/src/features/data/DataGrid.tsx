@@ -73,7 +73,8 @@ export function DataGrid({
 
   return (
     <div
-      className="min-h-0 flex-1 overflow-auto bg-surface"
+      // The hidden caption is absolute. Without `relative`, it makes the page of the app longer.
+      className="relative min-h-0 flex-1 overflow-auto bg-surface"
       onKeyDown={(event) => {
         if (event.key !== "Delete" || !onDelete) return;
         event.preventDefault();

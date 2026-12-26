@@ -298,11 +298,15 @@ export function isText(path: string): boolean {
 
 const datasetsKey = (projectId: string) => ["projects", projectId, "datasets"] as const;
 
-export function useDatasets(projectId: string) {
-  return useQuery({
+export function datasetsQuery(projectId: string) {
+  return {
     queryKey: datasetsKey(projectId),
     queryFn: () => invokeCommand("dataset_list", z.array(datasetSchema), { projectId }),
-  });
+  };
+}
+
+export function useDatasets(projectId: string) {
+  return useQuery(datasetsQuery(projectId));
 }
 
 export function datasetQuery(datasetId: string) {

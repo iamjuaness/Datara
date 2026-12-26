@@ -53,7 +53,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `job_list` | `{ "projectId" }` | `Job[]`, the newest 50, newest first |
 | `job_cancel` | `{ "jobId" }` | `null`. A pending job stops at once. A running job stops at its next step and removes its partial results. `VALIDATION_FAILED` for a finished job. |
 | `chart_list` | `{ "projectId" }` | `Chart[]`, the charts of older versions, the chart changed last first. The first report of a project uses them. |
-| `document_get` | `{ "projectId", "kind": "report" \| "model" }` | The JSON document of the project, or `null` if the project has none. The frontend owns the format (`features/report/doc.ts` and `features/model/doc.ts`). |
+| `document_get` | `{ "projectId", "kind": "report" \| "model" \| "notebook" \| "notebook_outputs" }` | The JSON document of the project, or `null` if the project has none. The frontend owns the format (`doc.ts` in `features/report`, `features/model` and `features/notebook`). |
 | `document_save` | `{ "projectId", "kind", "body": object }` | `null`. Replaces the document. A body that is not a JSON object, or that is larger than 20 MB, gives `VALIDATION_FAILED`. |
 | `chart_export_png` | `{ "path", "bytes": number[] }` | `null`. Writes the PNG image of a chart. `path` must be a full path that ends with `.png`, and `bytes` must start with the PNG signature, or the command gives `VALIDATION_FAILED`. An existing file is replaced only when the write succeeds. |
 | `report_save` | `{ "path", "html" }` | `null`. Writes the report as one HTML file, in the folder that the user selected. `path` must be a full path that ends with `.html`. `html` must start with `<!DOCTYPE html>` and have a maximum of 50 MB, or the command gives `VALIDATION_FAILED`. |
@@ -77,6 +77,13 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
 | `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
 | `model_predict` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[] }` | `Job` with the operation `model.predict`. The job adds the columns of the model and saves the result as the new current version: `prediction` (and `prediction_confidence` for a class), `segment`, or `unusual` and `unusual_score`. On success, `result_ref` is the id of the new version. A dataset without the model features fails the job with `VALIDATION_FAILED`. |
+| `notebook_run` | `{ "projectId", "cell": Cell, "onOutput": Channel }` | `{ "ok", "milliseconds", "variables", "saved" }`. Runs a cell after the cells that wait. The channel gets each `CellOutput` while the cell runs, and `null` after the last one. An error of the code is an output, and `ok` is `false`. If the process stops, the command gives `WORKER_UNAVAILABLE` and the next cell starts a new process. |
+| `notebook_state` | `{ "projectId" }` | `{ "started", "running", "variables", "folder" }`. `folder` is the working folder of the code. |
+| `notebook_interrupt` | `{ "projectId" }` | `null`. Stops the cell that runs. The variables stay. |
+| `notebook_stop` | `{ "projectId" }` | `null`. Stops the process. The variables are lost. |
+| `notebook_packages` | none | `string[]`: the packages that the user installed, with their versions. |
+| `notebook_install` | `{ "package" }` | `null`. Installs one package of PyPI for the notebooks. `package` is a name with an optional version. Another text, or a package that does not fit, gives `VALIDATION_FAILED`. |
+| `notebook_save_file` | `{ "path", "text" }` | `null`. Writes a notebook. `path` must be a full path that ends with `.ipynb` or `.py`. A maximum of 50 MB. A `.ipynb` file must be JSON. |
 | `model_predict_one` | `{ "modelId", "values": { [feature]: string } }` | `StatResult` for one row. `conclusion` is the prediction, the segment or `Unusual`. `metrics` has the chance of each class or the usual error. An empty text is a blank. A text that is not valid for its feature gives `VALIDATION_FAILED`. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
@@ -306,3 +313,21 @@ At start, the app marks the jobs of the previous run that did not finish as `fai
 `PROJECT_NOT_FOUND`, `DATASET_NOT_FOUND`, `INVALID_FILE_FORMAT`, `FILE_ACCESS_DENIED`, `IMPORT_FAILED`, `SCHEMA_INVALID`, `STORAGE_ERROR`, `JOB_NOT_FOUND`, `JOB_CANCELLED`, `VALIDATION_FAILED`, `INTERNAL_ERROR`, `WORKER_UNAVAILABLE`, `AI_PROVIDER_ERROR`, `SOURCE_UNAVAILABLE`.
 
 `VALIDATION_FAILED` means that the user input is not valid. The message tells the user what to correct.
+
+## Notebook cells
+
+A `Cell` of `notebook_run` has one of these forms:
+
+- `{ "kind": "python", "code" }`: a maximum of 200 000 characters.
+- `{ "kind": "sql", "datasetId", "steps", "variable" }`: runs the recipe, and its rows become the variable.
+- `{ "kind": "save", "variable", "name" }`: saves a DataFrame as a table.
+
+A `CellOutput` has one of these forms:
+
+- `{ "type": "text", "stream": "stdout" | "stderr", "text" }`. A cell writes a maximum of 100 000 characters.
+- `{ "type": "table", "columns", "rows", "total_rows", "total_columns" }`: the first 200 rows and 100 columns.
+- `{ "type": "image", "data" }`: a PNG image in Base64. A maximum of 20 images and 8 MB for each image.
+- `{ "type": "error", "name", "message", "line", "trace" }`. `line` is the line of the cell, or `null`.
+
+`variables` has `{ "name", "kind", "detail", "table", "columns" }`. `table` is `true` if the user can save it.
+`saved` has `{ "name", "path" }` for each table that the code saved. The frontend imports the file, or refreshes the table that has this file as its source.

@@ -22,6 +22,15 @@ The response has `status` `completed` with a `result`, or `failed` with an `erro
 The request has the connection with its password. The password comes only through stdin.
 `databases.read` writes a Parquet file at `output_path`. With `sync`, it reads only the new rows and joins them with the file in `input.dataset_path`.
 
+## Notebook
+
+`notebook.py` is another process (ADR-023). The app starts one for each project: `python -I notebook.py <folder> <packages>`.
+It keeps the variables between two requests. Each line has the `id` of its request.
+
+- The requests have the `operation` `run`, `load`, `save` or `interrupt`. `tables` has the Parquet file of each table.
+- The process writes one line for each `output`. The last line of a request has `done`.
+- `notebook_figures.py` is the backend of matplotlib. It makes an image from each figure.
+
 ## Environment
 
 The app runs `uv sync --frozen` with `UV_PROJECT_ENVIRONMENT` in the app data folder.

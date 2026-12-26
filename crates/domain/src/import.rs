@@ -63,7 +63,7 @@ impl Default for CsvOptions {
 }
 
 /// A column name and its detected type, for example `Int64` or `String`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ColumnInfo {
     pub name: String,
     pub data_type: String,
