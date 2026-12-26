@@ -695,11 +695,11 @@ mod tests {
         .unwrap();
         let project_id = project["id"].as_str().unwrap();
 
-        let json_file = app.data.path().join("a.json");
+        let unknown = app.data.path().join("a.doc");
         let err = invoke(
             &app,
             "import_preview",
-            json!({ "path": json_file, "options": options() }),
+            json!({ "path": unknown, "options": options() }),
         )
         .unwrap_err();
         assert_eq!(err["code"], "INVALID_FILE_FORMAT");
@@ -1297,7 +1297,7 @@ mod tests {
     fn a_plugin_adds_a_file_type() {
         let app = app();
         let project_id = create_project(&app);
-        let data = app.data.path().join("notes.txt");
+        let data = app.data.path().join("notes.words");
         fs::write(&data, "word,count\nhello,3\n").unwrap();
         let preview = |app: &TestApp| {
             invoke(
@@ -1310,7 +1310,7 @@ mod tests {
 
         // A plugin in the text format of WebAssembly. It returns the file as it is.
         let manifest =
-            r#"{"abi":1,"id":"text","name":"Text","version":"1.0.0","extensions":["txt"]}"#;
+            r#"{"abi":1,"id":"text","name":"Text","version":"1.0.0","extensions":["words"]}"#;
         let plugin = app.data.path().join("text.wasm");
         fs::write(
             &plugin,
@@ -1326,7 +1326,7 @@ mod tests {
         )
         .unwrap();
         let installed = invoke(&app, "plugin_install", json!({ "path": plugin })).unwrap();
-        assert_eq!(installed["extensions"], json!(["txt"]));
+        assert_eq!(installed["extensions"], json!(["words"]));
         let list = invoke(&app, "plugin_list", json!({})).unwrap();
         assert_eq!(list, json!([installed]));
 
@@ -1472,17 +1472,19 @@ mod tests {
             .join("tmp");
         assert_eq!(fs::read_dir(tmp).unwrap().count(), 0, "no file stays");
 
-        // The table stays without its connection, and a refresh tells the reason.
+        // The table stays without its connection, and a refresh tells the reason. A project file of
+        // another computer has the same case, and a connection with the same name solves it.
         invoke(&app, "connection_delete", json!({ "connectionId": id })).unwrap();
-        let args = json!({ "datasetId": job["result_ref"] });
-        let refresh = finished(&app, &invoke(&app, "dataset_refresh", args).unwrap());
-        assert!(
-            refresh["message"]
-                .as_str()
-                .unwrap()
-                .contains("connection of this table"),
-            "{refresh}"
-        );
+        let refresh = || {
+            let args = json!({ "datasetId": job["result_ref"] });
+            finished(&app, &invoke(&app, "dataset_refresh", args).unwrap())
+        };
+        let missing = "Make one connection with the name \"Shop\"";
+        assert!(refresh()["message"].as_str().unwrap().contains(missing));
+        save("test-1").unwrap();
+        assert_eq!(refresh()["status"], "completed");
+        save("test-1").unwrap();
+        assert!(refresh()["message"].as_str().unwrap().contains(missing));
         assert_eq!(get()["row_count"], 3);
     }
 

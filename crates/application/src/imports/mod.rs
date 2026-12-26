@@ -270,7 +270,7 @@ where
                 output: &file,
             };
             let connection = tokio::select! {
-                name = remote.fetch(request.connection_id, read) => name?,
+                name = remote.fetch(request.connection_id, None, read) => name?,
                 () = job.cancelled() => return Err(cancelled_error()),
             };
             let source = DataSource {
@@ -318,7 +318,7 @@ where
                 previous: None,
                 output: &file,
             };
-            remote.fetch(connection_id, read).await?;
+            remote.fetch(connection_id, None, read).await?;
             self.reader
                 .preview(&file, &ReadOptions::Parquet, PREVIEW_ROWS)
                 .await

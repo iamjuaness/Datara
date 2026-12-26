@@ -10,10 +10,12 @@ use datara_shared::ids::ConnectionId;
 
 /// Reads a query of a saved connection into a file. The import and the refresh use it.
 pub trait RemoteSource: Send + Sync {
-    /// Returns the name of the connection.
+    /// Returns the name of the connection. A project of another computer has an id that this computer
+    /// does not know. Then the only connection with this `name` reads the query.
     fn fetch(
         &self,
         id: ConnectionId,
+        name: Option<&str>,
         read: RemoteRead<'_>,
     ) -> impl Future<Output = Result<String, DomainError>> + Send;
 }
@@ -62,7 +64,7 @@ where
         password: Option<String>,
     ) -> Result<Connection, DomainError> {
         let saved = match id {
-            Some(id) => Some(self.connection(id).await?),
+            Some(id) => Some(self.connection(id, None).await?),
             None => None,
         };
         let connection = Connection::new(
@@ -126,20 +128,33 @@ where
     ///
     /// `VALIDATION_FAILED` with the message of the server, `WORKER_UNAVAILABLE` or `STORAGE_ERROR`.
     pub async fn tables(&self, id: ConnectionId) -> Result<Vec<RemoteTable>, DomainError> {
-        let connection = self.connection(id).await?;
+        let connection = self.connection(id, None).await?;
         let password = self.passwords.get(id)?;
         self.reader
             .tables(&connection.server, password.as_deref())
             .await
     }
 
-    async fn connection(&self, id: ConnectionId) -> Result<Connection, DomainError> {
-        self.connections.get(id).await?.ok_or_else(|| {
-            DomainError::new(
-                ErrorCode::ValidationFailed,
-                "The connection of this table is not there. Import the table again.",
-            )
-        })
+    async fn connection(
+        &self,
+        id: ConnectionId,
+        name: Option<&str>,
+    ) -> Result<Connection, DomainError> {
+        if let Some(connection) = self.connections.get(id).await? {
+            return Ok(connection);
+        }
+        let Some(name) = name else {
+            return Err(invalid("The connection is not there."));
+        };
+        let mut same = self.connections.list().await?;
+        same.retain(|c| c.name == name);
+        // With two connections of this name, Datara does not guess the server.
+        match same.pop() {
+            Some(connection) if same.is_empty() => Ok(connection),
+            _ => Err(invalid(&format!(
+                "The connection of this table is not there. Make one connection with the name \"{name}\", then refresh again."
+            ))),
+        }
     }
 }
 
@@ -149,15 +164,24 @@ where
     K: PasswordStore,
     W: DatabaseReader,
 {
-    async fn fetch(&self, id: ConnectionId, read: RemoteRead<'_>) -> Result<String, DomainError> {
+    async fn fetch(
+        &self,
+        id: ConnectionId,
+        name: Option<&str>,
+        read: RemoteRead<'_>,
+    ) -> Result<String, DomainError> {
         check_query(read.query)?;
-        let connection = self.connection(id).await?;
-        let password = self.passwords.get(id)?;
+        let connection = self.connection(id, name).await?;
+        let password = self.passwords.get(connection.id)?;
         self.reader
             .read(&connection.server, password.as_deref(), read)
             .await?;
         Ok(connection.name)
     }
+}
+
+fn invalid(message: &str) -> DomainError {
+    DomainError::new(ErrorCode::ValidationFailed, message)
 }
 
 #[cfg(test)]
