@@ -3,7 +3,10 @@ import { z } from "zod";
 import { newId } from "../report/doc";
 import { pythonText, sourceOf, type Cell, type Notebook, type Output, type Run } from "./doc";
 
-/** The code that `table`, `save` and the SQL cells need out of Datara. */
+/**
+ * The code that `table`, `save` and the SQL cells need out of Datara.
+ * shortcut: a query must name its tables. The name `data` works only in Datara.
+ */
 function setup(notebook: Notebook, tables: string[]): string {
   const hasSql = notebook.cells.some((c) => c.kind === "sql");
   const lines = [
@@ -12,12 +15,14 @@ function setup(notebook: Notebook, tables: string[]): string {
     "",
     ...(hasSql ? ["import duckdb  # pip install duckdb"] : []),
     "import pandas as pd",
+    "import pyarrow.parquet as pq",
     "",
     "",
     "def table(name):",
-    '    for read, end in ((pd.read_parquet, "parquet"), (pd.read_csv, "csv")):',
-    '        if Path(f"{name}.{end}").exists():',
-    '            return read(f"{name}.{end}")',
+    '    if Path(f"{name}.parquet").exists():',
+    '        return pq.read_table(f"{name}.parquet").to_pandas(date_as_object=False)',
+    '    if Path(f"{name}.csv").exists():',
+    '        return pd.read_csv(f"{name}.csv")',
     '    raise FileNotFoundError(f"Export the table {name} from Datara to {Path.cwd()} as a Parquet file.")',
     "",
     "",

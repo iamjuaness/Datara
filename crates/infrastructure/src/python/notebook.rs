@@ -214,7 +214,7 @@ impl NotebookEngine for PythonNotebooks {
         }
         let status = kernel.child.lock().await.try_wait().ok().flatten();
         tracing::warn!(?status, "the process of a notebook stopped");
-        Err(DomainError::new(ErrorCode::InternalError, STOPPED))
+        Err(unavailable(STOPPED))
     }
 
     async fn interrupt(&self, project_id: ProjectId) {
@@ -333,7 +333,10 @@ mod tests {
 
         // A process that ends gives a clear error, and the next cell has a new process.
         let error = run(code("import os\nos._exit(3)")).await.unwrap_err();
-        assert_eq!(error.message(), STOPPED);
+        assert_eq!(
+            (error.code(), error.message()),
+            (ErrorCode::WorkerUnavailable, STOPPED)
+        );
         assert!(!run(code("a")).await.unwrap().ok);
 
         // A process with a cell that never ends stops too.
