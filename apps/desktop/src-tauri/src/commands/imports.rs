@@ -29,7 +29,7 @@ pub type Refresh = datara_application::refresh::RefreshService<
     SqliteDatasetRepository,
     LocalStorageProvider,
     PolarsTabularReader,
-    datara_infrastructure::polars::PolarsDatasetReader,
+    datara_infrastructure::polars::PolarsDatasetReader::default(),
 >;
 
 /// The import options from the import dialog. The file extension selects the format.
@@ -232,7 +232,7 @@ mod tests {
         Datasets::new(
             SqliteDatasetRepository::new(pool.clone()),
             storage.clone(),
-            datara_infrastructure::polars::PolarsDatasetReader,
+            datara_infrastructure::polars::PolarsDatasetReader::default(),
         )
     }
 
@@ -271,7 +271,7 @@ mod tests {
             .manage(Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
-                datara_infrastructure::polars::PolarsDatasetReader,
+                datara_infrastructure::polars::PolarsDatasetReader::default(),
             ))
             .manage(Statistics::new(
                 datasets_service(&pool, &storage),

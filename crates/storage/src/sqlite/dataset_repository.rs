@@ -2,6 +2,7 @@
 
 use std::str::FromStr;
 
+use datara_domain::dataset::profile::PROFILE_VERSION;
 use datara_domain::dataset::{
     DataSource, Dataset, DatasetDetail, DatasetProfile, DatasetRepository, DatasetVersion,
     SourceType,
@@ -205,8 +206,10 @@ impl DatasetRepository for SqliteDatasetRepository {
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|e| storage_error(&e))?;
-        // A profile from an older format does not parse: return none, so a new job makes it again.
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+        // An older profile does not have all facts: return none, so a new job makes it again.
+        Ok(text
+            .and_then(|text| serde_json::from_str::<DatasetProfile>(&text).ok())
+            .filter(|profile| profile.version == PROFILE_VERSION))
     }
 
     async fn save_profile(
@@ -599,6 +602,7 @@ pub(crate) mod tests {
         assert_eq!(f.datasets.profile(version.id).await.unwrap(), None);
 
         let mut profile = DatasetProfile {
+            version: PROFILE_VERSION,
             row_count: 42,
             duplicate_rows: 0,
             correlations: vec![],

@@ -79,7 +79,7 @@ pub fn run() {
             let datasets = Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
-                PolarsDatasetReader,
+                PolarsDatasetReader::default(),
             );
             app.manage(commands::imports::Refresh::new(imports, datasets.clone()));
             // The worker files are read-only resources. The environment goes to the data folder.

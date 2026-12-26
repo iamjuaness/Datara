@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::profile::{ColumnProfile, DatasetProfile, TextHint};
+use super::profile::{ColumnProfile, DatasetProfile, SplitHint, TextHint, ValueCount};
 
 /// The share of null values from which a null issue has medium severity.
 const MEDIUM_NULLS: f64 = 0.05;
@@ -32,6 +32,12 @@ pub enum IssueKind {
     TextDate,
     /// The text values are numbers.
     TextNumber,
+    /// Some text values mean a blank, for example `N/A`.
+    Placeholders,
+    /// Some text values are probably spelling mistakes of a more frequent value.
+    Typos,
+    /// The text values hold more than one fact in each row.
+    Split,
 }
 
 /// How much an issue can change an analysis. The order is from low to high.
@@ -97,29 +103,52 @@ fn column_issues(column: &ColumnProfile, rows: u64, found: &mut Vec<QualityIssue
         message,
         hint: None,
     };
+    text_issues(column, &issue, found);
     if let Some(hint) = &column.hint {
+        let mut severity = Severity::High;
         let (kind, message) = match hint {
             TextHint::Date { other: None, .. } => (
                 IssueKind::TextDate,
-                "The text values are dates. Change them to a date column.",
+                "The text values are dates. Change them to a date column.".to_owned(),
             ),
             TextHint::Date { .. } => (
                 IssueKind::TextDate,
-                "The text values are dates. Select the order of the day and the month.",
+                "The text values are dates. Select the order of the day and the month.".to_owned(),
             ),
-            TextHint::Number { .. } => (
+            TextHint::Number {
+                misfits: 0, unit, ..
+            } => (
                 IssueKind::TextNumber,
-                "The text values are numbers. Change them to a number column.",
+                match unit {
+                    Some(unit) => format!(
+                        "The text values are numbers with the unit {unit}. Change them to a number column."
+                    ),
+                    None => {
+                        "The text values are numbers. Change them to a number column.".to_owned()
+                    }
+                },
             ),
+            TextHint::Number {
+                misfits, examples, ..
+            } => {
+                severity = Severity::Medium;
+                (
+                    IssueKind::TextNumber,
+                    format!(
+                        "Almost all values are numbers. {misfits} {} not, for example {}.",
+                        if *misfits == 1 {
+                            "value is"
+                        } else {
+                            "values are"
+                        },
+                        list(examples.iter())
+                    ),
+                )
+            }
         };
         found.push(QualityIssue {
             hint: Some(hint.clone()),
-            ..issue(
-                kind,
-                Severity::High,
-                rows - column.null_count,
-                message.to_owned(),
-            )
+            ..issue(kind, severity, rows - column.null_count, message)
         });
     }
     if column.null_count > 0 {
@@ -228,6 +257,115 @@ fn column_issues(column: &ColumnProfile, rows: u64, found: &mut Vec<QualityIssue
     }
 }
 
+/// The issues of the meaning of the texts: blanks, spelling mistakes and more than one fact.
+fn text_issues(
+    column: &ColumnProfile,
+    issue: &impl Fn(IssueKind, Severity, u64, String) -> QualityIssue,
+    found: &mut Vec<QualityIssue>,
+) {
+    if !column.placeholders.is_empty() {
+        let count = column.placeholders.iter().map(|p| p.count).sum();
+        let sure = column.hint.is_some() || column.placeholders.iter().any(is_sure);
+        let values = list(column.placeholders.iter().map(|p| &p.value));
+        found.push(issue(
+            IssueKind::Placeholders,
+            if sure { Severity::High } else { Severity::Low },
+            count,
+            format!(
+                "{count} {} text for a blank: {values}.",
+                if count == 1 {
+                    "value is a"
+                } else {
+                    "values are"
+                }
+            ),
+        ));
+    }
+    if !column.typos.is_empty() {
+        let pairs: Vec<String> = column
+            .typos
+            .iter()
+            .map(|t| format!("{} → {}", t.from, t.to))
+            .collect();
+        found.push(issue(
+            IssueKind::Typos,
+            Severity::Medium,
+            column.typos.iter().map(|t| t.count).sum(),
+            format!("Possible spelling mistakes: {}.", list(pairs.iter())),
+        ));
+    }
+    let (message, count) = match &column.split {
+        // An e-mail address is one fact for most analyses. The form of the step still knows its parts.
+        Some(SplitHint::Columns { separator, .. }) if separator == "@" => return,
+        Some(SplitHint::Columns {
+            names,
+            example,
+            example_parts,
+            mode,
+            ..
+        }) => (
+            format!(
+                "{} \"{example}\" can be {}.",
+                if mode.is_name() {
+                    "The values are full names."
+                } else {
+                    "Each value has the same parts."
+                },
+                names
+                    .iter()
+                    .zip(example_parts)
+                    .map(|(name, part)| format!("{name}: {part}"))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            ),
+            column.distinct_count,
+        ),
+        Some(SplitHint::Rows { separator, example }) => (
+            format!(
+                "Each value is a list with the separator \"{separator}\", for example \"{example}\". A chart cannot count its parts."
+            ),
+            column.distinct_count,
+        ),
+        None => return,
+    };
+    found.push(issue(IssueKind::Split, Severity::Low, count, message));
+}
+
+/// Tells if a text always means a blank. The engine finds the texts, and one rule here tells the
+/// ones that can also be a category.
+fn is_sure(placeholder: &ValueCount) -> bool {
+    !matches!(
+        placeholder.value.trim().to_lowercase().as_str(),
+        "na" | "nd"
+            | "none"
+            | "unknown"
+            | "desconocido"
+            | "no aplica"
+            | "not applicable"
+            | "ninguno"
+    )
+}
+
+/// The first texts of a list in one line.
+fn list<'a>(texts: impl ExactSizeIterator<Item = &'a String>) -> String {
+    let more = texts.len().saturating_sub(3);
+    let mut line = texts
+        .take(3)
+        .map(|t| {
+            if t.trim().is_empty() {
+                "(empty text)".to_owned()
+            } else {
+                t.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if more > 0 {
+        line.push_str(&format!(" and {more} more"));
+    }
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,11 +386,15 @@ mod tests {
             top_values: vec![],
             histogram: vec![],
             hint: None,
+            placeholders: vec![],
+            typos: vec![],
+            split: None,
         }
     }
 
     fn profile(duplicate_rows: u64, columns: Vec<ColumnProfile>) -> DatasetProfile {
         DatasetProfile {
+            version: 0,
             row_count: 100,
             duplicate_rows,
             correlations: vec![],
@@ -327,5 +469,90 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].severity, Severity::High);
         assert_eq!(found[0].message, "All values are blank.");
+    }
+
+    #[test]
+    fn the_meaning_of_the_texts_makes_issues() {
+        use crate::dataset::profile::Typo;
+        use crate::dataset::transform::SplitMode;
+        let value = |value: &str, count| ValueCount {
+            value: value.into(),
+            count,
+        };
+        let split = |separator: &str| {
+            Some(SplitHint::Columns {
+                separator: separator.into(),
+                mode: SplitMode::TwoSurnames,
+                names: vec!["Nombre".into(), "Apellido".into()],
+                example: "Ana López".into(),
+                example_parts: vec!["Ana".into(), "López".into()],
+            })
+        };
+        let found = issues(&profile(
+            0,
+            vec![
+                ColumnProfile {
+                    placeholders: vec![value("N/A", 3), value("", 1)],
+                    hint: Some(TextHint::Number {
+                        decimal_comma: false,
+                        unit: None,
+                        misfits: 2,
+                        examples: vec!["12O".into(), "x".into()],
+                    }),
+                    ..column("age")
+                },
+                ColumnProfile {
+                    placeholders: vec![value("None", 9)],
+                    typos: vec![Typo {
+                        from: "Calli".into(),
+                        to: "Cali".into(),
+                        count: 2,
+                    }],
+                    ..column("city")
+                },
+                ColumnProfile {
+                    split: split(""),
+                    ..column("Nombre")
+                },
+                ColumnProfile {
+                    split: split("@"),
+                    ..column("email")
+                },
+            ],
+        ));
+        let lines: Vec<_> = found
+            .iter()
+            .map(|i| (i.kind, i.severity, i.message.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (
+                    IssueKind::Placeholders,
+                    Severity::High,
+                    "4 values are text for a blank: N/A, (empty text)."
+                ),
+                (
+                    IssueKind::TextNumber,
+                    Severity::Medium,
+                    "Almost all values are numbers. 2 values are not, for example 12O, x."
+                ),
+                (
+                    IssueKind::Typos,
+                    Severity::Medium,
+                    "Possible spelling mistakes: Calli → Cali."
+                ),
+                (
+                    IssueKind::Placeholders,
+                    Severity::Low,
+                    "9 values are text for a blank: None."
+                ),
+                (
+                    IssueKind::Split,
+                    Severity::Low,
+                    "The values are full names. \"Ana López\" can be Nombre: Ana · Apellido: López."
+                ),
+            ]
+        );
     }
 }

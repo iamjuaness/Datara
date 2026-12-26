@@ -2,6 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::transform::SplitMode;
+
+/// Changes when a profile gets new facts.
+pub const PROFILE_VERSION: u32 = 2;
+
 /// The maximum number of columns in a profile. Wider datasets get a profile of their first columns.
 pub const MAX_PROFILE_COLUMNS: usize = 200;
 
@@ -10,6 +15,9 @@ pub const TOP_VALUES: usize = 10;
 
 /// A text column with more different values than this is not a list of categories.
 pub const MAX_CATEGORIES: u64 = 1_000;
+
+/// The maximum number of spelling mistakes in a column profile.
+pub const MAX_TYPOS: usize = 50;
 
 /// The number of bins in the histogram of a numeric column.
 pub const HISTOGRAM_BINS: usize = 20;
@@ -20,6 +28,9 @@ pub const MAX_CORRELATION_COLUMNS: usize = 20;
 /// The statistics of one dataset version. A version does not change, so its profile stays valid.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DatasetProfile {
+    /// [`PROFILE_VERSION`] of the Datara that made the profile. Datara makes an older one again.
+    #[serde(default)]
+    pub version: u32,
     pub row_count: u64,
     /// The number of rows that are equal to an earlier row in all columns.
     pub duplicate_rows: u64,
@@ -73,6 +84,13 @@ pub struct ColumnProfile {
     /// profile of an older version of Datara.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<TextHint>,
+    /// The texts of the column that mean a blank, for example `N/A`, with their number of rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placeholders: Vec<ValueCount>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub typos: Vec<Typo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<SplitHint>,
 }
 
 /// How to read the text values of a column that holds dates or numbers.
@@ -86,8 +104,47 @@ pub enum TextHint {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         other: Option<String>,
     },
-    /// Numbers with currency symbols, separators or a percent sign.
-    Number { decimal_comma: bool },
+    /// Numbers with currency symbols, separators, a percent sign or a unit.
+    Number {
+        decimal_comma: bool,
+        /// The unit after each number, for example `kg`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
+        /// The number of values that are not numbers.
+        #[serde(default)]
+        misfits: u64,
+        /// Some of the values that are not numbers.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        examples: Vec<String>,
+    },
+}
+
+/// How to divide the values of a text column that holds more than one fact.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SplitHint {
+    /// The text has the same parts in almost all rows, for example `Cali - Valle`, or it is the
+    /// name of a person.
+    Columns {
+        separator: String,
+        mode: SplitMode,
+        /// The names of the new columns.
+        names: Vec<String>,
+        /// A text of the column and its parts.
+        example: String,
+        example_parts: Vec<String>,
+    },
+    /// The text is a list with a different length in each row, for example `Action, Comedy`.
+    Rows { separator: String, example: String },
+}
+
+/// A text that is probably a spelling mistake of a more frequent text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Typo {
+    pub from: String,
+    pub to: String,
+    /// The number of rows with the mistake.
+    pub count: u64,
 }
 
 /// The statistics of the finite values of a numeric column. A field is `None` if there are no finite values.

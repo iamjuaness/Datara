@@ -35,6 +35,10 @@ pub enum Step {
         /// `true` reads `1.234,5` as 1234.5.
         #[serde(default)]
         decimal_comma: bool,
+        /// The unit after each number, for example `kg`. The step removes it. A value with another
+        /// unit becomes null, because it is not the same quantity.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<String>,
     },
     /// Keeps the rows that meet the condition. A null cell does not meet a comparison.
     Filter {
@@ -125,13 +129,26 @@ pub enum Step {
     /// Removes the rows with a finite value outside the IQR fences of a number column:
     /// below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Rows with null, NaN or infinity stay.
     RemoveOutliers { column: String },
-    /// Splits the text values of a column at a separator into the new columns `<column>_1`,
-    /// `<column>_2` and so on. The last column holds the rest of the text. The column stays.
+    /// Splits the text values of a column into new columns, without the white space around each part.
     Split {
         column: String,
+        /// The text between two parts. A space is one or more spaces. The modes for the names of
+        /// persons do not use it.
+        #[serde(default)]
         separator: String,
         parts: u32,
+        #[serde(default, skip_serializing_if = "SplitMode::is_first")]
+        mode: SplitMode,
+        /// The names of the new columns. With no names, they are `<column>_1`, `<column>_2` and so on.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        names: Vec<String>,
+        /// Removes the column after the split. The new columns take its position.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
     },
+    /// Makes one row for each part of a text, for example for `Action, Comedy`. The other cells
+    /// of the row repeat, so a sum of another column counts them more than one time.
+    SplitRows { column: String, separator: String },
     /// Turns columns into rows: one row for each cell of `columns`, with the column name in `name`
     /// and the cell in `value`. The other columns repeat.
     Unpivot {
@@ -159,6 +176,14 @@ pub enum Step {
     /// Gives one spelling to the text values that differ only in case, accents and white space.
     /// The most frequent spelling stays.
     Unify { column: String },
+    /// Makes the cells with one of these texts null, for example `N/A` or `?`. Case and the white
+    /// space around the text are ignored.
+    BlankValues { column: String, values: Vec<String> },
+    /// Changes some texts of a column to other texts, for example the spelling mistakes of a city.
+    MapValues {
+        column: String,
+        pairs: Vec<ValuePair>,
+    },
     /// Removes the rows with a word for a total at the start of the text, for example `Total` or
     /// `Subtotal North`. A sum counts the values of these rows two times.
     RemoveTotals { column: String },
@@ -177,6 +202,59 @@ pub const MAX_SQL_CHARS: usize = 20_000;
 
 /// The maximum number of columns that a split step makes.
 pub const MAX_SPLIT_PARTS: u32 = 20;
+
+/// The names of a split into title, given names and surnames have this number of columns or fewer.
+pub const MAX_NAME_PARTS: u32 = 3;
+
+/// The maximum number of texts in a step that changes or removes some values.
+pub const MAX_MAPPED_VALUES: usize = 1_000;
+
+/// How a split step finds the parts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitMode {
+    /// From the start. The last column holds the rest of the text.
+    #[default]
+    First,
+    /// From the end. The first column holds the rest of the text.
+    Last,
+    /// The name of a person with one surname: `Mary Ann Smith` has the surname `Smith`. Two parts
+    /// are the given names and the surname. Three parts start with the title, for example `Dr.`.
+    OneSurname,
+    /// The name of a person with two surnames, as in Spanish: `Ana López Pérez` has the surnames
+    /// `López Pérez`. A name with two words has one surname.
+    TwoSurnames,
+}
+
+impl SplitMode {
+    #[must_use]
+    pub const fn is_first(&self) -> bool {
+        matches!(self, Self::First)
+    }
+
+    /// Tells if the text is the name of a person.
+    #[must_use]
+    pub const fn is_name(self) -> bool {
+        matches!(self, Self::OneSurname | Self::TwoSurnames)
+    }
+}
+
+/// A text and the text that replaces it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValuePair {
+    pub from: String,
+    pub to: String,
+}
+
+/// The names of the columns that a split step makes.
+#[must_use]
+pub fn split_names(column: &str, parts: u32, names: &[String]) -> Vec<String> {
+    if names.is_empty() {
+        (1..=parts).map(|n| format!("{column}_{n}")).collect()
+    } else {
+        names.iter().map(|n| n.trim().to_owned()).collect()
+    }
+}
 
 /// The maximum number of positions in a step that removes rows.
 pub const MAX_REMOVED_ROWS: usize = 10_000;
@@ -417,12 +495,55 @@ pub fn validate(steps: &[Step]) -> Result<(), DomainError> {
                     "Step {number}: enter a date format, for example %d/%m/%Y."
                 )));
             }
-            Step::Split { separator, .. } if separator.is_empty() => {
+            Step::Split {
+                separator,
+                parts,
+                mode,
+                names,
+                ..
+            } => {
+                if separator.is_empty() && !mode.is_name() {
+                    return Err(invalid(format!("Step {number}: enter a separator.")));
+                }
+                let most = if mode.is_name() {
+                    MAX_NAME_PARTS
+                } else {
+                    MAX_SPLIT_PARTS
+                };
+                if !(2..=most).contains(parts) {
+                    return Err(invalid(format!(
+                        "Step {number}: this split makes from 2 to {most} columns."
+                    )));
+                }
+                let blank = names.iter().any(|n| n.trim().is_empty());
+                if !names.is_empty() && (names.len() != *parts as usize || blank) {
+                    return Err(invalid(format!(
+                        "Step {number}: enter a name for each new column."
+                    )));
+                }
+            }
+            Step::SplitRows { separator, .. } if separator.is_empty() => {
                 return Err(invalid(format!("Step {number}: enter a separator.")));
             }
-            Step::Split { parts, .. } if !(2..=MAX_SPLIT_PARTS).contains(parts) => {
+            Step::ParseNumber {
+                unit: Some(unit), ..
+            } if unit.trim().is_empty() || unit.contains(|c: char| c.is_ascii_digit()) => {
                 return Err(invalid(format!(
-                    "Step {number}: a split makes from 2 to {MAX_SPLIT_PARTS} columns."
+                    "Step {number}: the unit is a text without digits."
+                )));
+            }
+            Step::BlankValues { values, .. }
+                if values.is_empty() || values.len() > MAX_MAPPED_VALUES =>
+            {
+                return Err(invalid(format!(
+                    "Step {number}: enter from 1 to {MAX_MAPPED_VALUES} values."
+                )));
+            }
+            Step::MapValues { pairs, .. }
+                if pairs.is_empty() || pairs.len() > MAX_MAPPED_VALUES =>
+            {
+                return Err(invalid(format!(
+                    "Step {number}: enter from 1 to {MAX_MAPPED_VALUES} values."
                 )));
             }
             Step::AddIndex { name } if name.trim().is_empty() => {
@@ -684,5 +805,57 @@ mod tests {
         assert!(validate(&[Step::SkipRows { first: 0, last: 0 }]).is_err());
         let many = vec![Step::Dedupe { columns: vec![] }; MAX_STEPS + 1];
         assert!(validate(&many).is_err());
+    }
+
+    #[test]
+    fn a_split_checks_its_mode_and_its_names() {
+        let old: Step = serde_json::from_str(
+            r#"{"op": "split", "column": "code", "separator": "-", "parts": 2}"#,
+        )
+        .unwrap();
+        assert!(validate(std::slice::from_ref(&old)).is_ok());
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"op":"split","column":"code","separator":"-","parts":2}"#,
+            "a recipe of an older version keeps its text"
+        );
+        let split = |separator: &str, parts, mode, names: &[&str]| {
+            validate(&[Step::Split {
+                column: "name".into(),
+                separator: separator.into(),
+                parts,
+                mode,
+                names: names.iter().map(|n| (*n).to_owned()).collect(),
+                remove: false,
+            }])
+        };
+        assert!(split("", 2, SplitMode::TwoSurnames, &["Name", "Surname"]).is_ok());
+        assert!(split("", 2, SplitMode::First, &[]).is_err());
+        assert!(split("", 4, SplitMode::OneSurname, &[]).is_err());
+        assert!(split(",", 2, SplitMode::Last, &["Only one"]).is_err());
+        assert!(split(",", 2, SplitMode::Last, &["a", " "]).is_err());
+        assert_eq!(split_names("name", 2, &[]), ["name_1", "name_2"]);
+        assert_eq!(split_names("name", 1, &[" Name ".to_owned()]), ["Name"]);
+        for step in [
+            Step::SplitRows {
+                column: "a".into(),
+                separator: String::new(),
+            },
+            Step::BlankValues {
+                column: "a".into(),
+                values: vec![],
+            },
+            Step::MapValues {
+                column: "a".into(),
+                pairs: vec![],
+            },
+            Step::ParseNumber {
+                column: "a".into(),
+                decimal_comma: false,
+                unit: Some(" ".into()),
+            },
+        ] {
+            assert!(validate(&[step]).is_err());
+        }
     }
 }

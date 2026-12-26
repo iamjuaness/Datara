@@ -1149,7 +1149,7 @@ fn text_function(name: &str, texts: &[Expr], values: &[Expr], args: &[Node]) -> 
             if args.len() > 1 {
                 return Err("VALUE has a wrong number of arguments.".to_owned());
             }
-            super::detect::parse_number(text, false)
+            super::detect::parse_number(text, false, None)
         }
     })
 }
