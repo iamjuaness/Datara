@@ -427,8 +427,12 @@ def main() -> None:
         for line in requests:
             request = json.loads(line)
             if request.get("operation") == "interrupt":
-                # This function also wakes `time.sleep`. `_thread.interrupt_main` does not.
-                signal.raise_signal(signal.SIGINT)
+                # A signal also wakes `time.sleep`. `_thread.interrupt_main` does not. Out of Windows,
+                # only the thread that gets the signal wakes.
+                if hasattr(signal, "pthread_kill"):
+                    signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+                else:
+                    signal.raise_signal(signal.SIGINT)
             else:
                 waiting.put(request)
         # The app closed. A cell that never ends must not stay in the computer.
