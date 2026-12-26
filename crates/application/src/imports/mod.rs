@@ -40,6 +40,8 @@ pub struct ImportInput {
     pub sheet_name: Option<String>,
     /// CSV and Excel: the table to read. `None` reads the whole sheet or file.
     pub area: Option<Area>,
+    /// The web address of the file. A refresh reads the address again.
+    pub address: Option<String>,
 }
 
 /// An import request with checked options. [`ImportService::prepare`] makes it and
@@ -50,6 +52,7 @@ pub struct PreparedImport {
     path: PathBuf,
     source_type: SourceType,
     options: ReadOptions,
+    address: Option<String>,
 }
 
 impl PreparedImport {
@@ -100,21 +103,39 @@ where
         }
     }
 
-    /// Returns the sheet names of an XLSX or XLS workbook, or the tables of a SQLite database.
+    /// Returns the sheet names of an XLSX or XLS workbook, the tables of a SQLite database, or the
+    /// lists of a JSON file.
     ///
     /// # Errors
     ///
     /// `INVALID_FILE_FORMAT` for other files or a damaged workbook, `IMPORT_FAILED` if the read fails.
     pub async fn list_sheets(&self, path: &Path) -> Result<Vec<String>, DomainError> {
         match self.source_type(path).await? {
-            SourceType::LocalXlsx | SourceType::LocalXls | SourceType::LocalSqlite => {
-                self.reader.sheet_names(path).await
-            }
+            SourceType::LocalXlsx
+            | SourceType::LocalXls
+            | SourceType::LocalSqlite
+            | SourceType::LocalJson => self.reader.sheet_names(path).await,
+            SourceType::Plugin => Ok(Vec::new()),
             _ => Err(DomainError::new(
                 ErrorCode::InvalidFileFormat,
                 "Only Excel workbooks and SQLite databases have sheets.",
             )),
         }
+    }
+
+    /// Reads the file at a web address into the project, so the user can see it before the import.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED`, `PROJECT_NOT_FOUND` or `IMPORT_FAILED` with the cause.
+    pub async fn download(
+        &self,
+        project_id: ProjectId,
+        address: &str,
+    ) -> Result<PathBuf, DomainError> {
+        self.check_project(project_id).await?;
+        let folder = self.web_folder(project_id);
+        self.reader.download(address, &folder).await
     }
 
     /// Reads the first [`PREVIEW_ROWS`] rows of a sheet or of a text file as they are, and finds
@@ -162,8 +183,13 @@ where
         Ok(PreparedImport {
             project_id,
             path: path.to_owned(),
-            source_type,
+            source_type: if input.address.is_some() {
+                SourceType::Web
+            } else {
+                source_type
+            },
             options,
+            address: input.address.clone(),
         })
     }
 
@@ -188,7 +214,12 @@ where
             project_id: request.project_id,
             source_type: request.source_type,
             original_name: request.file_name(),
-            original_path: Some(request.path.display().to_string()),
+            original_path: Some(
+                request
+                    .address
+                    .clone()
+                    .unwrap_or_else(|| request.path.display().to_string()),
+            ),
             content_hash: None,
             imported_at: crate::now(),
             read_options: Some(request.options.clone()),
@@ -304,6 +335,14 @@ where
             .join(format!("{}-database.parquet", DatasetVersionId::new()))
     }
 
+    /// A new folder for a file from the web.
+    fn web_folder(&self, project_id: ProjectId) -> PathBuf {
+        self.storage
+            .project_root(project_id)
+            .join("tmp")
+            .join(format!("web-{}", DatasetVersionId::new()))
+    }
+
     async fn check_project(&self, project_id: ProjectId) -> Result<(), DomainError> {
         match self.projects.get(project_id).await? {
             Some(_) => Ok(()),
@@ -410,6 +449,16 @@ where
                 "Datara does not know how to read this source again. Import the file again.",
             ));
         };
+        if source.source_type == SourceType::Web {
+            let folder = self.web_folder(source.project_id);
+            let result = async {
+                let file = self.reader.download(path, &folder).await?;
+                self.reader.to_parquet(&file, options, target).await
+            }
+            .await;
+            let _ = self.storage.delete_directory(&folder);
+            return result.map(|_| ());
+        }
         let path = Path::new(path);
         if !path.is_file() {
             return Err(DomainError::new(
@@ -459,10 +508,13 @@ where
             SourceType::LocalSqlite => Ok(ReadOptions::Sqlite {
                 table: self.sheet(path, input).await?,
             }),
+            SourceType::LocalJson => Ok(ReadOptions::Json {
+                list: self.sheet(path, input).await?,
+            }),
             SourceType::Plugin => Ok(ReadOptions::Plugin {
                 id: self.plugin(path).await?.ok_or_else(unknown_format)?,
             }),
-            SourceType::Derived | SourceType::Database => Err(unknown_format()),
+            SourceType::Derived | SourceType::Database | SourceType::Web => Err(unknown_format()),
         }
     }
 
@@ -480,14 +532,15 @@ where
         })
     }
 
-    /// The type of a file from its extension. An installed plugin can add an extension.
+    /// The type of a file from its extension. An installed plugin can add an extension, and it goes
+    /// before the types of [`open_type`].
     async fn source_type(&self, path: &Path) -> Result<SourceType, DomainError> {
         if let Some(source_type) = built_in_type(path) {
             return Ok(source_type);
         }
         match self.plugin(path).await? {
             Some(_) => Ok(SourceType::Plugin),
-            None => Err(unknown_format()),
+            None => open_type(path).ok_or_else(unknown_format),
         }
     }
 
@@ -506,7 +559,7 @@ fn extension(path: &Path) -> String {
 fn unknown_format() -> DomainError {
     DomainError::new(
         ErrorCode::InvalidFileFormat,
-        "Select a CSV, TSV, XLSX, XLS, Parquet or SQLite file, or install a plugin for this file type.",
+        "Select a CSV, TSV, TXT, XLSX, XLS, JSON, Parquet or SQLite file, or install a plugin for this file type.",
     )
 }
 
@@ -519,6 +572,15 @@ fn built_in_type(path: &Path) -> Option<SourceType> {
         "xls" => Some(SourceType::LocalXls),
         "parquet" => Some(SourceType::LocalParquet),
         "sqlite" | "sqlite3" | "db" => Some(SourceType::LocalSqlite),
+        _ => None,
+    }
+}
+
+/// The type of a file that Datara reads when no plugin reads its extension.
+fn open_type(path: &Path) -> Option<SourceType> {
+    match extension(path).as_str() {
+        "txt" => Some(SourceType::LocalCsv),
+        "json" | "jsonl" | "ndjson" | "geojson" => Some(SourceType::LocalJson),
         _ => None,
     }
 }
@@ -611,11 +673,13 @@ mod tests {
             ("a.xls", Some(SourceType::LocalXls)),
             ("a.parquet", Some(SourceType::LocalParquet)),
             ("a.db", Some(SourceType::LocalSqlite)),
-            ("a.json", None),
+            ("a.txt", None),
             ("a", None),
         ] {
             assert_eq!(built_in_type(Path::new(name)), expected, "{name}");
         }
+        assert_eq!(open_type(Path::new("a.TXT")), Some(SourceType::LocalCsv));
+        assert_eq!(open_type(Path::new("a.json")), Some(SourceType::LocalJson));
         // Each built-in extension of the domain has a type, so a plugin cannot take it.
         for extension in datara_domain::plugin::BUILT_IN_EXTENSIONS {
             assert!(built_in_type(&Path::new("a").with_extension(extension)).is_some());

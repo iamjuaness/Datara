@@ -10,7 +10,7 @@ afterEach(() => {
 describe("App", () => {
   it("shows the app version from the backend", async () => {
     mockIPC((cmd) => {
-      if (cmd === "app_get_info") return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1" };
+      if (cmd === "app_get_info") return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1", restored: null };
       if (cmd === "project_list") return [];
     });
     renderApp();

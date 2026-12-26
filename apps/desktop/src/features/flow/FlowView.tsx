@@ -1,4 +1,4 @@
-import { CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleSlash, Database, FileSpreadsheet, LoaderCircle, RefreshCw, Table2, Upload } from "lucide-react";
+import { CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleSlash, Database, Globe, FileSpreadsheet, LoaderCircle, RefreshCw, Table2, Upload } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "../../components/ui";
 import { EmptyProject } from "../data/EmptyProject";
@@ -30,7 +30,7 @@ function duration(run: RefreshRun): string {
 
 /** The sources and the tables with their dependencies and their last refresh, and the schedule (stage 15). */
 export function FlowView() {
-  const { project, datasets, getData, getDatabase, refreshAll, notify } = useWorkspace();
+  const { project, datasets, getData, getDatabase, getWeb, refreshAll, notify } = useWorkspace();
   const flow = useFlow(project.id);
   const jobs = useJobs(project.id).data;
   const refresh = useRefreshDataset(project.id);
@@ -63,6 +63,7 @@ export function FlowView() {
                 items: [
                   { label: "Get data", icon: Upload, onClick: getData },
                   { label: "Database", icon: Database, onClick: getDatabase },
+                  { label: "Web", icon: Globe, onClick: getWeb },
                 ],
               },
               {

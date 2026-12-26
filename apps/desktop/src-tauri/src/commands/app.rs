@@ -1,7 +1,7 @@
 //! Commands about the application itself.
 
 use serde::Serialize;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::error::IpcError;
 
@@ -11,7 +11,12 @@ pub struct AppInfo {
     pub name: String,
     pub version: String,
     pub tauri_version: String,
+    /// The date of the copy that took the place of a damaged database at this start.
+    pub restored: Option<String>,
 }
+
+/// The state behind [`AppInfo::restored`].
+pub struct Restored(pub Option<String>);
 
 /// Returns the application name and versions.
 #[tauri::command]
@@ -21,6 +26,7 @@ pub fn app_get_info<R: Runtime>(app: AppHandle<R>) -> Result<AppInfo, IpcError> 
         name: package.name.clone(),
         version: package.version.to_string(),
         tauri_version: tauri::VERSION.to_owned(),
+        restored: app.try_state::<Restored>().and_then(|r| r.0.clone()),
     })
 }
 

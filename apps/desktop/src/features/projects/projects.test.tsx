@@ -13,13 +13,14 @@ const sales: Project = {
 };
 
 /** A fake backend that keeps projects in memory. */
-function mockProjects(initial: Project[] = []) {
+function mockProjects(initial: Project[] = [], chosen?: string) {
   let projects = [...initial];
+  const saved: unknown[] = [];
   mockIPC((cmd, args) => {
     const payload = args as { projectId?: string; input?: { name: string; description: string | null } };
     switch (cmd) {
       case "app_get_info":
-        return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1" };
+        return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1", restored: null };
       case "project_list":
         return projects;
       case "project_get": {
@@ -37,7 +38,22 @@ function mockProjects(initial: Project[] = []) {
       }
       case "dataset_list":
         return payload.projectId === sales.id ? [{ id: "d", project_id: sales.id, name: "ventas", row_count: 2, column_count: 2, created_at: sales.created_at }] : [];
+      case "project_save_file":
+        saved.push(args);
+        return null;
+      case "project_save_all":
+        saved.push(args);
+        return projects.length;
+      case "project_open_file": {
+        if ((args as { path: string }).path.includes("bad")) throw { code: "INVALID_FILE_FORMAT", message: "The file is damaged.", trace_id: "t" };
+        const opened = { ...sales, id: "opened", name: "Sales (2)" };
+        projects = [opened, ...projects];
+        return opened;
+      }
+      case "plugin:dialog|save":
+        return "C:\\copies\\Sales.dtr";
       case "plugin:dialog|open":
+        if (chosen) return chosen;
         return ["C:\\kaggle\\superstore.csv"];
       case "document_get":
         return null;
@@ -51,6 +67,7 @@ function mockProjects(initial: Project[] = []) {
         return null;
     }
   });
+  return saved;
 }
 
 afterEach(() => {
@@ -105,5 +122,28 @@ describe("projects", () => {
     mockProjects();
     renderApp("/projects/unknown");
     expect(await screen.findByRole("alert")).toHaveTextContent("The project does not exist.");
+  });
+
+  it("saves a project as a file and copies all the projects to a folder", async () => {
+    const saved = mockProjects([sales], "D:\\copies");
+    renderApp();
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Actions for Sales" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Save as a file" }));
+    expect(await screen.findByText("The project is in C:\\copies\\Sales.dtr.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Copy all the projects" }));
+    expect(await screen.findByText("Datara saved 1 project.")).toBeInTheDocument();
+    expect(saved).toEqual([{ projectId: sales.id, path: "C:\\copies\\Sales.dtr" }, { folder: "D:\\copies" }]);
+  });
+
+  it("opens a project file, and tells why a damaged file does not open", async () => {
+    mockProjects([sales], "C:\\copies\\bad.dtr");
+    const first = renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Open a project file" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The file is damaged.");
+    first.unmount();
+    mockProjects([sales], "C:\\copies\\Sales.dtr");
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Open a project file" }));
+    expect(await screen.findByRole("heading", { name: "Sales (2)" })).toBeInTheDocument();
   });
 });

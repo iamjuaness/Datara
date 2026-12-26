@@ -171,7 +171,10 @@ where
                         () = job.cancelled() => return Err(cancelled_error()),
                     };
                 }
-                _ => self.imports.read_again(&detail.source, &file).await?,
+                _ => tokio::select! {
+                    read = self.imports.read_again(&detail.source, &file) => read?,
+                    () = job.cancelled() => return Err(cancelled_error()),
+                },
             }
             job.check_cancelled()?;
             let (old, new) = (

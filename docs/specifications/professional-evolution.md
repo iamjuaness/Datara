@@ -358,7 +358,7 @@ Objetivo: que un proyecto no dependa de un equipo, y que los datos de la web ent
 
 **Alcance**
 
-- Un proyecto completo en un archivo `.datara`: tablas con todas sus versiones, pasos, modelo, informe, notebook, análisis, reglas y diccionario. Otra persona lo abre en su equipo.
+- Un proyecto completo en un archivo `.dtr`: tablas con todas sus versiones, pasos, modelo, informe, notebook, análisis, reglas y diccionario. Otra persona lo abre en su equipo.
 - Copia de todos los proyectos en una carpeta.
 - Copia diaria de la base de metadatos. Si la base está dañada al abrir, Datara usa la última copia, guarda el archivo dañado y lo dice.
 - Archivos JSON, JSON por líneas y texto delimitado con extensión `.txt`.
@@ -373,7 +373,7 @@ Objetivo: que un proyecto no dependa de un equipo, y que los datos de la web ent
 
 **Reglas**
 
-- Un archivo `.datara` puede venir de otra persona. Datara no ejecuta nada de su contenido y rechaza un archivo dañado o con rutas extrañas.
+- Un archivo `.dtr` puede venir de otra persona. Datara no ejecuta nada de su contenido y rechaza un archivo dañado o con rutas extrañas.
 - Los modelos entrenados no van en el archivo, porque un modelo guardado puede ejecutar código. Van sus resultados, y el usuario los entrena de nuevo.
 - El archivo no contiene contraseñas, claves ni el nombre de la carpeta del usuario.
 - Abrir un archivo crea siempre un proyecto nuevo. Nunca cambia otro proyecto.

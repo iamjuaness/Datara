@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ChartColumn, FlaskConical, Home, NotebookPen, ListChecks, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints, Workflow } from "lucide-react";
+import { ChartColumn, FlaskConical, Home, NotebookPen, ListChecks, Moon, Redo2, Save, Sun, SquareTerminal, Table2, Undo2, Waypoints, Workflow } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -8,6 +8,7 @@ import { useDocument } from "../../lib/document";
 import { setTheme, useTheme } from "../../lib/theme";
 import { AnalyzeView } from "../analyze/AnalyzeView";
 import { DatabaseDialog } from "../connections/DatabaseDialog";
+import { WebDialog, type WebFile } from "../connections/WebDialog";
 import { DataView } from "../data/DataView";
 import { datasetQuery, useApplyRecipe, useDatasets, type DatasetDetail, type Step } from "../datasets/api";
 import { ImportDialog } from "../datasets/ImportDialog";
@@ -22,7 +23,7 @@ import { engineFacts } from "../model/facts";
 import { ModelView } from "../model/ModelView";
 import { EMPTY_NOTEBOOKS, notebookDocSchema, type NotebookDoc } from "../notebook/doc";
 import { NotebookView } from "../notebook/NotebookView";
-import { useProject, type Project } from "../projects/api";
+import { useProject, useSaveProject, type Project } from "../projects/api";
 import { AlertBell } from "../report/AlertBell";
 import { newId, reportSchema, type ReportDoc } from "../report/doc";
 import { initialReport } from "../report/migrate";
@@ -128,6 +129,7 @@ function Loaded({
   const files = useFiles((location.state as { files?: string[] } | null)?.files);
   const [entering, setEntering] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [web, setWeb] = useState<WebFile | "ask" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Step[]>>({});
   const [applying, setApplying] = useState<Record<string, string>>({});
@@ -243,6 +245,7 @@ function Loaded({
     applying: Object.keys(applying),
     getData: () => void files.select(),
     getDatabase: () => setConnecting(true),
+    getWeb: () => setWeb("ask"),
     enterData: () => setEntering(true),
     refreshAll: () => {
       refresh.mutate(undefined, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
@@ -258,7 +261,7 @@ function Loaded({
   return (
     <WorkspaceContext value={workspace}>
       <div className="flex h-full flex-col">
-        <TitleBar name={project.name} history={history} saved={report.saved && model.saved && notebook.saved} error={report.error ?? model.error ?? notebook.error} />
+        <TitleBar project={project} notify={setNotice} history={history} saved={report.saved && model.saved && notebook.saved} error={report.error ?? model.error ?? notebook.error} />
         <div className="flex min-h-0 flex-1">
           <nav aria-label="Views" className="flex w-14 shrink-0 flex-col items-stretch border-r border-border bg-surface pt-1">
             {VIEWS.map(({ id, label, icon: Icon }) => (
@@ -307,6 +310,11 @@ function Loaded({
           </div>
         )}
         <ImportDialog key={files.path} projectId={project.id} path={files.path} onClose={files.next} />
+        {web === "ask" ? (
+          <WebDialog projectId={project.id} open onClose={() => setWeb(null)} onFile={setWeb} />
+        ) : (
+          <ImportDialog key={web?.path} projectId={project.id} path={web?.path ?? null} address={web?.address} onClose={() => setWeb(null)} />
+        )}
         <DatabaseDialog projectId={project.id} open={connecting} onClose={() => setConnecting(false)} />
         <EnterDataDialog open={entering} onClose={() => setEntering(false)} />
       </div>
@@ -321,17 +329,20 @@ function without<T>(all: Record<string, T>, key: string): Record<string, T> {
 }
 
 function TitleBar({
-  name,
+  project,
+  notify,
   history,
   saved,
   error,
 }: {
-  name: string;
+  project: Project;
+  notify: (notice: Notice) => void;
   history: Pick<WorkspaceState["report"], "undo" | "redo" | "canUndo" | "canRedo"> | null;
   saved: boolean;
   error: Error | null;
 }) {
   const theme = useTheme();
+  const save = useSaveProject();
   useEffect(() => {
     if (!history) return;
     const onKey = (event: KeyboardEvent) => {
@@ -353,13 +364,28 @@ function TitleBar({
       <Link to="/" aria-label="Start page" title="Start page" className={icon}>
         <Home size={16} aria-hidden />
       </Link>
+      <button
+        type="button"
+        aria-label="Save the project as a file"
+        title="Save the project as a file, for a copy or for another person"
+        className={icon}
+        disabled={!saved || save.isPending}
+        onClick={() =>
+          save.mutate(project, {
+            onSuccess: (path) => path && notify({ kind: "info", text: `The project is in ${path}.` }),
+            onError: (error) => notify({ kind: "error", text: error.message }),
+          })
+        }
+      >
+        <Save size={16} aria-hidden />
+      </button>
       <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" className={icon} disabled={!history?.canUndo} onClick={history?.undo}>
         <Undo2 size={16} aria-hidden />
       </button>
       <button type="button" aria-label="Redo" title="Redo (Ctrl+Y)" className={icon} disabled={!history?.canRedo} onClick={history?.redo}>
         <Redo2 size={16} aria-hidden />
       </button>
-      <h1 className="mx-auto truncate px-4 text-[13px] font-semibold">{name}</h1>
+      <h1 className="mx-auto truncate px-4 text-[13px] font-semibold">{project.name}</h1>
       <span role="status" className={cn("text-xs", error ? "text-danger-text" : "text-text-muted")}>
         {error ? `Not saved: ${error.message}` : saved ? "Saved" : "Saving…"}
       </span>

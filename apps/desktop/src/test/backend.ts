@@ -302,7 +302,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
     calls.push({ cmd, args: args as Args });
     switch (cmd) {
       case "app_get_info":
-        return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1" };
+        return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1", restored: null };
       case "project_get":
         return project;
       case "dataset_list":
@@ -311,6 +311,9 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return [file];
       case "plugin_list":
         return [plugin];
+      case "import_web":
+        if (!(args as Args & { address: string }).address.startsWith("http")) throw { code: "VALIDATION_FAILED", message: "Enter a full address.", trace_id: "t" };
+        return "C:\\data\\tmp\\sales.json";
       case "import_list_sheets":
         return ["Notes", "Sales"];
       case "connection_list":

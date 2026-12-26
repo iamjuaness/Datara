@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
-import { isDatabase, isText, isWorkbook, useImportDataset, useLayout, usePreview, useSheets, type Area, type ImportOptions, type Preview } from "./api";
+import { isDatabase, isJson, isText, isWorkbook, useImportDataset, useLayout, usePreview, useSheets, type Area, type ImportOptions, type Preview } from "./api";
 import { typeName } from "./steps";
 import { TablePicker, type Tables } from "./TablePicker";
 
@@ -22,28 +22,31 @@ export type ImportDialogProps = {
   projectId: string;
   /** The file that the user selected. `null` closes the dialog. */
   path: string | null;
+  /** The web address of the file. */
+  address?: string;
   onClose: () => void;
 };
 
-export function ImportDialog({ projectId, path, onClose }: ImportDialogProps) {
+export function ImportDialog({ projectId, path, address, onClose }: ImportDialogProps) {
   return (
     <Dialog open={path !== null} onOpenChange={(open) => !open && onClose()}>
       {path !== null && (
-        <DialogContent title="Import file" description={path} size="lg">
-          <ImportForm projectId={projectId} path={path} onDone={onClose} />
+        <DialogContent title="Import file" description={address ?? path} size="lg">
+          <ImportForm projectId={projectId} path={path} address={address} onDone={onClose} />
         </DialogContent>
       )}
     </Dialog>
   );
 }
 
-function ImportForm({ projectId, path, onDone }: { projectId: string; path: string; onDone: () => void }) {
+function ImportForm({ projectId, path, address, onDone }: { projectId: string; path: string; address?: string; onDone: () => void }) {
   const [options, setAllOptions] = useState(defaultOptions);
   // `undefined` uses the tables that Datara found. `null` reads the whole file.
   const [choice, setChoice] = useState<Tables | null | undefined>();
   const workbook = isWorkbook(path);
   const database = isDatabase(path);
   const sheets = useSheets(path);
+  const lists = isJson(path) && (sheets.data?.length ?? 0) > 1;
   const layout = useLayout(path, options);
   const found = layout.data && {
     list: (layout.data.tables.length > 0 ? layout.data.tables : [WHOLE_FILE]).map((area, index) => ({ area, on: index === 0 })),
@@ -62,16 +65,16 @@ function ImportForm({ projectId, path, onDone }: { projectId: string; path: stri
   }
   async function importAll() {
     // An import that fails keeps the dialog open with its message.
-    for (const area of areas) await importDataset.mutateAsync({ path, options: { ...options, area } });
+    for (const area of areas) await importDataset.mutateAsync({ path, options: { ...options, area, address } });
     onDone();
   }
 
   return (
     <div className="flex flex-col gap-4">
-      {(workbook || database) && (
+      {(workbook || database || lists) && (
         <div className="flex items-end gap-6">
           <label className="flex flex-col gap-1.5">
-            <span className="font-medium">{database ? "Table" : "Sheet"}</span>
+            <span className="font-medium">{database ? "Table" : lists ? "List of records" : "Sheet"}</span>
             <select
               className="h-9 min-w-48 rounded-md border border-border bg-bg px-3 text-text"
               value={options.sheetName ?? sheets.data?.[0] ?? ""}

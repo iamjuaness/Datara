@@ -38,6 +38,8 @@ export type Workspace = {
   getData: () => void;
   /** Shows the dialog of the database servers. */
   getDatabase: () => void;
+  /** Shows the dialog of the web addresses. */
+  getWeb: () => void;
   enterData: () => void;
   refreshAll: () => void;
   notify: (notice: Notice) => void;

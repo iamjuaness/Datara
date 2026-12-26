@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, ClipboardCheck, ChartColumn, Database, HelpCircle, Lightbulb, Sparkles, Target, Upload, WandSparkles, Waypoints, type LucideIcon } from "lucide-react";
+import { ArrowRight, Check, ClipboardCheck, ChartColumn, Database, Globe, HelpCircle, Lightbulb, Sparkles, Target, Upload, WandSparkles, Waypoints, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Card, cn } from "../../components/ui";
@@ -199,7 +199,7 @@ function Questions({ table }: { table: Table }) {
 }
 
 function DataStep() {
-  const { datasets, getData, getDatabase, enterData, selectTable, project } = useWorkspace();
+  const { datasets, getData, getDatabase, getWeb, enterData, selectTable, project } = useWorkspace();
   const navigate = useNavigate();
   return (
     <Card>
@@ -235,6 +235,10 @@ function DataStep() {
         <Button variant="secondary" onClick={getDatabase}>
           <Database size={16} aria-hidden />
           Connect to a database
+        </Button>
+        <Button variant="secondary" onClick={getWeb}>
+          <Globe size={16} aria-hidden />
+          Read a web address
         </Button>
         <Button variant="secondary" onClick={enterData}>
           Type or paste a table

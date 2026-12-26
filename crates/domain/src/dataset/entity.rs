@@ -13,12 +13,16 @@ pub enum SourceType {
     LocalXls,
     LocalParquet,
     LocalSqlite,
+    /// JSON, or one JSON value on each line.
+    LocalJson,
     /// A local file that a plugin reads.
     Plugin,
     /// Another dataset of the project with a recipe.
     Derived,
     /// A query of a database server.
     Database,
+    /// A file at a web address.
+    Web,
 }
 
 impl SourceType {
@@ -31,9 +35,11 @@ impl SourceType {
             Self::LocalXls => "local.xls",
             Self::LocalParquet => "local.parquet",
             Self::LocalSqlite => "local.sqlite",
+            Self::LocalJson => "local.json",
             Self::Plugin => "plugin",
             Self::Derived => "derived",
             Self::Database => "database",
+            Self::Web => "web",
         }
     }
 
@@ -47,9 +53,11 @@ impl SourceType {
             "local.xls" => Some(Self::LocalXls),
             "local.parquet" => Some(Self::LocalParquet),
             "local.sqlite" => Some(Self::LocalSqlite),
+            "local.json" => Some(Self::LocalJson),
             "plugin" => Some(Self::Plugin),
             "derived" => Some(Self::Derived),
             "database" => Some(Self::Database),
+            "web" => Some(Self::Web),
             _ => None,
         }
     }
