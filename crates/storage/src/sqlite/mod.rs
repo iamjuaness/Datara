@@ -12,7 +12,7 @@ mod model_repository;
 mod project_repository;
 mod visual_repository;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use datara_domain::error::{DomainError, ErrorCode};
@@ -54,6 +54,104 @@ pub async fn open(path: &Path) -> Result<SqlitePool, DomainError> {
     connect(options, MAX_CONNECTIONS).await
 }
 
+/// The number of daily copies that stay.
+const MAX_COPIES: usize = 7;
+
+/// Opens the database file like [`open`], and keeps a copy of it for each day of use. If the file
+/// is damaged, the last copy takes its place and the damaged file stays next to it.
+///
+/// Returns the date of the copy that took the place of a damaged file.
+///
+/// # Errors
+///
+/// Like [`open`]. A damaged file without a copy is also an error.
+pub async fn open_with_copies(path: &Path) -> Result<(SqlitePool, Option<String>), DomainError> {
+    let folder = path.with_file_name("copies");
+    let (pool, restored) = match open(path).await {
+        Ok(pool) => (pool, None),
+        Err(error) => {
+            let Some(copy) = copies(&folder).pop().filter(|_| is_damaged(&error)) else {
+                return Err(error);
+            };
+            let date = copy
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            replace_damaged(path, &copy).map_err(|e| storage_error(&e))?;
+            (open(path).await?, Some(date))
+        }
+    };
+    if let Err(error) = copy_of_today(&pool, &folder).await {
+        // The application works without the copy. The next start tries again.
+        tracing::warn!(
+            detail = error.detail(),
+            "the metadata database was not copied"
+        );
+    }
+    Ok((pool, restored))
+}
+
+/// The copies in date order.
+fn copies(folder: &Path) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut copies: Vec<PathBuf> = files
+        .map(|file| file.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "db"))
+        .collect();
+    copies.sort();
+    copies
+}
+
+/// SQLite gives 11 for a damaged file and 26 for a file that is not a database.
+fn is_damaged(error: &DomainError) -> bool {
+    error
+        .detail()
+        .is_some_and(|d| d.contains("(code: 11)") || d.contains("(code: 26)"))
+}
+
+fn replace_damaged(path: &Path, copy: &Path) -> std::io::Result<()> {
+    let time = Timestamp::now().as_second();
+    for end in ["", "-wal", "-shm"] {
+        let with_end = |path: &Path| PathBuf::from(format!("{}{end}", path.display()));
+        let file = with_end(path);
+        if file.exists() {
+            let kept = path.with_file_name(format!("damaged-{time}.db"));
+            std::fs::rename(&file, with_end(&kept))?;
+        }
+    }
+    std::fs::copy(copy, path).map(|_| ())
+}
+
+async fn copy_of_today(pool: &SqlitePool, folder: &Path) -> Result<(), DomainError> {
+    let target = folder.join(format!("{}.db", jiff::ZonedDateTime::now().date()));
+    if target.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(folder).map_err(|e| storage_error(&e))?;
+    // A copy of a damaged file must not take the place of a good copy.
+    let state: String = sqlx::query_scalar("PRAGMA quick_check(1)")
+        .fetch_one(pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+    if state != "ok" {
+        return Err(storage_error(&state));
+    }
+    let temporary = target.with_extension("tmp");
+    let _ = std::fs::remove_file(&temporary);
+    sqlx::query("VACUUM INTO ?")
+        .bind(temporary.display().to_string())
+        .execute(pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+    std::fs::rename(&temporary, &target).map_err(|e| storage_error(&e))?;
+    let mut copies = copies(folder);
+    let extra = copies.len().saturating_sub(MAX_COPIES);
+    for old in copies.drain(..extra) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
+}
+
 /// Opens an empty in-memory database with all migrations. Use it in tests.
 ///
 /// # Errors
@@ -81,7 +179,7 @@ async fn connect(
 }
 
 /// Converts a technical storage error into a user-safe `STORAGE_ERROR`.
-fn storage_error(err: &dyn std::fmt::Display) -> DomainError {
+pub(crate) fn storage_error(err: &dyn std::fmt::Display) -> DomainError {
     DomainError::new(
         ErrorCode::StorageError,
         "The application data could not be read or saved.",
@@ -90,7 +188,7 @@ fn storage_error(err: &dyn std::fmt::Display) -> DomainError {
 }
 
 /// Formats a timestamp in UTC with 6 fraction digits, so that text order is time order.
-fn format_timestamp(value: Timestamp) -> String {
+pub(crate) fn format_timestamp(value: Timestamp) -> String {
     DateTimePrinter::new()
         .precision(Some(6))
         .timestamp_to_string(&value)
@@ -110,6 +208,60 @@ mod tests {
         let text = format_timestamp(value);
         assert_eq!(text, "2026-12-18T10:00:00.000000Z");
         assert_eq!(parse_timestamp(&text).unwrap(), value);
+    }
+
+    #[tokio::test]
+    async fn a_damaged_database_opens_from_its_last_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app").join("metadata.db");
+        let add = |pool: SqlitePool, name: &'static str| async move {
+            let sql = "INSERT INTO projects VALUES (?1, ?1, NULL, 'x', 'x')";
+            sqlx::query(sql).bind(name).execute(&pool).await.unwrap();
+            pool.close().await;
+        };
+        let (pool, restored) = open_with_copies(&path).await.unwrap();
+        assert_eq!(restored, None);
+        add(pool, "a").await;
+        // Tomorrow, the copy of today has the first project.
+        let folder = path.with_file_name("copies");
+        std::fs::remove_file(&copies(&folder)[0]).unwrap();
+        for day in 10..=17 {
+            std::fs::write(folder.join(format!("2020-01-{day}.db")), "old").unwrap();
+        }
+        let (pool, _) = open_with_copies(&path).await.unwrap();
+        assert_eq!(copies(&folder).len(), MAX_COPIES);
+        add(pool, "b").await;
+
+        std::fs::write(
+            &path,
+            "this is not a database, it is a text of a broken disk",
+        )
+        .unwrap();
+        let (pool, restored) = open_with_copies(&path).await.unwrap();
+        assert!(restored.unwrap().starts_with("20"));
+        let names: Vec<String> = sqlx::query_scalar("SELECT name FROM projects")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(names, ["a"]);
+        pool.close().await;
+        let app = std::fs::read_dir(dir.path().join("app")).unwrap().flatten();
+        let damaged = app.filter(|f| f.file_name().to_string_lossy().starts_with("damaged-"));
+        assert_eq!(damaged.count(), 1);
+
+        // Without a copy, Datara does not make an empty database.
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(
+            &path,
+            "this is not a database, it is a text of a broken disk",
+        )
+        .unwrap();
+        assert!(open_with_copies(&path).await.is_err());
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .starts_with("this is not")
+        );
     }
 
     #[tokio::test]
