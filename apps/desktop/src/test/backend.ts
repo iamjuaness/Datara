@@ -50,6 +50,18 @@ export const job = {
   finished_at: null,
 };
 
+/** The passwords go in with `connection_save` and never come out. */
+export const connection = {
+  id: "019b2c4e-0000-7000-8000-0000000000c1",
+  name: "Shop",
+  kind: "postgres",
+  host: "db.local",
+  port: null,
+  database: "shop",
+  user: "ana",
+  security: "verify",
+};
+
 /** A clean file: one table with names and no other cells. A test can change it. */
 export const layout = {
   rows: [
@@ -139,6 +151,7 @@ const savedProfile = {
 };
 
 type Args = {
+  password?: string | null;
   jobId?: string;
   kind?: string;
   body?: unknown;
@@ -253,6 +266,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
   let analyses: Record<string, unknown>[] = [];
   let models: Record<string, unknown>[] = [];
   let hasKey = false;
+  let connections: (typeof connection)[] = [];
   const documents: Record<string, unknown> = {};
   // The import job completes after the command returns, like the real backend.
   async function completeImport() {
@@ -277,6 +291,23 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return [plugin];
       case "import_list_sheets":
         return ["Notes", "Sales"];
+      case "connection_list":
+        return connections;
+      case "connection_save":
+        if ((args as Args).password === "bad") throw { code: "VALIDATION_FAILED", message: "PostgreSQL: the password is not correct.", trace_id: "t" };
+        connections = [connection];
+        return connection;
+      case "connection_delete":
+        connections = [];
+        return null;
+      case "connection_tables":
+        return ["customers", "orders"].map((name) => ({ schema: "public", name, query: `SELECT * FROM "public"."${name}"` }));
+      case "connection_preview":
+        return { columns: [{ name: "id", data_type: "Int64" }, { name: "changed", data_type: "Datetime" }], rows: [["1", "2026-12-01 10:00:00"]] };
+      case "connection_import":
+        jobs = [job];
+        setTimeout(() => void completeImport(), 0);
+        return job;
       case "import_layout":
         return layout;
       case "import_preview":

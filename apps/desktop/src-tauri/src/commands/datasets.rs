@@ -11,6 +11,7 @@ use datara_domain::dataset::{
     Dataset, DatasetDetail, DatasetProfile, DatasetVersion, ExportFormat, PageRequest, Sort,
     TablePage,
 };
+use datara_domain::import::ReadOptions;
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 use datara_storage::local::LocalStorageProvider;
@@ -58,6 +59,8 @@ pub struct SourceDto {
     pub original_path: Option<String>,
     pub content_hash: Option<String>,
     pub imported_at: String,
+    /// `true` if a refresh reads only the new rows.
+    pub incremental: bool,
 }
 
 /// A dataset with its source, current version and schema.
@@ -80,6 +83,13 @@ impl From<DatasetDetail> for DatasetDetailDto {
             schema_hash: detail.dataset.schema_hash.clone(),
             source: SourceDto {
                 source_type: detail.source.source_type.as_str().to_owned(),
+                incremental: matches!(
+                    detail.source.read_options,
+                    Some(ReadOptions::Database {
+                        incremental: Some(_),
+                        ..
+                    })
+                ),
                 original_name: detail.source.original_name,
                 original_path: detail.source.original_path,
                 content_hash: detail.source.content_hash,

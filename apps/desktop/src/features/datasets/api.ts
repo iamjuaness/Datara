@@ -15,7 +15,7 @@ const datasetSchema = z.object({
   created_at: z.string(),
 });
 
-const previewSchema = z.object({
+export const previewSchema = z.object({
   columns: z.array(columnSchema),
   rows: z.array(z.array(z.string().nullable())),
 });
@@ -46,6 +46,8 @@ const datasetDetailSchema = datasetSchema.extend({
     original_path: z.string().nullable(),
     content_hash: z.string().nullable(),
     imported_at: z.string(),
+    /** `true` if a refresh reads only the new rows of a database. */
+    incremental: z.boolean().default(false),
   }),
   columns: z.array(columnSchema),
 });
@@ -336,11 +338,14 @@ export function useVersions(datasetId: string, enabled = true) {
   return useQuery({ ...versionsQuery(datasetId), enabled });
 }
 
-/** Starts a job that reads the source file again and applies the recipe again (spec 11.18). */
+/**
+ * Starts a job that reads the source again and applies the recipe again (spec 11.18). With `complete`, an
+ * incremental source also reads its old rows.
+ */
 export function useRefreshDataset(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (datasetId: string) => invokeCommand("dataset_refresh", jobSchema, { datasetId }),
+    mutationFn: (args: { datasetId: string; complete?: boolean }) => invokeCommand("dataset_refresh", jobSchema, args),
     // The job events refresh the dataset when the job completes.
     onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });

@@ -6,6 +6,7 @@ import {
   CaseSensitive,
   Check,
   Columns3,
+  Database,
   Copy,
   Eraser,
   Filter,
@@ -80,7 +81,7 @@ type StepDialog = { op: Op; column?: string; index?: number };
 type ColumnDraft = { name: string; formula: string; index?: number };
 
 function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line: Lineage; versions: Version[] }) {
-  const { project, datasets, drafts, setDraft, applyDraft, applying, getData, enterData, refreshAll, model } = useWorkspace();
+  const { project, datasets, drafts, setDraft, applyDraft, applying, getData, getDatabase, enterData, refreshAll, model } = useWorkspace();
   const draft = drafts[dataset.id];
   const steps = draft ?? line.steps;
   // The step whose result shows in the grid. -1 is the source data.
@@ -240,8 +241,9 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
           name: "Data",
           items: [
             { label: "Get data", icon: Upload, onClick: getData },
+            { label: "Database", icon: Database, onClick: getDatabase, hint: "Read a table of PostgreSQL, MySQL, SQL Server or Oracle" },
             { label: "Enter data", icon: Table, onClick: enterData },
-            { label: "Refresh", icon: RefreshCw, onClick: refreshAll, hint: "Read all files again and apply the steps" },
+            { label: "Refresh", icon: RefreshCw, onClick: refreshAll, hint: "Read all the sources again and apply the steps" },
           ],
         },
         {

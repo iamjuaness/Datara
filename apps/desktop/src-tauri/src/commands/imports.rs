@@ -12,6 +12,7 @@ use datara_storage::sqlite::{SqliteDatasetRepository, SqliteProjectRepository};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::commands::connections::Connections;
 use crate::commands::jobs::{JobDto, Jobs};
 use crate::error::IpcError;
 
@@ -30,6 +31,7 @@ pub type Refresh = datara_application::refresh::RefreshService<
     LocalStorageProvider,
     PolarsTabularReader,
     datara_infrastructure::polars::PolarsDatasetReader,
+    Connections,
 >;
 
 /// The import options from the import dialog. The file extension selects the format.
@@ -166,15 +168,19 @@ pub async fn import_dataset(
     Ok(job.into())
 }
 
-/// Starts a job that reads the source file of a dataset again and applies the recipe of the
-/// current version again (spec 11.18). The job result is the id of the new version.
+/// Starts a job that reads the source of a dataset again and applies the recipe of the current
+/// version again (spec 11.18). With `complete`, an incremental source also reads its old rows. The
+/// job result is the id of the new version.
 #[tauri::command]
 pub async fn dataset_refresh(
     refresh: State<'_, Refresh>,
     jobs: State<'_, Jobs>,
     dataset_id: DatasetId,
+    complete: Option<bool>,
 ) -> Result<JobDto, IpcError> {
-    let request = refresh.prepare(dataset_id).await?;
+    let request = refresh
+        .prepare(dataset_id, complete.unwrap_or_default())
+        .await?;
     let label = request.label().to_owned();
     let service = refresh.inner().clone();
     let job = jobs
@@ -208,6 +214,8 @@ mod tests {
     use tauri::{App, Listener, Manager, WebviewWindow};
 
     use super::*;
+    use crate::commands::connections::fakes::FileServer;
+    use crate::commands::connections::{self, Connections};
     use crate::commands::datasets::{self, Datasets};
     use crate::commands::jobs::{self, EventNotifier};
     use crate::commands::models::{self, Models};
@@ -251,7 +259,13 @@ mod tests {
         let storage = LocalStorageProvider::new(data.path());
         let jobs_pool = pool.clone();
         let plugins = datara_infrastructure::plugins::WasmPlugins::new(data.path().join("plugins"));
+        let connections = Connections::new(
+            datara_storage::sqlite::SqliteConnectionRepository::new(pool.clone()),
+            Default::default(),
+            FileServer::default(),
+        );
         let app = mock_builder()
+            .manage(connections.clone())
             .manage(plugins.clone())
             .manage(Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
@@ -267,6 +281,7 @@ mod tests {
                     PolarsTabularReader::new(plugins),
                 ),
                 datasets_service(&pool, &storage),
+                connections,
             ))
             .manage(Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
@@ -294,6 +309,12 @@ mod tests {
                 import_layout,
                 import_preview,
                 import_dataset,
+                connections::connection_list,
+                connections::connection_save,
+                connections::connection_delete,
+                connections::connection_tables,
+                connections::connection_preview,
+                connections::connection_import,
                 datasets::dataset_list,
                 datasets::dataset_get,
                 datasets::dataset_preview,
@@ -1233,6 +1254,109 @@ mod tests {
         .unwrap();
         assert_eq!(finished(&app, &job)["error_code"], "VALIDATION_FAILED");
         invoke(&app, "dataset_get", json!({ "datasetId": dataset["id"] })).unwrap();
+    }
+
+    #[test]
+    fn a_query_of_a_server_is_imported_and_refreshed() {
+        let app = app();
+        let project_id = create_project(&app);
+        // The fake server gives the rows of a Parquet file, and its host is the path of the file.
+        let table = |text: &str, name: &str| {
+            let path = app.data.path().join(format!("{name}.csv"));
+            fs::write(&path, text).unwrap();
+            let options = json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+            let id = import(&app, &project_id, &path, options)["id"].clone();
+            app.data
+                .path()
+                .join("projects")
+                .join(&project_id)
+                .join("datasets")
+                .join(id.as_str().unwrap())
+                .join("v1.parquet")
+        };
+        let source = table("id,city\n1, north \n2,south\n", "source");
+        let server = json!({
+            "kind": "postgres", "host": source, "port": null,
+            "database": "shop", "user": "ana", "security": "verify",
+        });
+        let save = |password: &str| {
+            let args = json!({ "connectionId": null, "name": "Shop", "server": server, "password": password });
+            invoke(&app, "connection_save", args)
+        };
+        let error = save("bad").unwrap_err();
+        assert_eq!(error["code"], "VALIDATION_FAILED");
+        assert_eq!(
+            invoke(&app, "connection_list", json!({})).unwrap(),
+            json!([])
+        );
+        let connection = save("test-1").unwrap();
+        assert!(!connection.to_string().contains("test-1"));
+        assert_eq!(connection["kind"], "postgres");
+
+        let id = &connection["id"];
+        let tables = invoke(&app, "connection_tables", json!({ "connectionId": id })).unwrap();
+        let query = &tables[0]["query"];
+        let args = json!({ "projectId": project_id, "connectionId": id, "query": query });
+        let preview = invoke(&app, "connection_preview", args).unwrap();
+        assert_eq!(preview["columns"][0]["data_type"], "Int64");
+        assert_eq!(preview["rows"][1], json!(["2", "south"]));
+
+        let args = json!({
+            "projectId": project_id, "connectionId": id, "name": "orders", "query": query,
+            "incremental": { "column": "id", "key": "id" },
+        });
+        let job = finished(&app, &invoke(&app, "connection_import", args).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        let get = || {
+            invoke(
+                &app,
+                "dataset_get",
+                json!({ "datasetId": job["result_ref"] }),
+            )
+            .unwrap()
+        };
+        assert_eq!(get()["name"], "orders");
+        assert_eq!(get()["source"]["original_name"], "Shop");
+        assert_eq!(get()["source"]["incremental"], true);
+
+        let steps = json!([{ "op": "trim", "column": "city" }]);
+        let args = json!({ "datasetId": job["result_ref"], "steps": steps });
+        let applied = invoke(&app, "dataset_apply_recipe", args).unwrap();
+        assert_eq!(finished(&app, &applied)["status"], "completed");
+        fs::copy(
+            table("id,city\n1, north \n3, east \n4,west\n", "newer"),
+            &source,
+        )
+        .unwrap();
+        for complete in [false, true] {
+            let args = json!({ "datasetId": job["result_ref"], "complete": complete });
+            let refresh = finished(&app, &invoke(&app, "dataset_refresh", args).unwrap());
+            assert_eq!(refresh["status"], "completed", "{refresh}");
+        }
+        let args = json!({ "datasetId": job["result_ref"], "page": { "offset": 0, "limit": 10 } });
+        let page = invoke(&app, "dataset_preview", args).unwrap();
+        assert_eq!(page["total_rows"], 3);
+        assert_eq!(page["rows"][1], json!(["3", "east"]));
+        let tmp = app
+            .data
+            .path()
+            .join("projects")
+            .join(&project_id)
+            .join("tmp");
+        assert_eq!(fs::read_dir(tmp).unwrap().count(), 0, "no file stays");
+
+        // The table stays without its connection, and a refresh tells the reason.
+        invoke(&app, "connection_delete", json!({ "connectionId": id })).unwrap();
+        let args = json!({ "datasetId": job["result_ref"] });
+        let refresh = finished(&app, &invoke(&app, "dataset_refresh", args).unwrap());
+        assert!(
+            refresh["message"]
+                .as_str()
+                .unwrap()
+                .contains("connection of this table"),
+            "{refresh}"
+        );
+        assert_eq!(get()["row_count"], 3);
     }
 
     #[test]

@@ -51,7 +51,16 @@ export function TablesPane() {
                   icon: Copy,
                   onSelect: () => derive.mutate({ datasetId: d.id, name: `${d.name} copy`, steps: [] }, { onError: failed }),
                 },
-                { label: "Refresh", icon: RefreshCw, onSelect: () => refresh.mutate(d.id, { onError: failed }) },
+                { label: "Refresh", icon: RefreshCw, onSelect: () => refresh.mutate({ datasetId: d.id }, { onError: failed }) },
+                ...(d.source.incremental
+                  ? [
+                      {
+                        label: "Refresh all the rows",
+                        icon: RefreshCw,
+                        onSelect: () => refresh.mutate({ datasetId: d.id, complete: true }, { onError: failed }),
+                      },
+                    ]
+                  : []),
                 { label: "Export", icon: Download, onSelect: () => setAction({ kind: "export", dataset: d }) },
                 "separator",
                 { label: "Delete", icon: Trash2, danger: true, onSelect: () => setAction({ kind: "delete", dataset: d }) },
@@ -117,7 +126,7 @@ function DeleteDialog({ dataset, onClose }: { dataset: DatasetDetail; onClose: (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         title="Delete table"
-        description={`Delete "${dataset.name}" with its versions, its measures and its relationships? The original file does not change. The visuals that use the table stop. You cannot undo this action.`}
+        description={`Delete "${dataset.name}" with its versions, its measures and its relationships? The original file or database does not change. The visuals that use the table stop. You cannot undo this action.`}
       >
         {remove.error && (
           <p role="alert" className="mb-4 text-xs text-danger-text">

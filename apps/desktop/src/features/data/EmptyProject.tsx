@@ -1,11 +1,11 @@
-import { ClipboardList, Upload } from "lucide-react";
+import { ClipboardList, Database, Upload } from "lucide-react";
 import { Button } from "../../components/ui";
 import { useWorkspace } from "../workspace/context";
 import { StatusBar } from "../workspace/StatusBar";
 
 /** The view of a project without data: one clear first step. */
 export function EmptyProject({ projectId }: { projectId: string }) {
-  const { getData } = useWorkspace();
+  const { getData, getDatabase } = useWorkspace();
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
@@ -15,10 +15,16 @@ export function EmptyProject({ projectId }: { projectId: string }) {
           Select a CSV, Excel, Parquet or SQLite file, or drop files on this window. Datara makes a table for each file and finds the
           relationships.
         </p>
-        <Button onClick={getData}>
-          <Upload size={16} aria-hidden />
-          Get data
-        </Button>
+        <div className="flex gap-2">
+          <Button onClick={getData}>
+            <Upload size={16} aria-hidden />
+            Get data
+          </Button>
+          <Button variant="secondary" onClick={getDatabase}>
+            <Database size={16} aria-hidden />
+            Connect to a database
+          </Button>
+        </div>
       </div>
       <StatusBar projectId={projectId} />
     </>

@@ -549,24 +549,8 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         S: Clone + 'static,
     {
         let detail = self.get(dataset_id).await?;
-        let versions = self.datasets.versions(dataset_id).await?;
-        // Walk from the current version to the first version without a parent.
-        let mut chain = Vec::new();
-        let mut next = Some(detail.version.id);
-        while let Some(id) = next {
-            if chain.len() > versions.len() {
-                return Err(DomainError::new(
-                    ErrorCode::StorageError,
-                    "The versions have a loop.",
-                ));
-            }
-            let version = versions.iter().find(|v| v.id == id).ok_or_else(|| {
-                DomainError::new(ErrorCode::StorageError, "A parent version is missing.")
-            })?;
-            chain.push(version.steps.clone());
-            next = version.parent_version_id;
-        }
-        let mut lineage: Vec<Step> = chain.into_iter().rev().flatten().collect();
+        let chain = self.chain(&detail).await?;
+        let mut lineage: Vec<Step> = chain.into_iter().rev().flat_map(|v| v.steps).collect();
         for (_, version) in lineage.iter_mut().flat_map(Step::inputs) {
             *version = None;
         }
@@ -602,6 +586,41 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         .await;
         self.remove_file(&changed);
         result
+    }
+
+    /// The versions from the current one to the first one, which has no parent.
+    async fn chain(&self, detail: &DatasetDetail) -> Result<Vec<DatasetVersion>, DomainError> {
+        let versions = self.datasets.versions(detail.dataset.id).await?;
+        let mut chain: Vec<DatasetVersion> = Vec::new();
+        let mut next = Some(detail.version.id);
+        while let Some(id) = next {
+            if chain.len() > versions.len() {
+                return Err(DomainError::new(
+                    ErrorCode::StorageError,
+                    "The versions have a loop.",
+                ));
+            }
+            let version = versions.iter().find(|v| v.id == id).ok_or_else(|| {
+                DomainError::new(ErrorCode::StorageError, "A parent version is missing.")
+            })?;
+            chain.push(version.clone());
+            next = version.parent_version_id;
+        }
+        Ok(chain)
+    }
+
+    /// The file with the rows of the source as Datara read them, before all the steps.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub async fn source_file(&self, detail: &DatasetDetail) -> Result<PathBuf, DomainError> {
+        let chain = self.chain(detail).await?;
+        let first = chain.last().unwrap_or(&detail.version);
+        Ok(self
+            .storage
+            .project_root(detail.dataset.project_id)
+            .join(&first.storage_uri))
     }
 
     /// Checks a new dataset that a recipe makes from the current version of another dataset
@@ -839,7 +858,7 @@ impl PreparedDerive {
 }
 
 /// Returns the trimmed name of a dataset. Formulas write a name as `'Name'[Column]`.
-fn parse_name(value: &str) -> Result<String, DomainError> {
+pub(crate) fn parse_name(value: &str) -> Result<String, DomainError> {
     let name = value.trim();
     let valid = (1..=MAX_NAME_CHARS).contains(&name.chars().count());
     if !valid || name.contains(['[', ']', '\'', '"']) {

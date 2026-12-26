@@ -11,10 +11,12 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use datara_domain::connection::{DatabaseReader, RemoteRead, RemoteTable, Server};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::model::ModelSpec;
 use datara_domain::statistics::{EngineStatus, StatResult, StatTest, StatisticsEngine};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Mutex, OnceCell};
@@ -28,10 +30,13 @@ const SYNC_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The time limit of one request. A model training can take some minutes.
 const RUN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+/// The time limit of a read of a database. The server and the network can be slow.
+const READ_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
 /// The maximum size of a response. A larger response is an error.
 const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 
-const INSTALL_MESSAGE: &str = "Install uv to use the statistics tests. See https://docs.astral.sh/uv/ and then restart Datara.";
+const INSTALL_MESSAGE: &str = "Install uv to use the statistics, the models and the databases. See https://docs.astral.sh/uv/ and then restart Datara.";
 
 /// Runs the statistics tests and the models in a separate Python process.
 #[derive(Debug, Clone)]
@@ -169,12 +174,17 @@ impl PythonWorker {
     }
 
     /// Sends one request to the process that waits, or to a new one, and reads its response.
-    async fn call(
+    async fn call<T: DeserializeOwned>(
         &self,
         operation: &str,
         data: &Path,
         parameters: serde_json::Value,
-    ) -> Result<StatResult, DomainError> {
+    ) -> Result<T, DomainError> {
+        let limit = if operation == "databases.read" {
+            READ_TIMEOUT
+        } else {
+            RUN_TIMEOUT
+        };
         let request = serde_json::json!({
             "protocol_version": PROTOCOL_VERSION,
             "request_id": uuid_like(),
@@ -186,12 +196,12 @@ impl PythonWorker {
         // The process that waits stops after some minutes. If it stops now, a new one does the work.
         let waiting = self.idle.lock().await.take();
         if let Some(process) = waiting
-            && let Some(line) = self.answer(process, &request).await?
+            && let Some(line) = self.answer(process, &request, limit).await?
         {
             return parse_response(&line);
         }
         let process = self.start().await?;
-        match self.answer(process, &request).await? {
+        match self.answer(process, &request, limit).await? {
             Some(line) => parse_response(&line),
             None => Err(internal().with_detail("the worker stopped without a response")),
         }
@@ -203,6 +213,7 @@ impl PythonWorker {
         &self,
         mut process: Process,
         request: &str,
+        limit: Duration,
     ) -> Result<Option<String>, DomainError> {
         let work = async {
             process.stdin.write_all(request.as_bytes()).await?;
@@ -212,10 +223,13 @@ impl PythonWorker {
             limited.read_line(&mut line).await?;
             Ok::<_, std::io::Error>(line)
         };
-        let line = tokio::time::timeout(RUN_TIMEOUT, work).await.map_err(|_| {
+        let line = tokio::time::timeout(limit, work).await.map_err(|_| {
             DomainError::new(
                 ErrorCode::ValidationFailed,
-                "The work took more than 10 minutes. Use fewer rows.",
+                format!(
+                    "The work took more than {} minutes. Use fewer rows.",
+                    limit.as_secs() / 60
+                ),
             )
         })?;
         match line {
@@ -279,18 +293,105 @@ impl StatisticsEngine for PythonWorker {
 
     async fn predict(&self, data: &Path, model: &Path, output: &Path) -> Result<(), DomainError> {
         let parameters = serde_json::json!({ "model_path": model, "output_path": output });
-        self.call("models.predict", data, parameters)
+        self.call::<StatResult>("models.predict", data, parameters)
+            .await
+            .map(|_| ())
+    }
+}
+
+/// The folder for the parts of a read. A drop removes it, also after a cancel.
+struct Parts(PathBuf);
+
+impl Drop for Parts {
+    fn drop(&mut self) {
+        let folder = std::mem::take(&mut self.0);
+        // Windows refuses to delete a file while the stopped process still closes it.
+        std::thread::spawn(move || {
+            for _ in 0..50 {
+                if std::fs::remove_dir_all(&folder).is_ok() || !folder.exists() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            tracing::warn!("the parts of a database read could not be removed");
+        });
+    }
+}
+
+/// The parameters of a request to a server. The password goes to the worker through `stdin` only.
+fn server_parameters(
+    server: &Server,
+    password: Option<&str>,
+    folder: &Path,
+) -> Result<serde_json::Value, DomainError> {
+    let mut connection =
+        serde_json::to_value(server).map_err(|e| internal().with_detail(e.to_string()))?;
+    connection["password"] = serde_json::json!(password);
+    Ok(serde_json::json!({ "connection": connection, "folder": folder }))
+}
+
+fn temporary_folder() -> Parts {
+    Parts(std::env::temp_dir().join(format!("datara-{}", uuid_like())))
+}
+
+impl DatabaseReader for PythonWorker {
+    async fn test(&self, server: &Server, password: Option<&str>) -> Result<String, DomainError> {
+        #[derive(Deserialize)]
+        struct Found {
+            version: String,
+        }
+        let folder = temporary_folder();
+        let parameters = server_parameters(server, password, &folder.0)?;
+        let found: Found = self
+            .call("databases.test", Path::new(""), parameters)
+            .await?;
+        Ok(found.version)
+    }
+
+    async fn tables(
+        &self,
+        server: &Server,
+        password: Option<&str>,
+    ) -> Result<Vec<RemoteTable>, DomainError> {
+        #[derive(Deserialize)]
+        struct Found {
+            tables: Vec<RemoteTable>,
+        }
+        let folder = temporary_folder();
+        let parameters = server_parameters(server, password, &folder.0)?;
+        let found: Found = self
+            .call("databases.tables", Path::new(""), parameters)
+            .await?;
+        Ok(found.tables)
+    }
+
+    async fn read(
+        &self,
+        server: &Server,
+        password: Option<&str>,
+        read: RemoteRead<'_>,
+    ) -> Result<(), DomainError> {
+        // The parts are next to the result: the disk with the projects has the space for the data.
+        let folder = Parts(read.output.with_extension("parts"));
+        let mut parameters = server_parameters(server, password, &folder.0)?;
+        parameters["query"] = serde_json::json!(read.query);
+        parameters["limit"] = serde_json::json!(read.limit);
+        parameters["sync"] = serde_json::json!(read.sync);
+        parameters["output_path"] = serde_json::json!(read.output);
+        let previous = read.previous.unwrap_or(Path::new(""));
+        self.call::<serde_json::Value>("databases.read", previous, parameters)
             .await
             .map(|_| ())
     }
 }
 
 #[derive(Debug, Deserialize)]
-struct Response {
+#[serde(bound = "T: DeserializeOwned")]
+struct Response<T> {
     protocol_version: String,
     status: String,
     #[serde(default)]
-    result: Option<StatResult>,
+    result: Option<T>,
     #[serde(default)]
     error: Option<WorkerError>,
 }
@@ -302,8 +403,8 @@ struct WorkerError {
 }
 
 /// Reads the response line. A user error of the worker keeps its message.
-fn parse_response(line: &str) -> Result<StatResult, DomainError> {
-    let response: Response = serde_json::from_str(line.trim())
+fn parse_response<T: DeserializeOwned>(line: &str) -> Result<T, DomainError> {
+    let response: Response<T> = serde_json::from_str(line.trim())
         .map_err(|e| internal().with_detail(format!("bad response: {e}")))?;
     if response.protocol_version != PROTOCOL_VERSION {
         return Err(internal().with_detail("the worker uses another protocol version"));
@@ -348,14 +449,19 @@ fn internal() -> DomainError {
 
 #[cfg(test)]
 mod tests {
+    use datara_domain::connection::{DatabaseKind, Security};
+
     use super::*;
 
     #[test]
     fn responses_map_to_results_and_errors() {
         let ok = r#"{"protocol_version":"1.0","request_id":"1","status":"completed","result":{"metrics":[{"name":"p-value","value":null}],"table":null,"conclusion":"c"}}"#;
-        assert_eq!(parse_response(ok).unwrap().metrics[0].value, None);
+        assert_eq!(
+            parse_response::<StatResult>(ok).unwrap().metrics[0].value,
+            None
+        );
         let user = r#"{"protocol_version":"1.0","request_id":"1","status":"failed","error":{"code":"VALIDATION_FAILED","message":"Each group needs 2 or more values."}}"#;
-        let err = parse_response(user).unwrap_err();
+        let err = parse_response::<StatResult>(user).unwrap_err();
         assert_eq!(
             (err.code(), err.message()),
             (
@@ -370,7 +476,7 @@ mod tests {
             r#"{"protocol_version":"1.0","status":"failed","error":{"code":"INTERNAL_ERROR","message":"x"}}"#,
         ] {
             assert_eq!(
-                parse_response(bad).unwrap_err().code(),
+                parse_response::<StatResult>(bad).unwrap_err().code(),
                 ErrorCode::InternalError,
                 "{bad}"
             );
@@ -420,5 +526,34 @@ mod tests {
             process.child.kill().await.unwrap();
         }
         assert!(worker.run(&data, &test).await.is_ok());
+
+        // No server answers on port 1. The message of the driver goes to the user.
+        let server = Server {
+            kind: DatabaseKind::Postgres,
+            host: "127.0.0.1".into(),
+            port: Some(1),
+            database: "shop".into(),
+            user: "ana".into(),
+            security: Security::Off,
+        };
+        let err = DatabaseReader::test(&worker, &server, Some("test-1"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::ValidationFailed);
+        assert!(
+            err.message().starts_with("PostgreSQL: "),
+            "{}",
+            err.message()
+        );
+        let output = temp.path().join("out.parquet");
+        let read = RemoteRead {
+            query: "DELETE FROM orders",
+            limit: None,
+            sync: None,
+            previous: None,
+            output: &output,
+        };
+        let err = worker.read(&server, None, read).await.unwrap_err();
+        assert!(err.message().contains("only reads"), "{}", err.message());
     }
 }

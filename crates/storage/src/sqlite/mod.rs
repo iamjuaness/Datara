@@ -4,6 +4,7 @@
 //! from `crates/storage/migrations`.
 
 mod analysis_repository;
+mod connection_repository;
 mod dataset_repository;
 mod job_repository;
 mod model_repository;
@@ -20,6 +21,7 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
 pub use analysis_repository::SqliteAnalysisRepository;
+pub use connection_repository::SqliteConnectionRepository;
 pub use dataset_repository::SqliteDatasetRepository;
 pub use job_repository::SqliteJobRepository;
 pub use model_repository::SqliteModelRepository;

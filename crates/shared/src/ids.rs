@@ -78,6 +78,8 @@ define_id!(
     ProviderId,
     /// Identifies a data source.
     SourceId,
+    /// Identifies a connection to a database server.
+    ConnectionId,
     /// Identifies one error or request in logs and IPC responses.
     TraceId,
 );

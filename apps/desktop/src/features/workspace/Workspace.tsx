@@ -7,6 +7,7 @@ import { Button, cn } from "../../components/ui";
 import { useDocument } from "../../lib/document";
 import { setTheme, useTheme } from "../../lib/theme";
 import { AnalyzeView } from "../analyze/AnalyzeView";
+import { DatabaseDialog } from "../connections/DatabaseDialog";
 import { DataView } from "../data/DataView";
 import { datasetQuery, useApplyRecipe, useDatasets, useRefreshDataset, type DatasetDetail, type Step } from "../datasets/api";
 import { ImportDialog } from "../datasets/ImportDialog";
@@ -104,6 +105,7 @@ function Loaded({
   // The start page sends the files that the user opened there.
   const files = useFiles((location.state as { files?: string[] } | null)?.files);
   const [entering, setEntering] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Step[]>>({});
   const [applying, setApplying] = useState<Record<string, string>>({});
@@ -197,12 +199,13 @@ function Loaded({
     },
     applying: Object.keys(applying),
     getData: () => void files.select(),
+    getDatabase: () => setConnecting(true),
     enterData: () => setEntering(true),
     refreshAll: () => {
       for (const dataset of datasets) {
-        refresh.mutate(dataset.id, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
+        refresh.mutate({ datasetId: dataset.id }, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
       }
-      setNotice({ kind: "info", text: "Datara reads the files again." });
+      setNotice({ kind: "info", text: "Datara reads the files and the databases again." });
     },
     notify: setNotice,
     aiWork,
@@ -260,6 +263,7 @@ function Loaded({
           </div>
         )}
         <ImportDialog key={files.path} projectId={project.id} path={files.path} onClose={files.next} />
+        <DatabaseDialog projectId={project.id} open={connecting} onClose={() => setConnecting(false)} />
         <EnterDataDialog open={entering} onClose={() => setEntering(false)} />
       </div>
     </WorkspaceContext>

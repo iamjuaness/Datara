@@ -73,7 +73,7 @@ let clipboard: Visual[] = [];
 
 /** The Report view: pages with visuals, and the Filters, Visualizations and Data panes, like Power BI. */
 export function ReportView() {
-  const { project, datasets, tables, model, report, drafts, getData, enterData, refreshAll, selectTable, notify } = useWorkspace();
+  const { project, datasets, tables, model, report, drafts, getData, getDatabase, enterData, refreshAll, selectTable, notify } = useWorkspace();
   const client = useQueryClient();
   const navigate = useNavigate();
   const exportPng = useExportPng();
@@ -309,12 +309,13 @@ export function ReportView() {
               icon: Database,
               menu: [
                 { label: "Files (CSV, Excel, Parquet, SQLite)", onSelect: getData },
+                { label: "Database (PostgreSQL, MySQL, SQL Server, Oracle)", onSelect: getDatabase },
                 { label: "Enter or paste data", onSelect: enterData },
                 { label: "New table from SQL", onSelect: () => go("sql") },
               ],
             },
             { label: "Transform data", icon: Table2, onClick: () => go("data") },
-            { label: "Refresh", icon: RefreshCw, onClick: refreshAll, hint: "Read all files again" },
+            { label: "Refresh", icon: RefreshCw, onClick: refreshAll, hint: "Read all the sources again" },
           ],
         },
         {
