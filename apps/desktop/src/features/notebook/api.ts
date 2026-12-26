@@ -81,16 +81,27 @@ export async function publish(client: QueryClient, projectId: string, saved: Sav
 }
 
 const packagesKey = ["notebook", "packages"];
+const packagesSchema = z.object({ python: z.string().nullable(), packages: z.array(z.string()) });
 
-export function usePackages() {
-  return useQuery({ queryKey: packagesKey, queryFn: () => invokeCommand("notebook_packages", z.array(z.string())) });
+/** The packages that the user installed. `python` has a version if the project has its own Python. */
+export function usePackages(projectId: string) {
+  return useQuery({ queryKey: [...packagesKey, projectId], queryFn: () => invokeCommand("notebook_packages", packagesSchema, { projectId }) });
 }
 
-export function useInstallPackage() {
+export function useInstallPackage(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) => invokeCommand("notebook_install", z.null(), { package: name }),
+    mutationFn: (name: string) => invokeCommand("notebook_install", z.null(), { projectId, package: name }),
     onSuccess: () => client.invalidateQueries({ queryKey: packagesKey }),
+  });
+}
+
+/** Gives the project its own Python of a version. `null` goes back to the Python of all the projects. */
+export function useSetPython(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (version: string | null) => invokeCommand("notebook_set_python", z.null(), { projectId, version }),
+    onSettled: () => Promise.all([client.invalidateQueries({ queryKey: packagesKey }), client.invalidateQueries({ queryKey: stateKey(projectId) })]),
   });
 }
 

@@ -8,6 +8,7 @@ const sales: Project = {
   id: "019b2c4e-0000-7000-8000-000000000001",
   name: "Sales",
   description: "Quarterly sales",
+  private: false,
   created_at: "2026-12-18T10:00:00Z",
   updated_at: "2026-12-18T10:00:00Z",
 };

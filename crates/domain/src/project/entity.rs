@@ -11,6 +11,8 @@ pub struct Project {
     pub id: ProjectId,
     pub name: ProjectName,
     pub description: Option<ProjectDescription>,
+    /// The data of a private project go only to the AI models of the computer.
+    pub private: bool,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -23,20 +25,23 @@ impl Project {
             id: ProjectId::new(),
             name,
             description,
+            private: false,
             created_at: now,
             updated_at: now,
         }
     }
 
-    /// Changes the name and the description. `now` becomes the new `updated_at`.
+    /// Changes the name, the description and the privacy. `now` becomes the new `updated_at`.
     pub fn edit(
         &mut self,
         name: ProjectName,
         description: Option<ProjectDescription>,
+        private: bool,
         now: Timestamp,
     ) {
         self.name = name;
         self.description = description;
+        self.private = private;
         self.updated_at = now;
     }
 }

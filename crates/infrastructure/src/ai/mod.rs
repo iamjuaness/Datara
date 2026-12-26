@@ -265,6 +265,23 @@ impl KeyringStore {
         let service = format!("{}.database", self.service);
         keyring::Entry::new(&service, &id.to_string()).map_err(store_error)
     }
+
+    fn kaggle(&self) -> Result<keyring::Entry, DomainError> {
+        let service = format!("{}.kaggle", self.service);
+        keyring::Entry::new(&service, "api-key").map_err(store_error)
+    }
+
+    pub(crate) fn kaggle_key(&self) -> Result<Option<String>, DomainError> {
+        read(&self.kaggle()?)
+    }
+
+    pub(crate) fn set_kaggle_key(&self, key: &str) -> Result<(), DomainError> {
+        self.kaggle()?.set_password(key).map_err(store_error)
+    }
+
+    pub(crate) fn delete_kaggle_key(&self) -> Result<(), DomainError> {
+        remove(&self.kaggle()?)
+    }
 }
 
 fn read(entry: &keyring::Entry) -> Result<Option<String>, DomainError> {

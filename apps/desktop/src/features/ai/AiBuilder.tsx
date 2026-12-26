@@ -62,7 +62,7 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
     try {
       onPhase("The dashboard is in the report. The model reads its results…");
       const results = await resultsOf(client, chartsOf(checked), after.tables, after.model);
-      const { conclusions, nextSteps } = await conclusionsOf(ask, results);
+      const { conclusions, nextSteps } = await conclusionsOf({ ...ask, projectId: workspace.project.id }, results);
       const good = conclusions.filter((c) => !c.problem).map((c) => ({ title: c.title, text: c.source ? `${c.text}\nSource: ${c.source.title}` : c.text }));
       const next = nextSteps.length > 0 ? [{ title: "Next steps", text: nextSteps.map((s) => `• ${s}`).join("\n") }] : [];
       if (good.length + next.length > 0) report.change((doc) => withFindings(doc, [...good, ...next]));

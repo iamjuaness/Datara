@@ -128,7 +128,7 @@ export function requestIdeas(args: Request & { datasetId: string; notes: string 
 }
 
 /** Asks a model what the results of the charts say. */
-export function requestConclusions(args: Request & { results: string }): Promise<AiConclusions> {
+export function requestConclusions(args: Request & { projectId: string; results: string }): Promise<AiConclusions> {
   return invokeCommand("ai_conclude", conclusionsSchema, args);
 }
 

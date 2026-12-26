@@ -299,7 +299,11 @@ mod tests {
                 worker(),
                 datara_storage::sqlite::SqliteAnalysisRepository::new(pool.clone()),
             ))
-            .manage(crate::commands::ai::service(datasets_service(
+            .manage(crate::commands::ai::service(
+                SqliteProjectRepository::new(pool.clone()),
+                datasets_service(&pool, &storage),
+            ))
+            .manage(crate::commands::kaggle::service(datasets_service(
                 &pool, &storage,
             )))
             .manage(Models::new(
@@ -322,7 +326,15 @@ mod tests {
             .invoke_handler(tauri::generate_handler![
                 projects::project_create,
                 projects::project_list,
+                projects::project_update,
                 projects::project_delete,
+                crate::commands::kaggle::kaggle_has_key,
+                crate::commands::kaggle::kaggle_set_key,
+                crate::commands::kaggle::kaggle_delete_key,
+                crate::commands::kaggle::kaggle_download,
+                crate::commands::kaggle::kaggle_check,
+                crate::commands::kaggle::kaggle_submit,
+                crate::commands::kaggle::kaggle_submissions,
                 projects::project_save_file,
                 projects::project_open_file,
                 projects::project_save_all,
@@ -2213,14 +2225,93 @@ mod tests {
             invoke(
                 &app,
                 "ai_conclude",
-                json!({ "provider": "openrouter", "model": "m", "goal": "Sales?", "results": results }),
+                json!({ "projectId": project_id, "provider": "openrouter", "model": "m", "goal": "Sales?", "results": results }),
             )
         };
         assert_eq!(conclude("30").unwrap()["findings"][0]["text"], "30");
         assert_eq!(conclude(" ").unwrap_err()["code"], "VALIDATION_FAILED");
 
+        // A private project uses only the models of this computer.
+        let private = json!({ "projectId": project_id, "input": { "name": "Sales", "description": null, "private": true } });
+        assert_eq!(
+            invoke(&app, "project_update", private).unwrap()["private"],
+            true
+        );
+        for refused in [
+            ask("openrouter", "m"),
+            plan(json!([dataset["id"]])),
+            conclude("30"),
+        ] {
+            let message = refused.unwrap_err()["message"].clone();
+            assert!(message.as_str().unwrap().contains("private"), "{message}");
+        }
+        ask("ollama", "qwen3.5:latest").unwrap();
+
         invoke(&app, "ai_delete_key", json!({ "provider": "openrouter" })).unwrap();
         assert_eq!(status()[0]["has_key"], false);
+    }
+
+    #[test]
+    fn a_submission_goes_to_kaggle_only_if_it_agrees_with_the_sample() {
+        let app = app();
+        let project_id = create_project(&app);
+        let options =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let table = |name: &str, text: &str| {
+            let path = app.data.path().join(name);
+            fs::write(&path, text).unwrap();
+            import(&app, &project_id, &path, options.clone())["id"].clone()
+        };
+        let sample = table("sample.csv", "Id,Survived\n1,0\n2,0\n");
+        let good = table("good.csv", "Survived,Id,age\n1.0,2,30\n0.0,1,20\n");
+        let bad = table("bad.csv", "Id,Survived\n1,0\n1,1\n");
+
+        assert_eq!(invoke(&app, "kaggle_has_key", json!({})).unwrap(), false);
+        invoke(&app, "kaggle_set_key", json!({ "key": "wrong" })).unwrap_err();
+        assert_eq!(
+            invoke(&app, "kaggle_set_key", json!({ "key": "KGAT_1" })).unwrap(),
+            Value::Null
+        );
+        assert_eq!(invoke(&app, "kaggle_has_key", json!({})).unwrap(), true);
+
+        let file = app.data.path().join("submission.csv");
+        let check = |id: &Value, path: Value| {
+            let args = json!({ "datasetId": id, "sampleId": sample, "path": path });
+            invoke(&app, "kaggle_check", args)
+        };
+        let found = check(&bad, json!(file)).unwrap();
+        assert_eq!(found["problems"].as_array().unwrap().len(), 2, "{found}");
+        assert!(!file.exists());
+        check(&sample, Value::Null).unwrap_err();
+        check(&good, json!("submission.csv")).unwrap_err();
+        assert_eq!(
+            check(&good, json!(file)).unwrap()["ignored"],
+            json!(["age"])
+        );
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "Id,Survived\n2,1\n1,0\n"
+        );
+
+        let submit = |id: &Value| {
+            let args = json!({ "datasetId": id, "sampleId": sample, "competition": "https://www.kaggle.com/c/titanic", "note": "" });
+            invoke(&app, "kaggle_submit", args)
+        };
+        assert_eq!(submit(&bad).unwrap_err()["code"], "VALIDATION_FAILED");
+        assert_eq!(submit(&good).unwrap(), "Received");
+        let sent = invoke(
+            &app,
+            "kaggle_submissions",
+            json!({ "competition": "titanic" }),
+        )
+        .unwrap();
+        assert_eq!(sent.as_array().unwrap().len(), 1);
+        assert_eq!(sent[0]["note"], "Id,Survived\n2,1\n1,0\n");
+
+        let args = json!({ "projectId": project_id, "address": "uciml/iris" });
+        let path = invoke(&app, "kaggle_download", args).unwrap();
+        let text = fs::read_to_string(path.as_str().unwrap()).unwrap();
+        assert!(text.contains("iris"), "{text}");
     }
 
     #[test]

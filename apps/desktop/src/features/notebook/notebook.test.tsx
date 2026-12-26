@@ -155,6 +155,12 @@ describe("the notebook", () => {
     fireEvent.change(dialog.getByLabelText("Package"), { target: { value: "xgboost" } });
     fireEvent.click(dialog.getByRole("button", { name: "Install" }));
     expect(await dialog.findByText("xgboost 3.0")).toBeInTheDocument();
+    // The project gets its own Python only after a confirmation.
+    fireEvent.change(dialog.getByLabelText("Python of this project"), { target: { value: "3.12" } });
+    expect(calls.some((c) => c.cmd === "notebook_set_python")).toBe(false);
+    fireEvent.click(dialog.getByRole("button", { name: "Change Python" }));
+    await waitFor(() => expect(dialog.queryByRole("button", { name: /Chang/ })).not.toBeInTheDocument());
+    expect(dialog.getByLabelText("Python of this project")).toHaveValue("3.12");
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
     // The cell ends while the user is in another view, and Datara saves its output.

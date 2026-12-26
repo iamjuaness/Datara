@@ -604,7 +604,7 @@ mod tests {
             let (hash1, hash2) = (hash("v1.parquet".into()), hash(format!("{second}.parquet")));
             let now = "2026-12-26T10:00:00.000000Z";
             self.sql(&format!(
-                "INSERT INTO projects VALUES ('{id}', 'Ventas: ''2024''', NULL, '{now}', '{now}');
+                "INSERT INTO projects VALUES ('{id}', 'Ventas: ''2024''', NULL, '{now}', '{now}', 1);
                  INSERT INTO data_sources VALUES ('{source}', '{id}', 'local.csv', 'v.csv',
                    'C:\\Users\\ana\\v.csv', NULL, '{now}', NULL);
                  INSERT INTO datasets VALUES ('{table}', '{id}', '{source}', 'v', 7, 1, 'h', '{second}', '{now}');

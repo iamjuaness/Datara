@@ -1,12 +1,13 @@
-import { CircleAlert, Copy, Download, EllipsisVertical, Pencil, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { CircleAlert, CloudUpload, Copy, Download, EllipsisVertical, Pencil, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button, cn, Dialog, DialogContent, Menu, TextField } from "../../components/ui";
 import { useDeleteDataset, useDeriveDataset, useRefreshDataset, useRenameDataset, useRuleResults, type DatasetDetail } from "../datasets/api";
 import { ExportDialog } from "../datasets/ExportDialog";
+import { SubmitDialog } from "../kaggle/SubmitDialog";
 import { renameTable, withoutTable } from "../model/doc";
 import { useWorkspace } from "../workspace/context";
 
-type Action = { kind: "rename" | "delete" | "export"; dataset: DatasetDetail };
+type Action = { kind: "rename" | "delete" | "export" | "kaggle"; dataset: DatasetDetail };
 
 /** The list of the tables of the project, with the actions of each table. */
 export function TablesPane() {
@@ -63,6 +64,7 @@ export function TablesPane() {
                     ]
                   : []),
                 { label: "Export", icon: Download, onSelect: () => setAction({ kind: "export", dataset: d }) },
+                { label: "Send to Kaggle", icon: CloudUpload, onSelect: () => setAction({ kind: "kaggle", dataset: d }) },
                 "separator",
                 { label: "Delete", icon: Trash2, danger: true, onSelect: () => setAction({ kind: "delete", dataset: d }) },
               ]}
@@ -82,6 +84,7 @@ export function TablesPane() {
         Get data
       </Button>
       {action?.kind === "export" && <ExportDialog dataset={action.dataset} onClose={close} />}
+      {action?.kind === "kaggle" && <SubmitDialog dataset={action.dataset} datasets={datasets} onClose={close} />}
       {action?.kind === "rename" && <RenameDialog dataset={action.dataset} onClose={close} />}
       {action?.kind === "delete" && <DeleteDialog dataset={action.dataset} onClose={close} />}
     </section>

@@ -10,6 +10,7 @@ pub mod flow;
 pub mod formula;
 pub mod import;
 pub mod job;
+pub mod kaggle;
 pub mod model;
 pub mod notebook;
 pub mod plugin;

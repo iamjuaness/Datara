@@ -3,7 +3,7 @@
 
 use datara_application::notebook::{Cell, NotebookService};
 use datara_domain::dataset::transform::Step;
-use datara_domain::notebook::{CellOutput, CellResult, Variable};
+use datara_domain::notebook::{CellOutput, CellResult, Packages, Variable};
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_infrastructure::python::PythonNotebooks;
 use datara_shared::ids::{DatasetId, ProjectId};
@@ -128,17 +128,31 @@ pub async fn notebook_stop(
     Ok(())
 }
 
-/// The packages that the user installed for the notebooks.
+/// The packages that the user installed for the notebooks of a project.
 #[tauri::command]
-pub async fn notebook_packages(notebooks: State<'_, Notebooks>) -> Result<Vec<String>, IpcError> {
-    Ok(notebooks.packages().await)
+pub async fn notebook_packages(
+    notebooks: State<'_, Notebooks>,
+    project_id: ProjectId,
+) -> Result<Packages, IpcError> {
+    Ok(notebooks.packages(project_id).await)
+}
+
+/// Gives a project its own Python of this version. `null` goes back to the Python of all the projects.
+#[tauri::command]
+pub async fn notebook_set_python(
+    notebooks: State<'_, Notebooks>,
+    project_id: ProjectId,
+    version: Option<String>,
+) -> Result<(), IpcError> {
+    Ok(notebooks.set_python(project_id, version.as_deref()).await?)
 }
 
 /// Installs a package of PyPI for the notebooks.
 #[tauri::command]
 pub async fn notebook_install(
     notebooks: State<'_, Notebooks>,
+    project_id: ProjectId,
     package: String,
 ) -> Result<(), IpcError> {
-    Ok(notebooks.install(&package).await?)
+    Ok(notebooks.install(project_id, &package).await?)
 }

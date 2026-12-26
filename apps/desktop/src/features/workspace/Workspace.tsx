@@ -17,6 +17,7 @@ import { FlowView } from "../flow/FlowView";
 import { newWork } from "../ai/build";
 import { GuideView } from "../guide/GuideView";
 import { useJobEvents, useJobs, type Job } from "../jobs/api";
+import { KaggleDialog } from "../kaggle/KaggleDialog";
 import { detect } from "../model/detect";
 import { EMPTY_MODEL, modelSchema, type ModelDoc } from "../model/doc";
 import { engineFacts } from "../model/facts";
@@ -129,6 +130,7 @@ function Loaded({
   const files = useFiles((location.state as { files?: string[] } | null)?.files);
   const [entering, setEntering] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [askingKaggle, setAskingKaggle] = useState(false);
   const [web, setWeb] = useState<WebFile | "ask" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Step[]>>({});
@@ -247,6 +249,7 @@ function Loaded({
     getData: () => void files.select(),
     getDatabase: () => setConnecting(true),
     getWeb: () => setWeb("ask"),
+    getKaggle: () => setAskingKaggle(true),
     enterData: () => setEntering(true),
     refreshAll: () => {
       refresh.mutate(undefined, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
@@ -325,6 +328,16 @@ function Loaded({
           <WebDialog projectId={project.id} open onClose={() => setWeb(null)} onFile={setWeb} />
         ) : (
           <ImportDialog key={web?.path} projectId={project.id} path={web?.path ?? null} address={web?.address} onClose={() => setWeb(null)} />
+        )}
+        {askingKaggle && (
+          <KaggleDialog
+            projectId={project.id}
+            onClose={() => setAskingKaggle(false)}
+            onFile={(path) => {
+              setAskingKaggle(false);
+              files.add(path);
+            }}
+          />
         )}
         <DatabaseDialog projectId={project.id} open={connecting} onClose={() => setConnecting(false)} />
         <EnterDataDialog open={entering} onClose={() => setEntering(false)} />

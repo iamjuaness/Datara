@@ -124,11 +124,7 @@ impl PythonWorker {
     }
 
     fn python(&self) -> PathBuf {
-        if cfg!(windows) {
-            self.env_dir.join("Scripts").join("python.exe")
-        } else {
-            self.env_dir.join("bin").join("python")
-        }
+        python_of(&self.env_dir)
     }
 
     /// Makes the environment match `uv.lock`. A current environment takes less than a second.
@@ -165,7 +161,17 @@ impl PythonWorker {
     /// Starts a script of the worker folder.
     async fn launch(&self, script: &str, arguments: &[&Path]) -> Result<Process, DomainError> {
         self.prepare().await?;
-        let mut command = Command::new(self.python());
+        self.launch_with(&self.python(), script, arguments)
+    }
+
+    /// Like [`Self::launch`], with the Python of another environment.
+    fn launch_with(
+        &self,
+        python: &Path,
+        script: &str,
+        arguments: &[&Path],
+    ) -> Result<Process, DomainError> {
+        let mut command = Command::new(python);
         quiet(&mut command)
             // `-I` ignores the user environment variables and the user site folder.
             .arg("-I")
@@ -462,6 +468,15 @@ fn parse_response<T: DeserializeOwned>(line: &str) -> Result<T, DomainError> {
             "the worker failed: {}",
             error.map(|e| e.message).unwrap_or_default()
         ))),
+    }
+}
+
+/// The Python program of an environment.
+fn python_of(environment: &Path) -> PathBuf {
+    if cfg!(windows) {
+        environment.join("Scripts").join("python.exe")
+    } else {
+        environment.join("bin").join("python")
     }
 }
 

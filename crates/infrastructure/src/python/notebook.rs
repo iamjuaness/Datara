@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::notebook::{
-    CellOutput, CellResult, CellWork, NotebookEngine, NotebookState, OnOutput, Variable,
+    CellOutput, CellResult, CellWork, NotebookEngine, NotebookState, OnOutput, Packages, Variable,
 };
 use datara_shared::ids::ProjectId;
 use serde::Deserialize;
@@ -19,7 +19,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 use super::{
-    MAX_RESPONSE_BYTES, Process, PythonWorker, SYNC_TIMEOUT, internal, quiet, unavailable,
+    MAX_RESPONSE_BYTES, Process, PythonWorker, SYNC_TIMEOUT, internal, python_of, quiet,
+    unavailable,
 };
 
 const STOPPED: &str =
@@ -115,14 +116,21 @@ impl PythonNotebooks {
         if let Some(kernel) = self.kernels.lock().await.get(&project_id) {
             return Ok(kernel.clone());
         }
+        let own = self.own(project_id);
         let Process {
             child,
             stdin,
             stdout,
-        } = self
-            .worker
-            .launch("notebook.py", &[folder, &self.packages])
-            .await?;
+        } = if own.version().is_some() {
+            // Its packages are in the environment, so it has no other folder with packages.
+            let none = own.folder.join("none");
+            self.worker
+                .launch_with(&python_of(&own.folder), "notebook.py", &[folder, &none])?
+        } else {
+            self.worker
+                .launch("notebook.py", &[folder, &self.packages])
+                .await?
+        };
         let kernel = Arc::new(Kernel {
             child: Mutex::new(child),
             stdin: Mutex::new(stdin),
@@ -135,6 +143,17 @@ impl PythonNotebooks {
         kernels.retain(|_, other| other.stdout.try_lock().is_err());
         kernels.insert(project_id, kernel.clone());
         Ok(kernel)
+    }
+
+    /// The place for the own Python of a project. It is not in the folder of the project, so a
+    /// project file does not have it.
+    fn own(&self, project_id: ProjectId) -> OwnPython {
+        OwnPython {
+            folder: self
+                .packages
+                .with_file_name("notebooks")
+                .join(project_id.to_string()),
+        }
     }
 
     /// Writes the versions of the packages of Datara. A package of the user must work with them.
@@ -152,6 +171,89 @@ impl PythonNotebooks {
         finish(command).await?;
         Ok(file)
     }
+}
+
+/// The packages that `notebook.py` needs, and the ones that the notebooks of Datara have.
+const BASE: [&str; 8] = [
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "pyarrow",
+    "scikit-learn",
+    "scipy",
+    "seaborn",
+    "statsmodels",
+];
+
+/// The Python environment of one project.
+struct OwnPython {
+    folder: PathBuf,
+}
+
+impl OwnPython {
+    /// The file with the version. It is the last one that Datara writes, so the environment is complete.
+    fn mark(&self) -> PathBuf {
+        self.folder.join("datara.txt")
+    }
+
+    /// `None` if the project uses the Python of all the projects.
+    fn version(&self) -> Option<String> {
+        std::fs::read_to_string(self.mark()).ok()
+    }
+
+    fn packages(&self, version: &str) -> PathBuf {
+        if cfg!(windows) {
+            self.folder.join("Lib").join("site-packages")
+        } else {
+            self.folder
+                .join("lib")
+                .join(format!("python{version}"))
+                .join("site-packages")
+        }
+    }
+}
+
+/// The packages in a folder that no other package there needs: the ones that the user asked for.
+fn requested(folder: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut needed = std::collections::HashSet::new();
+    let mut packages: Vec<String> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(name) = name.strip_suffix(".dist-info") else {
+            continue;
+        };
+        packages.push(name.replacen('-', " ", 1));
+        let metadata = std::fs::read(entry.path().join("METADATA")).unwrap_or_default();
+        for line in String::from_utf8_lossy(&metadata).lines() {
+            // An empty line ends the fields. An extra is not installed with its package.
+            match line.strip_prefix("Requires-Dist: ") {
+                Some(text) if !text.contains("extra ==") => {
+                    needed.insert(plain_name(text));
+                }
+                _ if line.is_empty() => break,
+                _ => {}
+            }
+        }
+    }
+    packages.retain(|p| !needed.contains(&plain_name(p)));
+    packages.sort();
+    packages
+}
+
+/// The name at the start of a text, in the form that is the same for `scikit_learn` and `Scikit-Learn`.
+fn plain_name(text: &str) -> String {
+    text.chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .map(|c| match c {
+            '_' | '.' => '-',
+            c => c.to_ascii_lowercase(),
+        })
+        .collect()
 }
 
 /// Waits for a `uv` command. The message has the reason that `uv` gives.
@@ -249,25 +351,72 @@ impl NotebookEngine for PythonNotebooks {
         Some(NotebookState { running, variables })
     }
 
-    async fn packages(&self) -> Vec<String> {
-        let Ok(entries) = std::fs::read_dir(&self.packages) else {
-            return Vec::new();
+    async fn packages(&self, project_id: ProjectId) -> Packages {
+        let own = self.own(project_id);
+        let Some(version) = own.version() else {
+            return Packages {
+                python: None,
+                packages: requested(&self.packages),
+            };
         };
-        let mut packages: Vec<String> = entries
-            .flatten()
-            // `uv` marks the packages that the user asked for. The others are their dependencies.
-            .filter(|entry| entry.path().join("REQUESTED").exists())
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                Some(name.strip_suffix(".dist-info")?.replacen('-', " ", 1))
-            })
-            .collect();
-        packages.sort();
-        packages
+        let mut packages = requested(&own.packages(&version));
+        packages.retain(|p| !BASE.contains(&plain_name(p).as_str()));
+        Packages {
+            python: Some(version),
+            packages,
+        }
     }
 
-    async fn install(&self, package: &str) -> Result<(), DomainError> {
+    async fn set_python(
+        &self,
+        project_id: ProjectId,
+        version: Option<&str>,
+    ) -> Result<(), DomainError> {
+        self.stop(project_id).await;
+        let own = self.own(project_id);
+        if own.folder.exists() {
+            std::fs::remove_dir_all(&own.folder).map_err(|e| {
+                unavailable("The old Python of this project could not be removed.")
+                    .with_detail(e.to_string())
+            })?;
+        }
+        let Some(version) = version else {
+            return Ok(());
+        };
         let uv = self.worker.prepare().await?;
+        let mut command = Command::new(&uv);
+        quiet(&mut command)
+            .args(["venv", "--quiet", "--python", version])
+            .arg(&own.folder);
+        let made = async {
+            finish(command).await?;
+            let mut command = Command::new(&uv);
+            quiet(&mut command)
+                .args(["pip", "install", "--quiet", "--python"])
+                .arg(python_of(&own.folder))
+                .args(BASE);
+            finish(command).await?;
+            std::fs::write(own.mark(), version).map_err(|e| internal().with_detail(e.to_string()))
+        }
+        .await;
+        if made.is_err() {
+            // The error of `uv` is the error to report.
+            let _ = std::fs::remove_dir_all(&own.folder);
+        }
+        made
+    }
+
+    async fn install(&self, project_id: ProjectId, package: &str) -> Result<(), DomainError> {
+        let uv = self.worker.prepare().await?;
+        let own = self.own(project_id);
+        if own.version().is_some() {
+            let mut command = Command::new(uv);
+            quiet(&mut command)
+                .args(["pip", "install", "--quiet", "--python"])
+                .arg(python_of(&own.folder))
+                .arg(package);
+            return finish(command).await;
+        }
         let constraints = self.constraints(&uv).await?;
         let mut command = Command::new(uv);
         quiet(&mut command)
@@ -347,9 +496,78 @@ mod tests {
         assert_eq!(notebooks.state(project).await, None);
 
         // The packages of the user go to their own folder.
-        assert_eq!(notebooks.packages().await, Vec::<String>::new());
-        let error = notebooks.install("numpy==1.0").await.unwrap_err();
+        assert_eq!(notebooks.packages(project).await, Packages::default());
+        let error = notebooks.install(project, "numpy==1.0").await.unwrap_err();
         assert_eq!(error.code(), ErrorCode::ValidationFailed);
         assert!(error.message().contains("numpy"), "{}", error.message());
+    }
+
+    #[test]
+    fn a_dependency_is_not_a_package_of_the_user() {
+        let folder = tempfile::tempdir().unwrap();
+        for (name, needs) in [
+            (
+                "Scikit_Survival-0.28.0",
+                "Requires-Dist: ecos\nRequires-Dist: scikit-learn<1.10,>=1.9",
+            ),
+            (
+                "scikit_learn-1.9.1",
+                "Requires-Dist: numpy (>=1.2)\nRequires-Dist: shap; extra == \"docs\"",
+            ),
+            ("numpy-2.5.5", ""),
+            ("ecos-2.0.14", ""),
+            ("shap-0.54.1", "\nRequires-Dist: scikit-survival"),
+        ] {
+            let package = folder.path().join(format!("{name}.dist-info"));
+            std::fs::create_dir(&package).unwrap();
+            std::fs::write(package.join("METADATA"), format!("Name: x\n{needs}\n")).unwrap();
+        }
+        assert_eq!(
+            requested(folder.path()),
+            ["Scikit_Survival 0.28.0", "shap 0.54.1"]
+        );
+    }
+
+    /// Downloads a Python and its packages, so CI does not run it:
+    /// `cargo test -p datara-infrastructure -- --ignored own_python`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the internet and some minutes"]
+    async fn a_project_can_have_its_own_python_with_other_versions() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtimes/python/worker");
+        let temp = tempfile::tempdir().unwrap();
+        let worker = PythonWorker::new(root, temp.path().join("env"));
+        let notebooks = PythonNotebooks::new(worker, temp.path().join("notebook-packages"));
+        let (project, other) = (ProjectId::new(), ProjectId::new());
+        notebooks.set_python(project, Some("3.12")).await.unwrap();
+        // This package does not accept the scikit-learn of Datara.
+        notebooks.install(project, "scikit-survival").await.unwrap();
+        let packages = notebooks.packages(project).await;
+        assert_eq!(packages.python.as_deref(), Some("3.12"));
+        assert_eq!(packages.packages.len(), 1, "{packages:?}");
+        assert_eq!(notebooks.packages(other).await, Packages::default());
+
+        let text = StdMutex::new(String::new());
+        let run = async |project| {
+            text.lock().unwrap().clear();
+            let work = code("import sys, sklearn\nprint(sys.version_info[1], sklearn.__version__)");
+            let folder = temp.path().join("work");
+            let result = notebooks
+                .run(project, &folder, &BTreeMap::new(), &work, &|output| {
+                    if let CellOutput::Text { text: part, .. } = output {
+                        text.lock().unwrap().push_str(&part);
+                    }
+                })
+                .await;
+            assert!(result.unwrap().ok);
+            text.lock().unwrap().clone()
+        };
+        let (own, shared) = (run(project).await, run(other).await);
+        assert!(own.starts_with("12 ") && own != shared, "{own} {shared}");
+
+        notebooks.set_python(project, None).await.unwrap();
+        assert_eq!(notebooks.packages(project).await, Packages::default());
+        assert_eq!(run(project).await, shared);
+        notebooks.stop(project).await;
+        notebooks.stop(other).await;
     }
 }

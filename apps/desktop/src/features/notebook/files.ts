@@ -3,15 +3,25 @@ import { z } from "zod";
 import { newId } from "../report/doc";
 import { pythonText, sourceOf, type Cell, type Notebook, type Output, type Run } from "./doc";
 
+/** A table of the project, with the name of the file that it came from. */
+type TableFile = { name: string; source: { original_name: string } };
+
+/** The files on Kaggle keep their names, but the user can give another name to a table. */
+function originalFiles(tables: TableFile[]): string {
+  const other = tables.filter(({ name, source: { original_name: file } }) => /\.(csv|tsv|parquet)$/i.test(file) && file.replace(/\.\w+$/, "") !== name);
+  return other.map((t) => `${pythonText(t.name)}: ${pythonText(t.source.original_name)}`).join(", ");
+}
+
 /**
  * The code that `table`, `save` and the SQL cells need out of Datara.
  * shortcut: a query must name its tables. The name `data` works only in Datara.
  */
-function setup(notebook: Notebook, tables: string[]): string {
+function setup(notebook: Notebook, tables: TableFile[]): string {
   const hasSql = notebook.cells.some((c) => c.kind === "sql");
   const logs = notebook.cells.some((c) => c.source.includes("log_model("));
   const lines = [
     "# Datara made this cell. Export each table from Datara to this folder as a Parquet or CSV file.",
+    "# On Kaggle, the notebook reads the original files.",
     "from pathlib import Path",
     "",
     ...(hasSql ? ["import duckdb  # pip install duckdb"] : []),
@@ -19,16 +29,25 @@ function setup(notebook: Notebook, tables: string[]): string {
     "import pyarrow.parquet as pq",
     "",
     "",
+    `FILES = {${originalFiles(tables)}}`,
+    "",
+    "",
     "def table(name):",
-    '    if Path(f"{name}.parquet").exists():',
-    '        return pq.read_table(f"{name}.parquet").to_pandas(date_as_object=False)',
-    '    if Path(f"{name}.csv").exists():',
-    '        return pd.read_csv(f"{name}.csv")',
+    '    names = [f"{name}.parquet", f"{name}.csv", f"{name}.tsv", *([FILES[name]] if name in FILES else [])]',
+    '    kaggle = [path for file in names for path in sorted(Path("/kaggle/input").rglob(file))]',
+    "    for path in [*map(Path, names), *kaggle]:",
+    "        if not path.exists():",
+    "            continue",
+    '        if path.suffix.lower() == ".parquet":',
+    "            return pq.read_table(path).to_pandas(date_as_object=False)",
+    '        return pd.read_csv(path, sep="\\t" if path.suffix.lower() == ".tsv" else ",")',
     '    raise FileNotFoundError(f"Export the table {name} from Datara to {Path.cwd()} as a Parquet file.")',
     "",
     "",
     "def save(data, name):",
     '    data.to_parquet(f"{name}.parquet")',
+    '    if name == "submission":',
+    '        data.to_csv("submission.csv", index=False)',
   ];
   if (logs) lines.push("", "", "def log_model(name, **result):", '    print(f"Result of {name}: {result}")');
   if (hasSql) {
@@ -37,7 +56,7 @@ function setup(notebook: Notebook, tables: string[]): string {
       "",
       "def sql(query):",
       "    connection = duckdb.connect()",
-      `    for name in [${tables.map(pythonText).join(", ")}]:`,
+      `    for name in [${tables.map((t) => pythonText(t.name)).join(", ")}]:`,
       "        if name.lower() in query.lower():",
       "            connection.register(name, table(name))",
       "    return connection.sql(query).df()",
@@ -84,7 +103,7 @@ function jupyterOutput(output: Output) {
 }
 
 /** Writes a Jupyter notebook. A SQL cell becomes Python code, and its metadata keeps the query for Datara. */
-export function toJupyter(notebook: Notebook, runs: Record<string, Run>, tables: string[]): string {
+export function toJupyter(notebook: Notebook, runs: Record<string, Run>, tables: TableFile[]): string {
   const code = (id: string, source: string, datara: object, run?: Run) => ({
     cell_type: "code",
     id: id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64),
@@ -110,7 +129,7 @@ export function toJupyter(notebook: Notebook, runs: Record<string, Run>, tables:
 }
 
 /** Writes a Python script with the `# %%` marks that the editors know. */
-export function toScript(notebook: Notebook, tables: string[]): string {
+export function toScript(notebook: Notebook, tables: TableFile[]): string {
   const cells = notebook.cells.map((cell) =>
     cell.kind === "text" ? `# %% [markdown]\n${cell.source.split("\n").map((l) => `# ${l}`.trimEnd()).join("\n")}` : `# %%\n${codeOf(cell)}`,
   );

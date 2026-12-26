@@ -203,7 +203,7 @@ export function stopWork<T extends Work>(set: (update: (work: T) => T) => void, 
 export const newWork = (): AiWork => ({ phase: null, error: null, project: null, plan: null, result: null, run: null });
 
 /** Asks what the results say, and looks for each number of the text in the results. `intro` tells what the results are. */
-export async function conclusionsOf<E extends Evidence>(ask: Ask, results: E[], intro = ""): Promise<{ conclusions: Conclusion<E>[]; nextSteps: string[] }> {
+export async function conclusionsOf<E extends Evidence>(ask: Ask & { projectId: string }, results: E[], intro = ""): Promise<{ conclusions: Conclusion<E>[]; nextSteps: string[] }> {
   const { findings, next_steps } = await requestConclusions({ ...ask, results: intro + resultsText(results) });
   return {
     conclusions: findings.map((finding) => {

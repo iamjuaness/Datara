@@ -6,6 +6,7 @@ export const project = {
   id: "019b2c4e-0000-7000-8000-000000000001",
   name: "Sales",
   description: null,
+  private: false,
   created_at: "2026-12-18T10:00:00Z",
   updated_at: "2026-12-18T10:00:00Z",
 };
@@ -299,6 +300,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
   let models: Record<string, unknown>[] = [];
   let hasKey = false;
   let packages: string[] = [];
+  let python: string | null = null;
+  let kaggleKey = false;
   let rules: { check: string }[] = [];
   let connections: (typeof connection)[] = [];
   let catalog: Catalog = { description: "", columns: [] };
@@ -325,6 +328,27 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return [file];
       case "plugin_list":
         return [plugin];
+      case "kaggle_has_key":
+        return kaggleKey;
+      case "kaggle_set_key":
+        kaggleKey = true;
+        return null;
+      case "kaggle_download":
+        return "C:\\data\\tmp\\titanic.zip";
+      case "kaggle_check": {
+        const id = (args as Args & { sampleId: string }).sampleId;
+        return { rows: 2, columns: ["Id", "Survived"], ignored: ["age"], problems: id.endsWith("d3") ? ["1 row is repeated. `Id`: 1."] : [] };
+      }
+      case "kaggle_submit":
+        return "Successfully submitted";
+      case "kaggle_submissions":
+        return [{ date: "2026-12-26T10:00:00Z", file: "submission.csv", note: "first", status: "complete", public_score: "0.775", private_score: null, error: null }];
+      case "kaggle_push_notebook":
+        return { name: "ana/sales-notebook-1", address: "https://www.kaggle.com/code/ana/sales-notebook-1", version: 1 };
+      case "kaggle_notebook_run":
+        return { status: "complete", message: null };
+      case "kaggle_submit_notebook":
+        return "Kaggle received the submission.";
       case "import_web":
         if (!(args as Args & { address: string }).address.startsWith("http")) throw { code: "VALIDATION_FAILED", message: "Enter a full address.", trace_id: "t" };
         return "C:\\data\\tmp\\sales.json";
@@ -395,7 +419,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return null;
       case "dataset_get":
         if (!datasets.length) throw { code: "DATASET_NOT_FOUND", message: "The dataset does not exist.", trace_id: "t" };
-        return { ...dataset, ...detail };
+        return { ...(datasets.find((d) => d.id === (args as Args & { datasetId?: string }).datasetId) ?? dataset), ...detail };
       case "dataset_preview":
         if (JSON.stringify((args as Args).page?.steps ?? []).includes("broken")) throw { code: "VALIDATION_FAILED", message: "The column `broken` does not exist.", trace_id: "t" };
         if (hasStep(args as Args, "aggregate")) return summary(args as Args);
@@ -536,7 +560,10 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
       case "notebook_save_file":
         return null;
       case "notebook_packages":
-        return packages;
+        return { python, packages };
+      case "notebook_set_python":
+        python = (args as Args & { version: string | null }).version;
+        return null;
       case "notebook_install":
         packages = ["xgboost 3.0"];
         return null;

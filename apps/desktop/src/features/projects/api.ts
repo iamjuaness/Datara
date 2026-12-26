@@ -8,6 +8,8 @@ const projectSchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().nullable(),
+  /** The data of a private project go only to the AI models of the computer. */
+  private: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -17,6 +19,7 @@ export type Project = z.infer<typeof projectSchema>;
 export type ProjectInput = {
   name: string;
   description: string | null;
+  private: boolean;
 };
 
 const projectsKey = ["projects"] as const;

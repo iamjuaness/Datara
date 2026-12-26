@@ -87,7 +87,7 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
     void doWork(set, "The model reads the results…", async () => {
       const evidence = evidenceOf(answered, await personalColumns(client, [table]), table.id);
       if (evidence.length === 0) throw new Error("All the results have columns with personal data, so Datara sent nothing to the model.");
-      return { conclusions: await conclusionsOf(ask, evidence, INTRO) };
+      return { conclusions: await conclusionsOf({ ...ask, projectId: project.id }, evidence, INTRO) };
     });
 
   /** The idea goes back to the list of the ideas that did not run. */

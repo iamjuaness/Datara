@@ -8,27 +8,21 @@ use std::time::Duration;
 
 use datara_domain::error::{DomainError, ErrorCode};
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, HeaderMap};
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Client, Response, StatusCode, Url};
 
 /// The largest file that Datara reads from the web.
 const MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
-const EXTENSIONS: [&str; 13] = [
+const EXTENSIONS: [&str; 14] = [
     "csv", "tsv", "txt", "xlsx", "xls", "parquet", "sqlite", "sqlite3", "db", "json", "jsonl",
-    "ndjson", "geojson",
+    "ndjson", "geojson", "zip",
 ];
 
 /// Reads the file at `address` into `folder` and returns its path. The extension of the file is
 /// the extension of its true format.
 pub(crate) async fn download(address: &str, folder: &Path) -> Result<PathBuf, DomainError> {
     let url = file_address(check(address)?);
-    let client = Client::builder()
-        .user_agent("Datara")
-        .connect_timeout(Duration::from_secs(20))
-        .read_timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| no_answer(&e))?;
-    let mut response = client.get(url).send().await.map_err(|e| no_answer(&e))?;
+    let response = client()?.get(url).send().await.map_err(|e| no_answer(&e))?;
     match response.status() {
         status if status.is_success() => {}
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
@@ -45,6 +39,20 @@ pub(crate) async fn download(address: &str, folder: &Path) -> Result<PathBuf, Do
             )));
         }
     }
+    save(response, folder).await
+}
+
+pub(crate) fn client() -> Result<Client, DomainError> {
+    Client::builder()
+        .user_agent("Datara")
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|e| no_answer(&e))
+}
+
+/// Writes the file of an answer into `folder` and returns its path.
+pub(crate) async fn save(mut response: Response, folder: &Path) -> Result<PathBuf, DomainError> {
     if response.content_length().is_some_and(|n| n > MAX_BYTES) {
         return Err(too_large());
     }
@@ -97,7 +105,7 @@ fn not_saved(err: &std::io::Error) -> DomainError {
 }
 
 /// The detail does not have the address, because an address can have a key.
-fn no_answer(err: &reqwest::Error) -> DomainError {
+pub(crate) fn no_answer(err: &reqwest::Error) -> DomainError {
     let cause = if err.is_timeout() {
         "the server took too much time"
     } else if err.is_connect() {
@@ -201,6 +209,7 @@ fn file_name(url: &Url, headers: &HeaderMap, start: &[u8]) -> String {
 fn format_of(content_type: &str, start: &[u8]) -> &'static str {
     let first = start.iter().find(|b| !b.is_ascii_whitespace());
     match start {
+        [b'P', b'K', 3, 4, ..] if content_type.ends_with("/zip") => "zip",
         [b'P', b'K', 3, 4, ..] => "xlsx",
         [0xD0, 0xCF, 0x11, 0xE0, ..] => "xls",
         [b'P', b'A', b'R', b'1', ..] => "parquet",

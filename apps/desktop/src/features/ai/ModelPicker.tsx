@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Button, cn, Select, TextField } from "../../components/ui";
+import { useWorkspace } from "../workspace/context";
 import { useAiModels, useAiStatus, useDeleteKey, useSetKey, type Provider } from "./api";
 
 const PROVIDER_KEY = "datara.ai.provider";
@@ -28,10 +29,13 @@ export const INFO: Record<Provider, { name: string; price: string; key?: string;
 /** The provider and the model that the user selected. All AI tools share the selection. */
 export function useAiChoice() {
   const status = useAiStatus();
-  const [provider, setProvider] = useState<Provider>(() => {
+  const isPrivate = useWorkspace().project.private;
+  const [selected, setProvider] = useState<Provider>(() => {
     const saved = localStorage.getItem(PROVIDER_KEY);
     return saved && saved in INFO ? (saved as Provider) : "openrouter";
   });
+  // The backend refuses the other providers for a private project.
+  const provider = isPrivate ? "ollama" : selected;
   const current = status.data?.find((p) => p.id === provider);
   const ready = current !== undefined && (!current.needs_key || current.has_key);
   const list = useAiModels(provider, ready);
@@ -41,6 +45,7 @@ export function useAiChoice() {
   const models = list.data ?? [];
   return {
     status,
+    isPrivate,
     provider,
     current,
     /** `true` if the provider has the key that it needs. */
@@ -63,11 +68,11 @@ export type AiChoice = ReturnType<typeof useAiChoice>;
 
 /** The list of providers, and the form for the key of the selected one. */
 export function ProviderPicker({ choice }: { choice: AiChoice }) {
-  const { status, provider, current, ready, setProvider } = choice;
+  const { status, isPrivate, provider, current, ready, setProvider } = choice;
   return (
     <>
       <div role="radiogroup" aria-label="AI provider" className="grid gap-2 sm:grid-cols-3">
-        {status.data?.map(({ id }) => (
+        {status.data?.filter((p) => !isPrivate || !p.needs_key).map(({ id }) => (
           <label
             key={id}
             className={cn(
@@ -81,6 +86,7 @@ export function ProviderPicker({ choice }: { choice: AiChoice }) {
           </label>
         ))}
       </div>
+      {isPrivate && <p className="text-xs">This project is private, so only a model on this computer can read its data.</p>}
       <p className="text-xs text-text-muted">{INFO[provider].text}</p>
       {status.error && <ErrorText message={status.error.message} />}
       {current && !ready && <KeyForm key={provider} provider={provider} />}
