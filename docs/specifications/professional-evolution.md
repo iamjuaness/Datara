@@ -352,15 +352,51 @@ Objetivo: que un analista responda "¿cómo vamos frente al año anterior, por q
 8. Cada plantilla crea un informe sin errores con una tabla de su área, y con el mínimo de columnas.
 9. Los informes de versiones anteriores se abren sin cambios.
 
-## 11. Etapas siguientes
+## 11. Etapa 21 — Plataforma
+
+Objetivo: que un proyecto no dependa de un equipo, y que los datos de la web entren como un archivo más.
+
+**Alcance**
+
+- Un proyecto completo en un archivo `.datara`: tablas con todas sus versiones, pasos, modelo, informe, notebook, análisis, reglas y diccionario. Otra persona lo abre en su equipo.
+- Copia de todos los proyectos en una carpeta.
+- Copia diaria de la base de metadatos. Si la base está dañada al abrir, Datara usa la última copia, guarda el archivo dañado y lo dice.
+- Archivos JSON, JSON por líneas y texto delimitado con extensión `.txt`.
+- Datos de una dirección web: un archivo, la respuesta JSON de un servicio o una hoja de Google compartida con un enlace. Un refresco lee la dirección otra vez.
+
+**Fuera de alcance**
+
+- Actualizaciones firmadas. Necesitan una clave privada que solo el dueño del proyecto debe crear y guardar.
+- BigQuery y Snowflake. Son servicios de pago y no se pueden probar sin una cuenta.
+- Direcciones que piden una clave o una sesión. El notebook puede leerlas.
+- Usuarios, permisos y trabajo de varias personas en el mismo proyecto.
+
+**Reglas**
+
+- Un archivo `.datara` puede venir de otra persona. Datara no ejecuta nada de su contenido y rechaza un archivo dañado o con rutas extrañas.
+- Los modelos entrenados no van en el archivo, porque un modelo guardado puede ejecutar código. Van sus resultados, y el usuario los entrena de nuevo.
+- El archivo no contiene contraseñas, claves ni el nombre de la carpeta del usuario.
+- Abrir un archivo crea siempre un proyecto nuevo. Nunca cambia otro proyecto.
+- Datara lee una dirección web solo cuando el usuario la escribe o pide un refresco.
+
+**Criterios de aceptación**
+
+1. Un proyecto guardado y abierto de nuevo tiene los mismos valores en todas las tablas, versiones y visuales.
+2. El proyecto se puede abrir dos veces, y un cambio en una copia no cambia la otra.
+3. Un archivo cortado, con un archivo cambiado o con una ruta fuera del proyecto da un mensaje claro y no deja restos.
+4. La copia de todos los proyectos crea un archivo para cada uno.
+5. Con la base de metadatos dañada, Datara abre los proyectos de la última copia y lo dice.
+6. Un JSON con registros anidados da una tabla con una columna para cada dato. Un código como `05001` conserva sus ceros.
+7. Una dirección web entra como tabla, y el refresco trae los datos nuevos con los mismos pasos.
+8. Una página web que no es un archivo de datos da un mensaje que explica la causa.
+
+## 12. Etapas siguientes
 
 El alcance final de cada etapa se escribe en este documento antes de empezarla.
 
-**Etapa 21 — Plataforma.** Copia y restauración, exportación de un proyecto completo, conectores de red restantes y actualizaciones firmadas.
-
 **Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
 
-## 12. Prueba final del producto
+## 13. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 
