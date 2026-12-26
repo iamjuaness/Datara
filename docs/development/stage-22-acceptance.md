@@ -25,3 +25,26 @@ The test used the application in development mode on Windows 11. The file has 1,
 | Import the file, write "¿Qué cambia el abandono de los clientes?" and select **Propose ideas** | Six ideas about `Abandono`. No idea uses the name or the email. |
 | Select **Check** | Contract, charge and months: relation found. City and age: no relation found. All the verdicts agree with the truth. |
 | Measure the time of the six tests | 12 seconds. The first run after a start of the computer needed 48 seconds for five tests. |
+| Open **See the complete result** of the contract | The table of rows and expected rows, the effect (Cramér's V 0.31, medium), the method and the limits. |
+| Select **Add all to the report** | One note on the page **Findings** with the six hypotheses, their method and the correction. |
+| Change to the dark theme | All the texts are clear. |
+| Ask `qwen3.5:4b` in Ollama for ideas from the results | The answer needed 5 to 7 minutes on the processor. Datara accepted one new idea. It left out one idea, because the idea named only one column. |
+| Select **Write the conclusions with AI** with the same model | The answer needed 4 minutes. Three conclusions have correct numbers and the correct direction. Datara left out two conclusions without a number, and one of them was false. |
+
+## Problems that the tests found
+
+- Datara proposed a number with few values two times: as a group and as a number. Now it proposes it one time.
+- The local model found the correct columns, but it selected a method that does not fit them. Datara left out three of four ideas. Now Datara selects the method that fits the types of the columns.
+- The local model wrote results in its summary, but no test calculated them. Now the model gives only hypotheses and reasons, and Datara shows no summary.
+- The local model wrote "Chart 6 shows…", and Datara refused three conclusions because it did not find the number 6. Now the text has the title of the result, and Datara checks only the values.
+- Without the profile of a table, Datara left out each logistic regression with an incorrect cause. Now the test runs.
+
+## Limits
+
+- Datara without AI proposes ideas about one column to explain. It does not understand the words of the question, it only finds the names of the columns in them.
+- A research reads one table. To use columns of two tables, join them first.
+- The list of ideas stays only while the project is open. The tests stay in **Statistics**.
+- The verdict does not read the direction of a hypothesis. The user compares it with the result.
+- Datara checks the numbers of a conclusion, not its words. The local model wrote "more months" in a title with a correct lower number. The source below each conclusion shows the direction, and the user compares them.
+- A model that runs on a processor without a graphics card needs some minutes for each answer.
+- The tests did not use OpenRouter or Claude, because they need a key of the user.

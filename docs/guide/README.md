@@ -384,7 +384,7 @@ An AI model can propose more ideas. This is optional:
 2. Select **Ask the model for ideas**. Datara checks each idea with your table, and tells you why it leaves one out.
 3. If an idea has an error, select **Ask for corrected ideas**.
 4. After the first results, select **Ask for ideas from the results**. The model reads the results and proposes the next step.
-5. Select **Write the conclusions with AI**. Datara looks for each number of the text in the results.
+5. Select **Write the conclusions with AI**. Datara looks for each number of the text in the results. Compare each conclusion with its source, because Datara does not check the words.
 
 A model can also write a SQL query or Python code. Datara runs the query on your computer and shows its result. Datara does not run the Python code. Select **Open in the notebook**, read the code, and run the cell if you agree with it.
 
