@@ -1,6 +1,6 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { ChartColumn, FlaskConical, Home, NotebookPen, ListChecks, Moon, Redo2, Sun, SquareTerminal, Table2, Undo2, Waypoints, Workflow } from "lucide-react";
-import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Button, cn } from "../../components/ui";
@@ -38,7 +38,7 @@ const VIEWS = [
   { id: "model", label: "Model", icon: Waypoints, Component: ModelView },
   { id: "flow", label: "Flow", icon: Workflow, Component: FlowView },
   { id: "sql", label: "SQL", icon: SquareTerminal, Component: SqlView },
-  { id: "notebook", label: "Notebook", icon: NotebookPen, Component: NotebookView },
+  { id: "notebook", label: "Notebook", icon: NotebookPen, Component: null },
   { id: "analyze", label: "Analyze", icon: FlaskConical, Component: AnalyzeView },
 ] as const;
 
@@ -278,15 +278,8 @@ function Loaded({
             ))}
           </nav>
           <main className="flex min-w-0 flex-1 flex-col">
-            {/* A cell can run for minutes, so the notebook stays when the user opens another view. */}
-            {(inNotebook || notebookUsed) && (
-              <Activity mode={inNotebook ? "visible" : "hidden"}>
-                <ErrorBoundary>
-                  <NotebookView />
-                </ErrorBoundary>
-              </Activity>
-            )}
-            {!inNotebook && (
+            {(inNotebook || notebookUsed) && <NotebookView visible={inNotebook} />}
+            {view.Component && (
               <ErrorBoundary key={view.id}>
                 <view.Component />
               </ErrorBoundary>

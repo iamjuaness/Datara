@@ -1,23 +1,28 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useDocument } from "../../lib/document";
+import { datasetsQuery } from "../datasets/api";
 import { sqlStep } from "../datasets/steps";
 import { useWorkspace } from "../workspace/context";
 import { interrupt, publish, runCell, stateKey, stop, type NotebookState, type Work } from "./api";
 import { addOutput, EMPTY_OUTPUTS, outputsSchema, sourceOf, type Cell, type Output, type OutputsDoc, type Run } from "./doc";
 
-/** Runs the cells of a project one after the other, and keeps their outputs. */
+/**
+ * Runs the cells of a project one after the other, and keeps their outputs.
+ * shortcut: the outputs of a cell that runs are lost if the user leaves the project. Keep the runner out
+ * of the workspace if this becomes a problem.
+ */
 export function useRunner(cells: Cell[]) {
-  const { project, datasets, tableId } = useWorkspace();
+  const { project, tableId } = useWorkspace();
   const client = useQueryClient();
   const saved = useDocument<OutputsDoc>(project.id, "notebook_outputs", outputsSchema, () => EMPTY_OUTPUTS);
   /** The cell that runs, with its outputs until now. */
   const [live, setLive] = useState<{ id: string; outputs: Output[] } | null>(null);
   const [waiting, setWaiting] = useState<string[]>([]);
-  // A cell can run some minutes after the click. It uses the code and the tables of that moment.
-  const last = useRef({ cells, datasets, tableId });
+  // A cell can run some minutes after the click. It uses the code of that moment.
+  const last = useRef({ cells, tableId });
   useEffect(() => {
-    last.current = { cells, datasets, tableId };
+    last.current = { cells, tableId };
   });
   const turn = useRef(Promise.resolve());
   /** A stop changes this number, and the cells that wait do not run. */
@@ -28,14 +33,8 @@ export function useRunner(cells: Cell[]) {
     client.setQueryData<NotebookState>(stateKey(project.id), (state) => state && { ...state, ...part });
 
   async function one(id: string): Promise<boolean> {
-    const { cells, datasets, tableId } = last.current;
-    const cell = cells.find((c) => c.id === id);
+    const cell = last.current.cells.find((c) => c.id === id);
     if (!cell || cell.kind === "text" || !cell.source.trim()) return true;
-    let work: Work = { kind: "python", code: cell.source };
-    if (cell.kind === "sql") {
-      const { base, step } = sqlStep(cell.source, datasets, tableId);
-      work = { kind: "sql", datasetId: base, steps: [step], variable: cell.variable };
-    }
     let outputs: Output[] = [];
     const add = (output: Output) => {
       outputs = addOutput(outputs, output);
@@ -44,6 +43,13 @@ export function useRunner(cells: Cell[]) {
     setLive({ id, outputs });
     const run: Run = { ok: false, number: 0, milliseconds: 0, source: sourceOf(cell), outputs };
     try {
+      let work: Work = { kind: "python", code: cell.source };
+      if (cell.kind === "sql") {
+        // The cell before this one can have made a table.
+        const datasets = await client.fetchQuery({ ...datasetsQuery(project.id), staleTime: 0 });
+        const { base, step } = sqlStep(cell.source, datasets, last.current.tableId);
+        work = { kind: "sql", datasetId: base, steps: [step], variable: cell.variable };
+      }
       const result = await runCell(project.id, work, add);
       setState({ started: true, variables: result.variables });
       for (const table of result.saved) {
@@ -115,3 +121,5 @@ export function useRunner(cells: Cell[]) {
     },
   };
 }
+
+export type Runner = ReturnType<typeof useRunner>;

@@ -94,7 +94,7 @@ describe("the notebook", () => {
   });
 
   it("installs a package and keeps the cells in another view", async () => {
-    mockBackend(undefined, [dataset]);
+    const calls = mockBackend(undefined, [dataset]);
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Packages" }));
     const dialog = within(await screen.findByRole("dialog"));
@@ -103,8 +103,10 @@ describe("the notebook", () => {
     expect(await dialog.findByText("xgboost 3.0")).toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
+    // The cell ends while the user is in another view, and Datara saves its output.
     fireEvent.click(screen.getByRole("button", { name: "Run Cell 1" }));
     fireEvent.click(screen.getByRole("link", { name: "Data" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "document_save" && c.args.kind === "notebook_outputs" && JSON.stringify(c.args.body).includes("hola"))).toBe(true));
     fireEvent.click(await screen.findByRole("link", { name: "Notebook" }));
     expect(within(await output(1)).getByText("hola")).toBeInTheDocument();
   });

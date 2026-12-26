@@ -1,6 +1,7 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, FileDown, FolderOpen, Package, Play, Plus, RotateCcw, Square, SquareTerminal, StepForward, TableProperties, Type } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { Activity, useMemo, useRef, useState } from "react";
+import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { quoted, type Insert, type Names } from "../../components/CodeEditor";
 import { Button, cn, Dialog, DialogContent, Menu, TextField } from "../../components/ui";
 import { EmptyProject } from "../data/EmptyProject";
@@ -14,7 +15,7 @@ import { saveFile, useNotebookState } from "./api";
 import { CellCard, KIND } from "./CellCard";
 import { cellKinds, pythonText, starter, variableName, type Cell, type CellKind, type Notebook } from "./doc";
 import { PackagesDialog } from "./PackagesDialog";
-import { useRunner } from "./useRunner";
+import { useRunner, type Runner } from "./useRunner";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
@@ -24,13 +25,29 @@ const FILES = {
   html: { name: "HTML file", label: "HTML file with the outputs" },
 } as const;
 
-/** Python and SQL cells on the tables of the project (stage 17). */
-export function NotebookView() {
+/**
+ * Python and SQL cells on the tables of the project (stage 17). A cell can run for minutes, so the view
+ * continues its work while the user is in another view.
+ */
+export function NotebookView({ visible }: { visible: boolean }) {
+  const { tables, tableId, notebook } = useWorkspace();
+  // A project without notebooks shows this one. The first change saves it.
+  const [first] = useState<Notebook>(() => ({ id: newId(), name: "Notebook 1", cells: starter(tables.find((t) => t.id === tableId)?.name, newId) }));
+  const saved = notebook.doc.notebooks;
+  const notebooks = useMemo(() => (saved.length ? saved : [first]), [saved, first]);
+  const runner = useRunner(useMemo(() => notebooks.flatMap((n) => n.cells), [notebooks]));
+  return (
+    <Activity mode={visible ? "visible" : "hidden"}>
+      <ErrorBoundary>
+        <Page notebooks={notebooks} runner={runner} />
+      </ErrorBoundary>
+    </Activity>
+  );
+}
+
+function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) {
   const { project, tables, tableId, notebook, notify } = useWorkspace();
   const table = tables.find((t) => t.id === tableId);
-  // A project without notebooks shows this one. The first change saves it.
-  const [first] = useState<Notebook>(() => ({ id: newId(), name: "Notebook 1", cells: starter(table?.name, newId) }));
-  const notebooks = notebook.doc.notebooks.length ? notebook.doc.notebooks : [first];
   const [currentId, setCurrentId] = useState<string | null>(null);
   const current = notebooks.find((n) => n.id === currentId) ?? notebooks[0];
   const { cells } = current;
@@ -42,8 +59,6 @@ export function NotebookView() {
   const file = useRef<HTMLInputElement>(null);
   const state = useNotebookState(project.id).data;
   const saveReport = useSaveReport();
-  const all = useMemo(() => notebooks.flatMap((n) => n.cells), [notebooks]);
-  const runner = useRunner(all);
   const variables = state?.variables ?? [];
   const names: Names = { tables: tables.map((t) => ({ name: t.name, columns: t.columns.map((c) => c.name) })), variables };
 
@@ -52,7 +67,7 @@ export function NotebookView() {
   const { runs } = runner;
 
   const setNotebooks = (update: (all: Notebook[]) => Notebook[], key?: string) =>
-    notebook.change((doc) => ({ ...doc, notebooks: update(doc.notebooks.length ? doc.notebooks : [first]) }), key);
+    notebook.change((doc) => ({ ...doc, notebooks: update(doc.notebooks.length ? doc.notebooks : notebooks) }), key);
   const setCells = (update: (cells: Cell[]) => Cell[], key?: string) =>
     setNotebooks((list) => list.map((n) => (n.id === current.id ? { ...n, cells: update(n.cells) } : n)), key);
 

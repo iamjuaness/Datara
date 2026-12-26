@@ -54,6 +54,8 @@ export function useNotebookState(projectId: string) {
     queryKey: stateKey(projectId),
     queryFn: () => invokeCommand("notebook_state", stateSchema, { projectId }),
     staleTime: Infinity,
+    // A cell of an earlier visit to the project can still run.
+    refetchInterval: (query) => (query.state.data?.running ? 1000 : false),
   });
 }
 
