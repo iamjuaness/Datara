@@ -8,10 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::dataset::transform::{self, Step};
 use crate::error::{DomainError, ErrorCode};
-use crate::statistics::StatResult;
+use crate::statistics::{Metric, StatResult, StatTable};
 
 /// The maximum number of features of a model.
 pub const MAX_MODEL_FEATURES: usize = 50;
+
+/// The number of checks that a model keeps.
+pub const MAX_CHECKS: usize = 20;
 
 /// The maximum number of characters in a model name.
 pub const MAX_MODEL_NAME_CHARS: usize = 120;
@@ -62,6 +65,9 @@ pub struct ModelSpec {
     /// The date column that puts the rows in order. The newest rows are then the test rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
+    /// Searches better settings of the algorithms. The training needs more time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tune: bool,
 }
 
 impl ModelSpec {
@@ -110,6 +116,47 @@ pub struct Confusion {
     pub counts: Vec<Vec<u64>>,
 }
 
+/// The test rows that each limit finds, for a target with two values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Curve {
+    /// The test rows that have the value to find.
+    pub positives: u64,
+    pub negatives: u64,
+    /// The limit of the chance, the correct alarms and the false alarms. The highest limit is first.
+    pub points: Vec<(f64, u64, u64)>,
+}
+
+/// How a model works with the rows of today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckLevel {
+    Stable,
+    /// The score is good, but some columns changed.
+    Watch,
+    /// The model is worse, or the columns changed much.
+    Changed,
+}
+
+/// The answer of the engine to a check.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub level: CheckLevel,
+    pub metrics: Vec<Metric>,
+    /// The change of each column.
+    pub table: StatTable,
+    pub conclusion: String,
+    pub notes: Vec<String>,
+}
+
+/// A comparison of a model with later data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelCheck {
+    pub created_at: String,
+    pub dataset_name: String,
+    pub version_number: u32,
+    pub result: CheckResult,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputKind {
@@ -145,6 +192,20 @@ pub struct ModelReport {
     /// The real value and the prediction of some test rows.
     pub points: Vec<(f64, f64)>,
     pub inputs: Vec<ModelInput>,
+    /// The score of `score_name` on the test rows. A model before stage 19 has none.
+    #[serde(default)]
+    pub score: Option<f64>,
+    /// The mark of the test rows. Only the scores of models with an equal mark are comparable.
+    #[serde(default)]
+    pub test_rows: Option<String>,
+    #[serde(default)]
+    pub curve: Option<Curve>,
+    /// The names and the values that another person needs to repeat the training.
+    #[serde(default)]
+    pub settings: Vec<(String, String)>,
+    /// The checks with later data, newest first.
+    #[serde(default)]
+    pub checks: Vec<ModelCheck>,
 }
 
 /// A trained model. The model file is `models/<id>.joblib` in the project folder.
@@ -213,6 +274,7 @@ pub fn validate(spec: &ModelSpec, steps: &[Step]) -> Result<(), DomainError> {
 
 /// The port that stores the models.
 pub trait ModelRepository: Send + Sync {
+    /// Saves a model. If the model exists, only its result changes.
     fn save(&self, model: &Model) -> impl Future<Output = Result<(), DomainError>> + Send;
 
     fn get(&self, id: ModelId) -> impl Future<Output = Result<Option<Model>, DomainError>> + Send;
@@ -238,6 +300,7 @@ mod tests {
             target: target.into(),
             features: features.iter().map(|f| (*f).to_owned()).collect(),
             date: None,
+            tune: false,
         }
     }
 

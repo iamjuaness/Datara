@@ -35,6 +35,14 @@ export function chartOf(test: StatTest, table: StatTable | null, colors: Colors)
         yAxis: axis(test.right, { type: "value", scale: true, nameGap: 52 }),
         series: [{ name: "Rows", type: "scatter", symbolSize: 8, itemStyle: { opacity: 0.55 }, data: cells }],
       };
+    case "components":
+      return {
+        ...base,
+        tooltip: { trigger: "item" },
+        xAxis: axis(table.columns[0], { type: "value" }),
+        yAxis: axis(table.columns[1], { type: "value", nameGap: 48 }),
+        series: [{ name: "Rows", type: "scatter", symbolSize: 8, itemStyle: { opacity: 0.55 }, data: cells }],
+      };
     case "survival": {
       const groups = [...new Set(table.rows.map(([group]) => group))];
       const line = (group: string, column: number) => table.rows.filter((row) => row[0] === group).map((row) => [Number(row[1]), Number(row[column])]);
@@ -87,4 +95,4 @@ export function chartOf(test: StatTest, table: StatTable | null, colors: Colors)
 }
 
 /** The tests whose table is only the data of the chart. */
-export const ONLY_CHART: StatTest["test"][] = ["forecast", "correlation", "survival", "simulation"];
+export const ONLY_CHART: StatTest["test"][] = ["forecast", "correlation", "components", "survival", "simulation"];

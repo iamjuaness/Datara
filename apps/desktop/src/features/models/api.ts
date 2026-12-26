@@ -15,9 +15,39 @@ const specSchema = z.object({
   features: z.array(z.string()),
   /** The newest rows of this date column are the test rows. */
   date: z.string().optional(),
+  /** Searches better settings of the algorithms. */
+  tune: z.boolean().optional(),
 });
 
 export type ModelSpec = z.infer<typeof specSchema>;
+
+const tableSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())) });
+const metricsSchema = z.array(z.object({ name: z.string(), value: z.number().nullable() }));
+
+const curveSchema = z.object({
+  /** The test rows that have the value to find. */
+  positives: z.number(),
+  negatives: z.number(),
+  /** The limit of the chance, the correct alarms and the false alarms. The highest limit is first. */
+  points: z.array(z.tuple([z.number(), z.number(), z.number()])),
+});
+
+export type Curve = z.infer<typeof curveSchema>;
+
+const checkSchema = z.object({
+  created_at: z.string(),
+  dataset_name: z.string(),
+  version_number: z.number(),
+  result: z.object({
+    level: z.enum(["stable", "watch", "changed"]),
+    metrics: metricsSchema,
+    table: tableSchema,
+    conclusion: z.string(),
+    notes: z.array(z.string()),
+  }),
+});
+
+export type ModelCheck = z.infer<typeof checkSchema>;
 
 const reportSchema = z.object({
   algorithm: algorithmSchema.nullable(),
@@ -29,13 +59,21 @@ const reportSchema = z.object({
   positive: z.string().nullable(),
   points: z.array(z.tuple([z.number(), z.number()])),
   inputs: z.array(z.object({ name: z.string(), kind: z.enum(["number", "category", "date"]), value: z.string(), options: z.array(z.string()) })),
+  /** A model before stage 19 does not have the next values. */
+  score: z.number().nullish(),
+  /** The mark of the test rows. */
+  test_rows: z.string().nullish(),
+  curve: curveSchema.nullish(),
+  settings: z.array(z.tuple([z.string(), z.string()])).optional(),
+  /** The checks with later data, newest first. */
+  checks: z.array(checkSchema).optional(),
 });
 
 export type ModelReport = z.infer<typeof reportSchema>;
 
 const resultSchema = z.object({
-  metrics: z.array(z.object({ name: z.string(), value: z.number().nullable() })),
-  table: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())) }).nullable(),
+  metrics: metricsSchema,
+  table: tableSchema.nullable(),
   conclusion: z.string(),
   /** A model of an older version of Datara has no report. */
   report: reportSchema.optional(),
@@ -86,8 +124,17 @@ export function usePredictOne() {
 export function usePredict(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (args: { modelId: string; datasetId: string; versionId: string | null; steps: Step[] }) =>
+    mutationFn: (args: { modelId: string; datasetId: string; versionId: string | null; steps: Step[]; threshold: number | null }) =>
       invokeCommand("model_predict", jobSchema, args),
+    onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
+  });
+}
+
+/** Starts a job that compares a version with the training data. The result is the first check of the model. */
+export function useCheckModel(projectId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { modelId: string; datasetId: string; versionId: string | null; steps: Step[] }) => invokeCommand("model_check", jobSchema, args),
     onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });
 }

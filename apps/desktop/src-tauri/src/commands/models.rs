@@ -1,10 +1,12 @@
-//! Model commands: `model_train`, `model_list`, `model_delete`, `model_predict` and
-//! `model_predict_one` (spec 11.15).
-//! `model_train` and `model_predict` run in a job.
+//! Model commands: `model_train`, `model_list`, `model_delete`, `model_predict`,
+//! `model_predict_one` and `model_check` (spec 11.15 and stage 19).
+//! `model_train`, `model_predict` and `model_check` run in a job.
 
 use std::collections::BTreeMap;
 
-use datara_application::models::{ModelService, PREDICT_OPERATION, TRAIN_OPERATION};
+use datara_application::models::{
+    CHECK_OPERATION, ModelService, PREDICT_OPERATION, TRAIN_OPERATION,
+};
 use datara_domain::dataset::transform::Step;
 use datara_domain::model::{Model, ModelSpec};
 use datara_domain::statistics::StatResult;
@@ -112,7 +114,8 @@ pub async fn model_predict_one(
 }
 
 /// Starts a job that adds the columns of the model to the recipe result of a version and saves
-/// it as the new current version. The job `result_ref` is the id of the new version.
+/// it as the new current version. `threshold` is the limit of the chance for the value to find.
+/// The job `result_ref` is the id of the new version.
 #[tauri::command]
 pub async fn model_predict(
     models: State<'_, Models>,
@@ -121,9 +124,10 @@ pub async fn model_predict(
     dataset_id: DatasetId,
     version_id: Option<DatasetVersionId>,
     steps: Vec<Step>,
+    threshold: Option<f64>,
 ) -> Result<JobDto, IpcError> {
     let request = models
-        .prepare_predict(model_id, dataset_id, version_id, &steps)
+        .prepare_use("Predict with", model_id, dataset_id, version_id, &steps)
         .await?;
     let label = request.label().to_owned();
     let project_id = request.project_id();
@@ -134,10 +138,36 @@ pub async fn model_predict(
             PREDICT_OPERATION,
             &label,
             move |job| async move {
-                let version = service.predict(request, &job).await?;
+                let version = service.predict(request, threshold, &job).await?;
                 Ok(Some(version.id.to_string()))
             },
         )
+        .await?;
+    Ok(job.into())
+}
+
+/// Starts a job that compares the recipe result of a version with the training data of a model.
+/// The result is the first of the `checks` of the model. The job `result_ref` is the model id.
+#[tauri::command]
+pub async fn model_check(
+    models: State<'_, Models>,
+    jobs: State<'_, Jobs>,
+    model_id: ModelId,
+    dataset_id: DatasetId,
+    version_id: Option<DatasetVersionId>,
+    steps: Vec<Step>,
+) -> Result<JobDto, IpcError> {
+    let request = models
+        .prepare_use("Check", model_id, dataset_id, version_id, &steps)
+        .await?;
+    let label = request.label().to_owned();
+    let project_id = request.project_id();
+    let service = models.inner().clone();
+    let job = jobs
+        .submit(project_id, CHECK_OPERATION, &label, move |job| async move {
+            service.check(request, &job).await?;
+            Ok(Some(model_id.to_string()))
+        })
         .await?;
     Ok(job.into())
 }

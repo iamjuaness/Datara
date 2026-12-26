@@ -170,7 +170,7 @@ def test_the_automatic_mode_compares_models_and_explains_the_best(people):
     bad = model_call("models.predict_one", "", {"model_path": model, "values": {"age": "old"}})
     assert bad["error"]["message"] == "The value of `age` is not valid: old."
     assert model_call("models.predict", data, {"model_path": model, "output_path": out})["status"] == "completed"
-    assert pq.read_table(out).column_names[-2:] == ["prediction", "prediction_confidence"]
+    assert pq.read_table(out).column_names[-3:] == ["prediction", "prediction_confidence", "prediction_chance"]
 
 
 def test_a_column_that_counts_the_rows_stays_if_its_name_is_not_a_key(tmp_path):

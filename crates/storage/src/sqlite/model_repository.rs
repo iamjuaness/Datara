@@ -37,7 +37,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> Result<String, DomainError> {
 impl ModelRepository for SqliteModelRepository {
     async fn save(&self, model: &Model) -> Result<(), DomainError> {
         sqlx::query(
-            "INSERT INTO models (id, project_id, dataset_id, version_id, name, spec, steps, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO models (id, project_id, dataset_id, version_id, name, spec, steps, result, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET result = excluded.result",
         )
         .bind(model.id.to_string())
         .bind(model.project_id.to_string())
@@ -112,7 +112,7 @@ mod tests {
         let projects = SqliteProjectRepository::new(pool.clone());
         projects.create(&project).await.unwrap();
         let repo = SqliteModelRepository::new(pool);
-        let model = Model {
+        let mut model = Model {
             id: ModelId::new(),
             project_id: project.id,
             dataset_id: DatasetId::new(),
@@ -124,6 +124,7 @@ mod tests {
                 target: "price".into(),
                 features: vec!["size".into()],
                 date: None,
+                tune: true,
             },
             steps: vec![],
             result: StatResult {
@@ -141,12 +142,21 @@ mod tests {
                     positive: None,
                     points: vec![(1.0, 1.5)],
                     inputs: vec![],
+                    score: Some(0.9),
+                    test_rows: None,
+                    curve: None,
+                    settings: vec![("alpha".into(), "1".into())],
+                    checks: vec![],
                 }),
             },
             created_at: now,
         };
         repo.save(&model).await.unwrap();
         assert_eq!(repo.get(model.id).await.unwrap(), Some(model.clone()));
+        assert_eq!(repo.list(project.id).await.unwrap(), vec![model.clone()]);
+        // A second save changes the result, for example after a check.
+        model.result.conclusion = "Good".into();
+        repo.save(&model).await.unwrap();
         assert_eq!(repo.list(project.id).await.unwrap(), vec![model.clone()]);
         repo.delete(model.id).await.unwrap();
         assert!(repo.list(project.id).await.unwrap().is_empty());

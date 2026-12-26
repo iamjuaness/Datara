@@ -1,4 +1,5 @@
 import type { Colors } from "../report/palette";
+import type { Curve } from "./api";
 
 /** The real value (x) and the prediction (y) of the test rows. On the line, both are equal. */
 export function predictionOption(points: [number, number][], target: string, colors: Colors) {
@@ -22,6 +23,47 @@ export function predictionOption(points: [number, number][], target: string, col
     series: [
       { name: "Equal", type: "line", silent: true, showSymbol: false, tooltip: { show: false }, lineStyle: { color: colors.axis, width: 2, type: "dashed" }, data: [[low, low], [high, high]] },
       { name: "Test rows (real, prediction)", type: "scatter", symbolSize: 8, itemStyle: { color: colors.series[0], opacity: 0.55 }, data: points },
+    ],
+  };
+}
+
+/** The ROC curve and the precision-recall curve in one option, with the point of the selected limit. */
+export function curveOption(curve: Curve, selected: number, colors: Colors) {
+  const { positives, negatives, points } = curve;
+  const share = (tp: number, fp: number) => ({ found: tp / positives, alarms: fp / negatives, correct: tp / (tp + fp) });
+  const shares = points.map(([, tp, fp]) => share(tp, fp));
+  const chance = positives / (positives + negatives);
+  const axis = (name: string, gridIndex: number, gap: number) => ({
+    type: "value",
+    min: 0,
+    max: 1,
+    gridIndex,
+    name,
+    nameLocation: "middle",
+    nameGap: gap,
+    nameTextStyle: { color: colors.muted },
+    axisLabel: { color: colors.muted },
+    splitLine: { lineStyle: { color: colors.grid } },
+  });
+  const series = (index: number, data: number[][], base: number[][], name: string) => [
+    { name: "Without a model", type: "line", xAxisIndex: index, yAxisIndex: index, silent: true, showSymbol: false, tooltip: { show: false }, lineStyle: { color: colors.axis, width: 2, type: "dashed" }, data: base },
+    { name, type: "line", xAxisIndex: index, yAxisIndex: index, showSymbol: false, lineStyle: { color: colors.series[0], width: 2 }, itemStyle: { color: colors.series[0] }, data },
+    { name: "Your limit", type: "scatter", xAxisIndex: index, yAxisIndex: index, symbolSize: 12, itemStyle: { color: colors.series[1], borderColor: colors.surface, borderWidth: 2 }, data: [index === 0 ? data[selected + 1] : data[selected]] },
+  ];
+  return {
+    animation: false,
+    textStyle: { color: colors.text },
+    tooltip: { trigger: "item" },
+    title: [
+      { text: "ROC", left: "4%", top: 0, textStyle: { color: colors.text, fontSize: 13 } },
+      { text: "Precision and recall", left: "54%", top: 0, textStyle: { color: colors.text, fontSize: 13 } },
+    ],
+    grid: [{ left: 56, right: "54%", top: 28, bottom: 44 }, { left: "56%", right: 16, top: 28, bottom: 44 }],
+    xAxis: [axis("False alarms (part of the others)", 0, 28), axis("Found (recall)", 1, 28)],
+    yAxis: [axis("Found (recall)", 0, 36), axis("Correct alarms (precision)", 1, 36)],
+    series: [
+      ...series(0, [[0, 0], ...shares.map((s) => [s.alarms, s.found])], [[0, 0], [1, 1]], "ROC"),
+      ...series(1, shares.map((s) => [s.found, s.correct]), [[0, chance], [1, chance]], "Precision and recall"),
     ],
   };
 }

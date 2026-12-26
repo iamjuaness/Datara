@@ -76,7 +76,8 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `plugin_list` | none | `Plugin[]`, in id order |
 | `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
 | `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
-| `model_predict` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[] }` | `Job` with the operation `model.predict`. The job adds the columns of the model and saves the result as the new current version: `prediction` (and `prediction_confidence` for a class), `segment`, or `unusual` and `unusual_score`. On success, `result_ref` is the id of the new version. A dataset without the model features fails the job with `VALIDATION_FAILED`. |
+| `model_predict` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[], "threshold": number \| null }` | `Job` with the operation `model.predict`. The job adds the columns of the model and saves the result as the new current version: `prediction` (and `prediction_confidence` for a class, and `prediction_chance` for a target with two classes), `segment`, or `unusual` and `unusual_score`. On success, `result_ref` is the id of the new version. A dataset without the model features fails the job with `VALIDATION_FAILED`. `threshold` is the limit of the chance for the class of `positive`. `null` uses 50%. |
+| `model_check` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[] }` | `Job` with the operation `model.check`. The job compares the rows with the training data. It adds a `ModelCheck` at the start of `checks` in the report of the model, which keeps the newest 20. On success, `result_ref` is the model id. A model of an earlier version fails the job with `VALIDATION_FAILED`. |
 | `notebook_run` | `{ "projectId", "cell": Cell, "onOutput": Channel }` | `{ "ok", "milliseconds", "variables", "saved" }`. Runs a cell after the cells that wait. The channel gets each `CellOutput` while the cell runs, and `null` after the last one. An error of the code is an output, and `ok` is `false`. If the process stops, the command gives `WORKER_UNAVAILABLE` and the next cell starts a new process. |
 | `notebook_state` | `{ "projectId" }` | `{ "started", "running", "variables", "folder" }`. `folder` is the working folder of the code. |
 | `notebook_interrupt` | `{ "projectId" }` | `null`. Stops the cell that runs. The variables stay. |
@@ -84,7 +85,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `notebook_packages` | none | `string[]`: the packages that the user installed, with their versions. |
 | `notebook_install` | `{ "package" }` | `null`. Installs one package of PyPI for the notebooks. `package` is a name with an optional version. Another text, or a package that does not fit, gives `VALIDATION_FAILED`. |
 | `notebook_save_file` | `{ "path", "text" }` | `null`. Writes a notebook. `path` must be a full path that ends with `.ipynb` or `.py`. A maximum of 50 MB. A `.ipynb` file must be JSON. |
-| `model_predict_one` | `{ "modelId", "values": { [feature]: string } }` | `StatResult` for one row. `conclusion` is the prediction, the segment or `Unusual`. `metrics` has the chance of each class or the usual error. An empty text is a blank. A text that is not valid for its feature gives `VALIDATION_FAILED`. |
+| `model_predict_one` | `{ "modelId", "values": { [feature]: string } }` | `StatResult` for one row. `conclusion` is the prediction, the segment or `Unusual`. `metrics` has the chance of each class or the usual error. `table` has the part of each column in the prediction. Its first row is the mean of the training rows, and the parts add up to the prediction. It is `null` for a segment, an unusual row and a model of an earlier version. An empty text is a blank. A text that is not valid for its feature gives `VALIDATION_FAILED`. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
@@ -236,6 +237,7 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 | `ab_test` | `variant`, `outcome`, `control` (or `null`) | Compares the 2 variants of an experiment: two proportions or Welch t-test. It checks that the split of the rows is equal. |
 | `survival` | `duration`, `event` (or `null`), `group` (or `null`) | Kaplan-Meier curve of the time until an event. With `group`, also the log-rank test. Without `event`, all the rows have the event. |
 | `simulation` | `date`, `value`, `horizon`, `target` (or `null`) | 5 000 simulations of the sum of `value` in the next periods, and the part that gets to `target`. |
+| `components` | `columns` | Principal component analysis of 2 to 30 number columns with the same scale. `table` has the place of some rows on the first two components. |
 | `normality` | `column` | Shapiro-Wilk test (5 000 values or fewer) or D'Agostino K² test. 8 or more values. |
 | `regression` | `target`, `features` | Linear regression with an intercept, 1 to 10 features. A feature is a number or a category. Rows with a null are not used. |
 | `discover` | `measure`, `dimensions`, `date` (or `null`) | Ranks up to 15 patterns of `measure`: a leader, a concentration and a mean gap for each of 1 to 10 dimensions, and a monthly trend and the last month change for the date. The table has `Finding`, `Detail` and `Strength` (0 to 1). |
@@ -251,15 +253,19 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 - `details` is a second table, for example the comparison of each pair of groups.
 - An analysis before stage 18 has no `study`. Its `t_test` or `anova` comes back as `compare`.
 
-`ModelSpec` is `{ "task": "regression" | "classification" | "segments" | "anomalies", "algorithm": "auto" | "linear" | "random_forest" | "gradient_boosting", "target", "features": string[], "date"?: string }`, with 1 to 50 features (spec 11.15 and 11.22). `segments` and `anomalies` have an empty `target`. With `auto`, the worker compares all algorithms. With `date`, the newest 20% of the rows are the test rows.
+`ModelSpec` is `{ "task": "regression" | "classification" | "segments" | "anomalies", "algorithm": "auto" | "linear" | "random_forest" | "gradient_boosting", "target", "features": string[], "date"?: string, "tune"?: boolean }`, with 1 to 50 features (spec 11.15 and 11.22). `segments` and `anomalies` have an empty `target`. With `auto`, the worker compares all algorithms. With `date`, the newest 20% of the rows are the test rows. With `tune`, the worker also searches better settings for each algorithm.
 `Model` is `{ "id", "project_id", "dataset_id", "version_id", "name", "spec", "steps", "result", "created_at" }`. `result` is a `StatResult` with the scores on 20% of the rows, the permutation importance of each feature and a `report`. A model of an older version of Datara has no `report`.
 
-`ModelReport` is `{ "algorithm": string | null, "level": "good" | "fair" | "weak" | null, "score_name", "candidates": Candidate[], "notes": string[], "confusion": { "labels", "counts" } | null, "positive": string | null, "points": [number, number][], "inputs": ModelInput[] }`:
+`ModelReport` is `{ "algorithm": string | null, "level": "good" | "fair" | "weak" | null, "score_name", "candidates": Candidate[], "notes": string[], "confusion": { "labels", "counts" } | null, "positive": string | null, "points": [number, number][], "inputs": ModelInput[], "score": number | null, "test_rows": string | null, "curve": Curve | null, "settings": [string, string][], "checks": ModelCheck[] }`:
 
-- `candidates` has `{ "algorithm", "score", "spread": number | null, "seconds": number | null, "chosen" }` for the simple rule (`baseline`) and for each algorithm of the comparison.
+- `candidates` has `{ "algorithm", "score", "spread": number | null, "seconds": number | null, "chosen" }` for the simple rule (`baseline`) and for each algorithm of the comparison. The name of a candidate with better settings ends with `:tuned`.
 - `confusion` counts the test rows. A row is a real class and a column is a predicted class.
 - `points` has the real value and the prediction of some test rows.
 - `inputs` has `{ "name", "kind": "number" | "category" | "date", "value", "options" }` for the form of `model_predict_one`.
+- `score` is the value of `score_name` on the test rows. It is comparable only with a model that has the same `target`, `score_name` and `test_rows`.
+- `curve` is `{ "positives", "negatives", "points": [limit, correct alarms, false alarms][] }` for a target with two classes. It has a maximum of 100 points, and the highest limit is first.
+- `settings` has the final settings of the algorithm, the seed and the version of scikit-learn.
+- `checks` has `{ "created_at", "dataset_name", "version_number", "result": { "level": "stable" | "watch" | "changed", "metrics", "table", "conclusion", "notes" } }`, newest first.
 
 ### Flow
 

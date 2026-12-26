@@ -443,12 +443,19 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
       case "model_list":
         return models;
       case "model_predict_one":
-        return { metrics: [{ name: "Usual error", value: 2 }], table: null, conclusion: "12.5" };
+        return {
+          metrics: [{ name: "Usual error", value: 2 }],
+          table: { columns: ["Column", "Value", "Part"], rows: [["", "", "10"], ["producto", "leche", "2.5"]] },
+          conclusion: "12.5",
+        };
       case "model_delete":
         models = [];
         return null;
       case "model_predict":
         jobs = [{ ...job, operation: "model.predict", label: "Predict", status: "running", progress: 0.2, message: "Predicting" }];
+        return jobs[0];
+      case "model_check":
+        jobs = [{ ...job, operation: "model.check", label: "Check", status: "running", progress: 0.3, message: "Comparing the rows" }];
         return jobs[0];
       case "model_train":
         jobs = [{ ...job, operation: "model.train", label: "Train", status: "running", progress: 0.2, message: "Training the model" }];

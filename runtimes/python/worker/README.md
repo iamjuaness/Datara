@@ -25,6 +25,16 @@ Each answer has `metrics`, `table`, `conclusion` and `study`. The function `answ
 - `tests/test_research.py` compares the numbers with SciPy and statsmodels.
 - `common.py` has the text and number functions of all the files.
 
+## Models
+
+`models.py` has the operations `models.train`, `models.predict`, `models.predict_one` and `models.check`.
+A model is a `.joblib` file with the pipeline and with the data that a check and an explanation need.
+
+- The search of settings stops after 30 tries or 60 seconds for each algorithm.
+- An explanation has the Shapley values, from 80 runs that start at 40 training rows. The parts add up to the prediction.
+- A check uses the population stability index without its usual noise. A change must be larger than the chance (99.9%). The limits are 0.1 and 0.25.
+- `tests/test_models.py` compares the numbers with scikit-learn.
+
 ## Databases
 
 `databases.py` has three operations: `databases.test`, `databases.tables` and `databases.read`.

@@ -16,13 +16,15 @@ type Period = "day" | "week" | "month";
 type Method = "auto" | "means" | "ranks" | "pearson" | "spearman" | "kendall";
 
 const MAX_FEATURES = 10;
+const MAX_COMPONENTS = 30;
 const MAX_HORIZON = 365;
 const AUTOMATIC = "Automatic (recommended)";
 const COMPARISONS = { auto: AUTOMATIC, means: "Compare the means", ranks: "Compare the order of the values" };
 const CORRELATIONS = { auto: AUTOMATIC, pearson: "Pearson (straight line)", spearman: "Spearman (order)", kendall: "Kendall (order, few rows)" };
 
 /** The names of the columns of each question. A question without a second name has one column. */
-const COLUMNS: Record<Kind, [string, string?]> = {
+const COLUMNS: Record<Kind, [string?, string?]> = {
+  components: [],
   discover: ["Measure"],
   normality: ["Column"],
   compare: ["Value column", "Group column"],
@@ -99,8 +101,9 @@ export function StatisticsCard({
   const b = second ?? pick(best[1], a);
   const day = date ?? dates[0] ?? "";
   const happened = event ?? pairs.find((c) => c !== a) ?? "";
-  const possible = kind === "discover" || numbers.length < 2 ? groups : numbers;
-  const features = checked ?? possible.filter((c) => c !== a && c !== day).slice(0, MAX_FEATURES);
+  const joins = kind === "components";
+  const possible = joins ? numbers : kind === "discover" || numbers.length < 2 ? groups : numbers;
+  const features = checked ?? (joins ? possible.slice(0, MAX_COMPONENTS) : possible.filter((c) => c !== a && c !== day).slice(0, MAX_FEATURES));
 
   // The Python Worker adds the values with the same date, so the start of each period is sufficient.
   const grouped = ahead && period !== "day" && dates.includes(a);
@@ -119,6 +122,10 @@ export function StatisticsCard({
         return a === b ? "Select two different columns." : { test: kind, left: a, right: b };
       case "ab_test":
         return a === b ? "Select two different columns." : { test: kind, variant: a, outcome: b, control: value.trim() || null };
+      case "components": {
+        const chosen = columns.filter((c) => features.includes(c));
+        return chosen.length < 2 || chosen.length > MAX_COMPONENTS ? `Select from 2 to ${MAX_COMPONENTS} number columns.` : { test: kind, columns: chosen };
+      }
       case "normality":
         return { test: kind, column: a };
       case "survival": {
@@ -200,7 +207,7 @@ export function StatisticsCard({
             </Select>
             <p className="text-text-muted">{help}</p>
             <div className="flex flex-wrap items-end gap-3">
-              <ColumnSelect label={firstLabel} value={a} onChange={setFirst} best={best[0]} all={columns} />
+              {firstLabel && <ColumnSelect label={firstLabel} value={a} onChange={setFirst} best={best[0]} all={columns} />}
               {secondLabel && <ColumnSelect label={secondLabel} value={b} onChange={setSecond} best={best[1]} all={columns} />}
               {kind === "discover" && <ColumnSelect label="Date column" value={day} onChange={setDate} best={dates} all={others} optional />}
               {kind === "survival" && (
@@ -228,10 +235,10 @@ export function StatisticsCard({
               )}
               {kind === "simulation" && <TextField label="Target of the total (optional)" type="number" step="any" value={target} onChange={(e) => setTarget(e.target.value)} className="w-52" />}
             </div>
-            {(explains || kind === "discover") && (
+            {(explains || joins || kind === "discover") && (
               <ColumnChecks
-                legend={explains ? "Features" : "Dimensions"}
-                columns={columns.filter((c) => c !== a && (kind !== "discover" || c !== day))}
+                legend={joins ? "Number columns" : explains ? "Features" : "Dimensions"}
+                columns={joins ? numbers : columns.filter((c) => c !== a && (kind !== "discover" || c !== day))}
                 checked={features}
                 onChange={setChecked}
               />
