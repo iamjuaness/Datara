@@ -75,6 +75,9 @@ export const conditionSchema = z.enum([
 
 export const functionSchema = z.enum(["count", "distinct", "sum", "mean", "median", "min", "max", "std", "q1", "q3", "measure"]);
 
+/** How a split step finds the parts. */
+const splitModeSchema = z.enum(["first", "last", "one_surname", "two_surnames"]);
+
 // Keep in sync with crates/domain/src/dataset/transform.rs.
 /** A named formula that makes one value for a group of rows. */
 export const measureSchema = z.object({ name: z.string(), formula: z.string() });
@@ -90,7 +93,7 @@ export const stepSchema = z.discriminatedUnion("op", [
   }),
   z.object({ op: z.literal("add_column"), name: z.string(), formula: z.string() }),
   z.object({ op: z.literal("parse_date"), column: z.string(), format: z.string() }),
-  z.object({ op: z.literal("parse_number"), column: z.string(), decimal_comma: z.boolean() }),
+  z.object({ op: z.literal("parse_number"), column: z.string(), decimal_comma: z.boolean(), unit: z.string().nullish() }),
   z.object({
     op: z.literal("filter"),
     column: z.string(),
@@ -135,7 +138,18 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("change_case"), column: z.string(), case: z.enum(["lower", "upper"]) }),
   z.object({ op: z.literal("replace"), column: z.string(), from: z.string(), to: z.string().nullable().optional() }),
   z.object({ op: z.literal("remove_outliers"), column: z.string() }),
-  z.object({ op: z.literal("split"), column: z.string(), separator: z.string(), parts: z.number() }),
+  z.object({
+    op: z.literal("split"),
+    column: z.string(),
+    separator: z.string(),
+    parts: z.number(),
+    mode: splitModeSchema.optional(),
+    names: z.array(z.string()).optional(),
+    remove: z.boolean().optional(),
+  }),
+  z.object({ op: z.literal("split_rows"), column: z.string(), separator: z.string() }),
+  z.object({ op: z.literal("blank_values"), column: z.string(), values: z.array(z.string()) }),
+  z.object({ op: z.literal("map_values"), column: z.string(), pairs: z.array(z.object({ from: z.string(), to: z.string() })) }),
   z.object({ op: z.literal("unpivot"), columns: z.array(z.string()), name: z.string(), value: z.string() }),
   z.object({ op: z.literal("add_index"), name: z.string() }),
   z.object({ op: z.literal("limit"), rows: z.number() }),
@@ -170,8 +184,15 @@ const versionSchema = z.object({
 /** How to read the text values of a column that holds dates or numbers. */
 const hintSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("date"), format: z.string(), other: z.string().nullish() }),
-  z.object({ type: z.literal("number"), decimal_comma: z.boolean() }),
+  z.object({ type: z.literal("number"), decimal_comma: z.boolean(), unit: z.string().nullish(), misfits: z.number().optional() }),
 ]);
+
+/** How to divide the values of a text column that holds more than one fact. */
+const splitHintSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("columns"), separator: z.string(), mode: splitModeSchema, names: z.array(z.string()) }),
+  z.object({ type: z.literal("rows"), separator: z.string() }),
+]);
+const valueCountSchema = z.object({ value: z.string(), count: z.number() });
 
 // Keep in sync with crates/domain/src/dataset/profile.rs.
 const columnProfileSchema = z.object({
@@ -192,14 +213,17 @@ const columnProfileSchema = z.object({
       q3: z.number().nullable(),
     })
     .nullable(),
-  top_values: z.array(z.object({ value: z.string(), count: z.number() })),
+  top_values: z.array(valueCountSchema),
   histogram: z.array(z.object({ start: z.number(), end: z.number(), count: z.number() })),
   hint: hintSchema.nullish(),
+  placeholders: z.array(valueCountSchema).optional(),
+  typos: z.array(z.object({ from: z.string(), to: z.string(), count: z.number() })).optional(),
+  split: splitHintSchema.nullish(),
 });
 
 // Keep in sync with crates/domain/src/dataset/quality.rs.
 const issueSchema = z.object({
-  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers", "variants", "totals", "text_date", "text_number"]),
+  kind: z.enum(["nulls", "duplicate_rows", "whitespace", "constant", "outliers", "variants", "totals", "text_date", "text_number", "placeholders", "typos", "split"]),
   severity: z.enum(["low", "medium", "high"]),
   column: z.string().nullable(),
   count: z.number(),

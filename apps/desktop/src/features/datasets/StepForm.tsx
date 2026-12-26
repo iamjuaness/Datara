@@ -52,6 +52,9 @@ export const OPS: Record<Op, string> = {
   replace: "Replace a value",
   remove_outliers: "Remove outliers",
   split: "Split a column",
+  split_rows: "Split a column into rows",
+  blank_values: "Make values blank",
+  map_values: "Correct values",
   unpivot: "Turn columns into rows",
   add_index: "Add the row number",
   limit: "Keep the first rows",
@@ -64,6 +67,7 @@ export const OPS: Record<Op, string> = {
   sql: "SQL query",
 };
 
+const ARROW = " → ";
 const NUMBER_FUNCTIONS: AggregateFunction[] = ["sum", "mean", "median", "std", "q1", "q3"];
 
 /** The fields of the form for a step that the user edits. */
@@ -97,7 +101,7 @@ function fieldsOf(step: Step | undefined) {
     case "parse_date":
       return { ...fields, format: step.format };
     case "parse_number":
-      return { ...fields, flag: step.decimal_comma };
+      return { ...fields, flag: step.decimal_comma, newText: step.unit ?? "" };
     case "filter":
       return { ...fields, condition: step.condition, text: step.values?.join(", ") ?? step.value ?? "" };
     case "sort":
@@ -120,8 +124,10 @@ function fieldsOf(step: Step | undefined) {
       return { ...fields, textCase: step.case };
     case "replace":
       return { ...fields, text: step.from, newText: step.to ?? "" };
-    case "split":
-      return { ...fields, text: step.separator, newText: String(step.parts) };
+    case "blank_values":
+      return { ...fields, text: step.values.join("\n") };
+    case "map_values":
+      return { ...fields, text: step.pairs.map((p) => `${p.from}${ARROW}${p.to}`).join("\n") };
     case "add_index":
       return { ...fields, text: step.name };
     case "limit":
@@ -208,9 +214,22 @@ export function StepForm({
       case "parse_date":
         return { op, column: selected, format };
       case "parse_number":
-        return { op, column: selected, decimal_comma: descending };
+        return { op, column: selected, decimal_comma: descending, unit: newText.trim() || null };
       case "split":
-        return text ? { op, column: selected, separator: text, parts: Number(newText) || 2 } : "Enter a separator.";
+      case "split_rows":
+        // The dialog SplitForm makes these steps.
+        return "Use the button Split column.";
+      case "blank_values": {
+        const values = text.split("\n").map((v) => v.trim()).filter(Boolean);
+        return values.length ? { op, column: selected, values } : "Enter one or more values.";
+      }
+      case "map_values": {
+        const pairs = text.split("\n").flatMap((line) => {
+          const [from, to] = line.split(/\s*(?:→|->|=>)\s*/);
+          return from?.trim() && to?.trim() ? [{ from: from.trim(), to: to.trim() }] : [];
+        });
+        return pairs.length ? { op, column: selected, pairs } : "Enter one or more lines, for example Calli → Cali.";
+      }
       case "add_index":
         return text.trim() ? { op, name: text.trim() } : "Enter the new name.";
       case "limit":
@@ -312,7 +331,7 @@ export function StepForm({
             setError(null);
           }}
         >
-          {Object.entries(OPS).map(([value, label]) => (
+          {Object.entries(OPS).filter(([value]) => value !== "split" && value !== "split_rows").map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
@@ -383,22 +402,22 @@ export function StepForm({
               <input type="checkbox" checked={descending} onChange={(e) => setDescending(e.target.checked)} />
               Decimal comma (1,5)
             </label>
+            <TextField label="Unit to remove" value={newText} placeholder="kg" onChange={(e) => setNewText(e.target.value)} className="w-32" />
           </>
         )}
-        {op === "split" && (
+        {(op === "blank_values" || op === "map_values") && (
           <>
             {columnSelect}
-            <TextField label="Separator" value={text} onChange={(e) => setText(e.target.value)} className="w-24" />
-            <TextField
-              label="Columns"
-              type="number"
-              min={2}
-              max={20}
-              value={newText}
-              placeholder="2"
-              onChange={(e) => setNewText(e.target.value)}
-              className="w-24"
-            />
+            <label className="flex w-full flex-col gap-1.5">
+              <span className="font-medium">{op === "map_values" ? "Values and their corrections, one in each line" : "Values, one in each line"}</span>
+              <textarea
+                rows={6}
+                value={text}
+                placeholder={op === "map_values" ? "Calli → Cali" : "N/A"}
+                onChange={(e) => setText(e.target.value)}
+                className="rounded-md border border-border bg-bg px-3 py-2 font-mono text-text"
+              />
+            </label>
           </>
         )}
         {op === "add_index" && (

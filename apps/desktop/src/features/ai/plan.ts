@@ -1,5 +1,5 @@
 import type { Profile, Step } from "../datasets/api";
-import { DATE_FORMATS, describe } from "../datasets/steps";
+import { DATE_FORMATS, describe, splitStep } from "../datasets/steps";
 import { columnRef, findMeasure, homeOf, type ModelDoc, type ModelMeasure, type Table } from "../model/doc";
 import { newId, type DatePart, type Field, type Filter, type Page, type Visual, type VisualKind, type Well } from "../report/doc";
 import type { Recipes } from "../report/engine";
@@ -77,6 +77,7 @@ export function toStep(item: PlanStep, table: Table, profile: Profile | null): S
   const found = findColumn([table], table, item.column);
   if (!found) return `The table ${table.name} has no column ${item.column}.`;
   const { column } = found.field;
+  const own = profile?.columns.find((c) => c.name === column);
   switch (action) {
     case "trim":
     case "unify":
@@ -84,14 +85,27 @@ export function toStep(item: PlanStep, table: Table, profile: Profile | null): S
     case "remove_outliers":
       return { op: action, column };
     case "parse_date": {
-      const hint = profile?.columns.find((c) => c.name === column)?.hint;
+      const hint = own?.hint;
       const format = value.trim();
       if (isDateType(found.type)) return `${column} already has dates.`;
       if (format in DATE_FORMATS) return { op: "parse_date", column, format };
       return hint?.type === "date" && !hint.other ? { op: "parse_date", column, format: hint.format } : `Datara does not know the date format ${format}.`;
     }
     case "parse_number":
-      return isNumberType(found.type) ? `${column} already has numbers.` : { op: "parse_number", column, decimal_comma: value.trim() === "," };
+      return isNumberType(found.type) ? `${column} already has numbers.` : { op: "parse_number", column, decimal_comma: value.trim() === ",", unit: own?.hint?.type === "number" ? own.hint.unit : null };
+    case "split_column": {
+      const names = /^names?$/i.test(value.trim());
+      if (!names && value === "") return "The separator is empty.";
+      // The profile knows the number of parts and their names.
+      if (own?.split?.type === "columns" && (names || own.split.separator.trim() === value.trim())) return splitStep(column, own.split, table.columns.map((c) => c.name));
+      return names ? { op: "split", column, separator: "", parts: 2, mode: "two_surnames" } : { op: "split", column, separator: value, parts: 2 };
+    }
+    case "split_rows":
+      return value === "" ? "The separator is empty." : { op: "split_rows", column, separator: value.trim() || " " };
+    case "blank_values": {
+      const values = value.split("|").map((v) => v.trim()).filter(Boolean);
+      return values.length > 0 ? { op: "blank_values", column, values } : "The list of values is empty.";
+    }
     case "remove_column":
       return { op: "drop", columns: [column] };
     case "rename_column":

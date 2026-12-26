@@ -131,7 +131,9 @@ function Issues({
       ) : (
         <ul className="mt-2 flex flex-col gap-1.5">
           {issues.map((issue) => {
-            const steps = onSuggest ? suggestSteps(issue, profile) : [];
+            const all = onSuggest ? suggestSteps(issue, profile) : [];
+            // Only the user knows the order of a date. For the other issues, the first step is the best.
+            const steps = all[0]?.op === "parse_date" ? all : all.slice(0, 1);
             return (
             <li key={`${issue.kind}-${issue.column ?? ""}`} className="flex items-baseline gap-3">
               <span className={`w-16 shrink-0 rounded px-1.5 py-0.5 text-center text-xs capitalize ${SEVERITY_STYLE[issue.severity]}`}>
