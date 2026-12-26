@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { suggestPython } from "../../components/CodeEditor";
 import { addOutput, sourceOf, variableName, type Cell, type Notebook, type Output, type Run } from "./doc";
 import { fromJupyter, toHtml, toJupyter, toScript } from "./files";
+import { flowCells } from "./templates/ml";
 
 const cells: Cell[] = [
   { id: "a", kind: "text", source: "# Sales\n<script>alert(1)</script>", variable: "result" },
@@ -50,6 +51,24 @@ describe("the files of a notebook", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;b&gt;");
     expect(html).toContain("The first 2 of 9 rows.");
+  });
+});
+
+describe("the template of machine learning", () => {
+  it("puts the settings of the user in the second cell", () => {
+    const made = flowCells({ TRAIN: 'the "horses" $1', TEST: null, TARGET: "año", METRIC: "auto", ID: "id", IGNORE: ["a", "b"], GROUP: null });
+    expect(made[0]).toMatchObject({ kind: "text" });
+    expect(made[0].source).toMatch(/^# Predict a column/);
+    const settings = made[1].source;
+    expect(settings).toContain('TRAIN = "the \\"horses\\" $1"  # The table');
+    expect(settings).toMatch(/^TEST = None {2}#/m);
+    expect(settings).toContain('TARGET = "año"  #');
+    expect(settings).toContain('IGNORE = ["a", "b"]  #');
+    // The other cells stay equal, and no cell keeps a mark of the file.
+    expect(made.length).toBeGreaterThan(30);
+    expect(made.some((c) => /^# %%/m.test(c.source))).toBe(false);
+    const file = JSON.parse(toJupyter({ id: "n", name: "x", cells: made }, {}, [])) as { cells: { source: string[] }[] };
+    expect(file.cells[0].source.join("")).toContain("def log_model(name, **result):");
   });
 });
 

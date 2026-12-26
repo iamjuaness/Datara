@@ -89,6 +89,8 @@ pub enum DocumentKind {
     Notebook,
     /// The last outputs of the cells.
     NotebookOutputs,
+    /// The results of the models that the notebooks logged.
+    Experiments,
 }
 
 impl DocumentKind {
@@ -99,6 +101,7 @@ impl DocumentKind {
             Self::Report => "report",
             Self::Notebook => "notebook",
             Self::NotebookOutputs => "notebook_outputs",
+            Self::Experiments => "experiments",
         }
     }
 }

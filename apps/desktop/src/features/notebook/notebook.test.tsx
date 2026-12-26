@@ -97,6 +97,56 @@ describe("the notebook", () => {
     expect(calls.some((c) => c.cmd === "notebook_run")).toBe(false);
   });
 
+  it("makes the notebook of a template, and shows the logged result with the models", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Template" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "Make the notebook" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Select the column to predict.");
+    fireEvent.change(dialog.getByLabelText("Column to predict"), { target: { value: "producto" } });
+    fireEvent.change(dialog.getByLabelText("Score to improve"), { target: { value: "accuracy" } });
+    fireEvent.click(await dialog.findByRole("button", { name: "Install them" }));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.cmd === "notebook_install").map((c) => c.args.package)).toEqual(["xgboost", "lightgbm", "catboost", "optuna", "imbalanced-learn", "shap"]),
+    );
+    fireEvent.click(dialog.getByRole("button", { name: "Make the notebook" }));
+    expect(await screen.findByRole("tab", { name: "Predict producto" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("heading", { name: "Predict a column: the complete flow" })).toBeInTheDocument();
+    // Datara runs no code before the user asks for it.
+    expect(calls.some((c) => c.cmd === "notebook_run")).toBe(false);
+
+    write("Code of cell 2", "log_model('Forest', 'F1 score', 0.81)");
+    fireEvent.click(screen.getByRole("button", { name: "Run Cell 2" }));
+    await waitFor(() => expect(calls.some((c) => c.cmd === "document_save" && c.args.kind === "experiments")).toBe(true));
+    fireEvent.click(screen.getByRole("link", { name: "Analyze" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Machine learning/ }));
+    const results = within(await screen.findByRole("table", { name: "Results of the notebooks" }));
+    expect(results.getByText("0.81")).toBeInTheDocument();
+    fireEvent.click(results.getByRole("button", { name: "Delete the result of Forest" }));
+    await waitFor(() => expect(screen.queryByRole("table", { name: "Results of the notebooks" })).toBeNull());
+  });
+
+  it("explains an output, and leaves out a text with a number that is not in it", async () => {
+    mockBackend(undefined, [dataset]);
+    await open();
+    fireEvent.click(within(screen.getByRole("group", { name: "Add a cell" })).getByRole("button", { name: "SQL" }));
+    fireEvent.click(screen.getByRole("button", { name: "Run Cell 2" }));
+    await output(2);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Cell 2" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Explain with AI…" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    // The user sees the text that goes to the provider.
+    expect(dialog.getByText(/Café \| 1\.5/)).toBeInTheDocument();
+    fireEvent.change(await dialog.findByLabelText("OpenRouter API key"), { target: { value: "k" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Explain" })).toBeEnabled());
+    fireEvent.click(dialog.getByRole("button", { name: "Explain" }));
+    expect(await screen.findByText("Each product has 1.5.", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText(/80%/)).toBeNull();
+    expect(screen.getByText(/left out 1 with a number/)).toBeInTheDocument();
+  });
+
   it("installs a package and keeps the cells in another view", async () => {
     const calls = mockBackend(undefined, [dataset]);
     await open();

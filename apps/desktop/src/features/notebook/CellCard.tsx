@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Eraser, MoreVertical, Pencil, Play, Square, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Eraser, MoreVertical, Pencil, Play, Sparkles, Square, Trash2 } from "lucide-react";
 import { memo } from "react";
 import { CodeEditor, type Insert, type Names } from "../../components/CodeEditor";
 import { cn, Menu, type MenuItem } from "../../components/ui";
@@ -34,6 +34,7 @@ export function CellCard({
   onInsert,
   onMove,
   onClear,
+  onExplain,
   onDelete,
 }: {
   cell: Cell;
@@ -58,6 +59,7 @@ export function CellCard({
   onInsert: (insert: Insert) => void;
   onMove: (by: -1 | 1) => void;
   onClear: () => void;
+  onExplain: () => void;
   onDelete: () => void;
 }) {
   const label = `Cell ${number}`;
@@ -69,6 +71,7 @@ export function CellCard({
     "separator",
     { label: "Move up", icon: ArrowUp, onSelect: () => onMove(-1) },
     { label: "Move down", icon: ArrowDown, onSelect: () => onMove(1) },
+    ...(run?.ok && run.outputs.some((o) => o.type !== "image") ? [{ label: "Explain with AI…", icon: Sparkles, onSelect: onExplain }] : []),
     ...(run ? [{ label: "Clear the output", icon: Eraser, onSelect: onClear }] : []),
     "separator",
     { label: "Delete the cell", icon: Trash2, danger: true, onSelect: onDelete },

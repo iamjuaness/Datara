@@ -180,3 +180,26 @@ def test_the_process_ends_with_the_app(notebook):
     time.sleep(1.5)
     notebook.process.stdin.close()
     assert notebook.process.wait(timeout=10) == 0
+
+
+def test_log_model_adds_a_result_to_the_experiments(notebook):
+    outputs, done = notebook.run("log_model('Forest', metric='F1 score', score=0.8, train=float('nan'), target='y', columns=3, settings={'depth': 4})")
+    assert "Experiments" in text(outputs)
+    assert done["logged"] == [
+        {"name": "Forest", "metric": "F1 score", "score": 0.8, "train": None, "test": None, "lower_is_better": False, "target": "y", "columns": 3, "settings": [["depth", "4"]]}
+    ]
+    outputs, done = notebook.run("log_model('Forest', 'F1 score', float('nan'))")
+    assert not done["ok"] and done["logged"] == [] and "needs a number" in outputs[-1]["message"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="The app and its job object are of Windows.")
+def test_the_processes_of_a_cell_end_with_the_notebook(notebook):
+    outputs, _ = notebook.run("import subprocess, sys\nchild = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\nprint(child.pid)")
+    child = text(outputs).strip()
+    running = lambda: child in subprocess.run(["tasklist", "/FI", f"PID eq {child}"], capture_output=True, text=True).stdout  # noqa: E731
+    assert running()
+    notebook.process.kill()
+    end = time.monotonic() + 10
+    while running() and time.monotonic() < end:
+        time.sleep(0.2)
+    assert not running()

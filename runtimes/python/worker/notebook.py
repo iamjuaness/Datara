@@ -38,6 +38,8 @@ MAX_CELL_TEXT = 500
 MAX_IMAGES = 20
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_VARIABLES = 300
+MAX_NAME = 200
+MAX_SETTINGS = 50
 # The time between two parts of the text of `print`.
 TEXT_SECONDS = 0.1
 # The characters that a file name cannot have.
@@ -84,12 +86,13 @@ class Kernel:
         self.count = 0
         self.tables: dict[str, str] = {}
         self.saved: list[dict[str, str]] = []
+        self.logged: list[dict[str, Any]] = []
         self.characters = 0
         self.images = 0
         self.streams = [Text(self, "stdout"), Text(self, "stderr")]
         # The code of the user has its own `__main__`, so a class of a cell can go to a file.
         self.main = types.ModuleType("__main__")
-        self.functions = {"table": self.table, "save": self.save, "display": self.display}
+        self.functions = {"table": self.table, "save": self.save, "display": self.display, "log_model": self.log_model}
         self.main.__dict__.update(self.functions)
 
     # Output
@@ -186,6 +189,31 @@ class Kernel:
             raise UserError(f"Datara reads the table {name!r} now. Run the cell again.") from None
         self.saved = [s for s in self.saved if s["name"] != name] + [{"name": name, "path": str(path)}]
 
+    def log_model(
+        self,
+        name: str,
+        metric: str,
+        score: float,
+        train: float | None = None,
+        test: float | None = None,
+        lower_is_better: bool = False,
+        target: str = "",
+        columns: int | None = None,
+        settings: dict[str, Any] | None = None,
+    ) -> None:
+        """Adds the result of a model to the experiments of the project."""
+
+        def number(value: Any) -> float | None:
+            value = None if value is None else float(value)
+            return value if value is not None and math.isfinite(value) else None
+
+        if number(score) is None:
+            raise UserError("`log_model` needs a number in `score`.")
+        text = [[str(key)[:MAX_NAME], str(value)[:MAX_NAME]] for key, value in list((settings or {}).items())[:MAX_SETTINGS]]
+        result = {"name": str(name)[:MAX_NAME], "metric": str(metric)[:MAX_NAME], "score": number(score), "train": number(train), "test": number(test)}
+        self.logged.append({**result, "lower_is_better": bool(lower_is_better), "target": str(target)[:MAX_NAME], "columns": columns and int(columns), "settings": text})
+        self.text("stdout", f"The result of {name} is in Machine learning > Experiments.\n")
+
     # Requests
 
     def run(self, code: str) -> bool:
@@ -253,6 +281,7 @@ class Kernel:
         self.request = str(request.get("id", ""))
         self.tables = request.get("tables") or self.tables
         self.saved = []
+        self.logged = []
         self.characters = self.images = 0
         start = time.monotonic()
         operation = request.get("operation")
@@ -273,7 +302,7 @@ class Kernel:
             ok = False
             self.error(error, "", "")
         milliseconds = round((time.monotonic() - start) * 1000)
-        self.send({"done": {"ok": ok, "milliseconds": milliseconds, "variables": self.variables(), "saved": self.saved}})
+        self.send({"done": {"ok": ok, "milliseconds": milliseconds, "variables": self.variables(), "saved": self.saved, "logged": self.logged}})
 
     def interrupt(self, *_: Any) -> None:
         # Python calls this function between two operations of the cell. The end of a cell has no interrupt.
@@ -397,9 +426,31 @@ def no_input(*_: Any) -> str:
     raise UserError("A cell cannot ask for a text. Write the value in the code.")
 
 
+def end_children_with_me() -> None:
+    """Windows ends the processes that a cell started when this process ends. Without this, the
+    processes of scikit-learn stay for five minutes after a restart."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.CreateJobObjectW.restype = kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION has 144 bytes, and LimitFlags is at the byte 16.
+    limits = ctypes.create_string_buffer(144)
+    limits[16:20] = (0x2000).to_bytes(4, "little")  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    # The handle stays open until the end of this process.
+    if kernel32.SetInformationJobObject(job, 9, limits, len(limits)):
+        kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess())
+
+
 def main() -> None:
     import builtins
 
+    end_children_with_me()
     folder, packages = (pathlib.Path(argument) for argument in sys.argv[1:3])
     # Take the pipes of the app. The code of the user and its processes get empty ones.
     requests = os.fdopen(os.dup(0), "rb")
@@ -411,7 +462,7 @@ def main() -> None:
     kernel = Kernel(out, folder)
 
     module = types.ModuleType("datara")
-    module.__dict__.update(table=kernel.table, save=kernel.save, display=kernel.display, show_figures=kernel.show_figures)
+    module.__dict__.update(table=kernel.table, save=kernel.save, display=kernel.display, log_model=kernel.log_model, show_figures=kernel.show_figures)
     sys.modules["datara"] = module
     # The packages of the user come last, so they never replace a package of Datara.
     sys.path += [str(pathlib.Path(__file__).parent), str(folder), str(packages)]

@@ -539,6 +539,7 @@ The **Notebook** view has cells with Python code, SQL queries or texts. The cell
 | `table("sales")` | Reads the current version of a table as a pandas DataFrame |
 | `save(result, "summary")` | Saves a DataFrame as a table of the project. The same name changes the same table. |
 | `display(a, b)` | Shows some values in one cell |
+| `log_model("Forest", metric="F1 score", score=0.81)` | Adds a result to **Analyze > Machine learning > Results of the notebooks** |
 
 - A SQL cell puts its rows in a Python variable. You select the name of the variable.
 - The charts of matplotlib and seaborn show below the cell.
@@ -548,6 +549,45 @@ The **Notebook** view has cells with Python code, SQL queries or texts. The cell
 - To use another library, for example XGBoost, select **Packages**.
 
 **Caution:** a notebook runs with your permissions. Before you run the notebook of another person, read its code.
+
+### Make the complete flow of machine learning
+
+The template makes a notebook that goes from the table to a tested model. You do not write the code, but you can change all of it.
+
+1. Import the table to learn from. If you have a second table for the test, import it too.
+2. In the **Notebook** view, select **Template**.
+3. Select the **Column to predict**.
+4. Look at the columns that the models must not use, for example a number of a client.
+5. Optional: select **Install them** to add XGBoost, LightGBM, CatBoost, Optuna, imbalanced-learn and SHAP.
+6. Select **Make the notebook**, and then **Run all**.
+
+| Part of the notebook | What it does |
+| --- | --- |
+| Know the data | Counts the blanks and the classes, and draws the columns and their relations |
+| Prepare the data | Fills the blanks, changes the texts to numbers and removes the equal columns |
+| Compare the models | Scores 12 models or more, and shows the ones that learn their rows by heart |
+| Improve the best models | Tries many settings, with random values and with Optuna, and joins the three best models |
+| Test the models | Shows the scores, the confusion matrices and the errors in rows that no model knows |
+| Explain the model | Shows the columns that help, and the reasons of one prediction |
+| Save and predict | Saves the model in a file, checks it, and predicts a table without the answers |
+
+- The second cell has the settings. Change them and select **Restart > Restart and run all**.
+- To join two classes, write them in `CLASSES`. For example, `{2: "died", 3: "died"}` makes one class.
+- To add columns of your own, write them in the function `new_columns`.
+- The searches take the most time. `TRIALS` and `MINUTES` are their limits.
+
+**Caution:** the test never selects a model. If you change the settings many times to improve the score of the test, that score is too high.
+
+### Explain an output with AI
+
+1. Open the actions of a cell that ran.
+2. Select **Explain with AI**.
+3. Read the text that goes to the provider. With Ollama, it does not leave your computer.
+4. Select **Explain**. The explanation becomes a text cell below the output.
+
+Datara checks each number of the explanation with the output. It leaves out a text with a number that it does not find.
+
+### Open and export a notebook
 
 To open a notebook of Jupyter or Kaggle, select **Open**. Import its data files into the project, and change `pd.read_csv("train.csv")` to `table("train")`.
 To continue in Jupyter or VS Code, select **Export**. Then export the tables to the same folder as Parquet files.

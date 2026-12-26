@@ -45,14 +45,34 @@ pub struct SavedTable {
     pub path: PathBuf,
 }
 
+/// The result of a model that the code logged with `log_model`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoggedModel {
+    pub name: String,
+    /// The name of the score.
+    pub metric: String,
+    /// The score of the validation.
+    pub score: f64,
+    pub train: Option<f64>,
+    pub test: Option<f64>,
+    pub lower_is_better: bool,
+    /// The column that the model predicts.
+    pub target: String,
+    /// The number of columns that the model uses.
+    pub columns: Option<u32>,
+    pub settings: Vec<(String, String)>,
+}
+
 /// The end of a cell.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CellResult {
     /// `false` if the code gave an error. An output tells it.
     pub ok: bool,
     pub milliseconds: u64,
     pub variables: Vec<Variable>,
     pub saved: Vec<SavedTable>,
+    #[serde(default)]
+    pub logged: Vec<LoggedModel>,
 }
 
 /// The Python process of a project.

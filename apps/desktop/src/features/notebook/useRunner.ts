@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDocument } from "../../lib/document";
 import { datasetsQuery } from "../datasets/api";
 import { sqlStep } from "../datasets/steps";
+import { addLogged } from "../models/logged";
 import { useWorkspace } from "../workspace/context";
 import { interrupt, publish, runCell, stateKey, stop, type NotebookState, type Work } from "./api";
 import { addOutput, EMPTY_OUTPUTS, outputsSchema, sourceOf, type Cell, type Output, type OutputsDoc, type Run } from "./doc";
@@ -56,6 +57,7 @@ export function useRunner(cells: Cell[]) {
         await publish(client, project.id, table);
         add({ type: "text", stream: "stdout", text: `The table ${table.name} is in the project.\n` });
       }
+      if (result.logged.length > 0) await addLogged(client, project.id, result.logged);
       run.ok = result.ok;
       run.milliseconds = result.milliseconds;
     } catch (error) {
