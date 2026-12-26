@@ -27,6 +27,26 @@ describe("the import", () => {
     expect(imported?.args).toMatchObject({ path: "C:\\data\\ventas.csv", options: { delimiter: ";" } });
   });
 
+  it("imports the selected files of a ZIP file with one decision", async () => {
+    const calls = mockBackend("C:\\data\\kaggle.zip");
+    renderApp(`/projects/${project.id}/data`);
+    fireEvent.click(await screen.findByRole("button", { name: "Get data" }));
+    const zip = within(await screen.findByRole("dialog", { name: "Import a ZIP file" }));
+    fireEvent.click(await zip.findByRole("checkbox", { name: /notes\.txt/ }));
+    fireEvent.click(zip.getByRole("button", { name: "Continue with 2 files" }));
+
+    const dialog = within(await screen.findByRole("dialog", { name: "Import file" }));
+    const all = dialog.getByRole("button", { name: "Import all 2 files" });
+    await waitFor(() => expect(all).toBeEnabled());
+    fireEvent.click(all);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(calls.find((c) => c.cmd === "import_unzip")?.args.names).toEqual(["train/sales.csv", "test/sales.csv"]);
+    expect(calls.filter((c) => c.cmd === "import_dataset").map((c) => c.args.path)).toEqual([
+      "C:\\data\\files\\train_sales.csv",
+      "C:\\data\\files\\test_sales.csv",
+    ]);
+  });
+
   it("selects a sheet of a workbook", async () => {
     const calls = mockBackend("C:\\data\\libro.xlsx");
     renderApp(`/projects/${project.id}/data`);

@@ -54,6 +54,11 @@ Cada etapa es un pull request con pruebas, documentación y una página de acept
 | 20 | BI avanzado y plantillas | 3. Inteligencia empresarial | Dashboards por área con comparación de periodos y alertas |
 | 21 | Plataforma | 4. Plataforma empresarial | Copias, proyectos portables y datos de la web |
 | 22 | Laboratorio inteligente | 5. Innovación | Investigación con IA que el usuario supervisa |
+| 23 | Archivos comprimidos | 6. Competencias y asistentes | Un ZIP entra completo, con una sola decisión |
+| 24 | Modelos de competencia | 6. Competencias y asistentes | La métrica, la validación y los modelos que pide una competencia |
+| 25 | Plantilla del flujo de ML | 6. Competencias y asistentes | Un notebook completo de machine learning para cualquier tabla |
+| 26 | Kaggle | 6. Competencias y asistentes | De la descarga de los datos al envío |
+| 27 | Asistentes por MCP | 6. Competencias y asistentes | Un asistente trabaja en Datara y el usuario lo ve |
 
 Los siete espacios de trabajo de la visión no son siete aplicaciones. Son las vistas actuales, que crecen con cada etapa: Data, SQL, Analyze, Notebook, Report, Flows y Deliver.
 
@@ -431,7 +436,142 @@ Objetivo: que el usuario investigue una pregunta con ideas que él aprueba y con
 7. Los valores de una columna con datos personales no salen del equipo.
 8. La nota del informe tiene todas las hipótesis que el usuario probó, con su método y su límite.
 
-## 13. Prueba final del producto
+## 13. Etapa 23 — Archivos comprimidos
+
+Objetivo: importar todos los datos de un ZIP sin descomprimirlo a mano.
+
+**Alcance**
+
+- Un archivo `.zip` entra por el mismo botón y por arrastre. Datara muestra los archivos que sabe leer, y el usuario selecciona cuáles importa.
+- Con varios archivos, **Import all** importa los que faltan con la configuración que Datara encuentra en cada uno.
+- Dos archivos con el mismo nombre en carpetas distintas reciben el nombre de su carpeta, por ejemplo `train_VS` y `test_VS`.
+- Los archivos de texto `.data`, `.dat` y `.test`, y las columnas separadas por espacios.
+- El texto `?` es un vacío.
+
+**Fuera de alcance**
+
+- Otros formatos: RAR, 7z y TAR. Un ZIP con contraseña y un ZIP dentro de otro.
+- Leer otra vez el ZIP en un refresco. El refresco lee la copia del proyecto.
+
+**Reglas**
+
+- Datara no usa la ruta que un ZIP trae para sus archivos. Un archivo nunca sale de la carpeta del proyecto.
+- Un archivo que ocupa más de lo que el ZIP declara detiene la lectura.
+
+**Criterios de aceptación**
+
+1. Un ZIP con dos carpetas y nombres iguales da una tabla por archivo, con nombres distintos.
+2. Una ruta con `..` en el ZIP no escribe fuera de la carpeta del proyecto.
+3. Un ZIP con contraseña, dañado o sin datos da un mensaje útil y no deja restos.
+4. Un archivo separado por espacios, sin nombres de columnas y con `?` da los tipos correctos.
+
+## 14. Etapa 24 — Modelos de competencia
+
+Objetivo: elegir un modelo con la misma regla que lo va a calificar.
+
+**Alcance**
+
+- La métrica es una opción. Clasificación: exactitud, F1, AUC, log loss y exactitud balanceada. Número: R², error absoluto medio, RMSE y RMSLE.
+- Una columna de grupo, por ejemplo el paciente. Las filas de un grupo nunca están a la vez en el entrenamiento y en la prueba.
+- Más algoritmos: Extra Trees, vecinos cercanos, SVM y Naive Bayes. XGBoost, LightGBM y CatBoost si el usuario los instala.
+- Una mezcla de los mejores modelos, si es mejor que cada uno.
+- Una pregunta nueva: el riesgo de un suceso, con filas que todavía no lo tienen (Cox y árboles, con índice C).
+- La diferencia entre el resultado de entrenamiento y el de validación de cada modelo.
+- Hasta 1000 columnas.
+- Las predicciones fuera de muestra se pueden guardar como tabla.
+
+**Fuera de alcance**
+
+- Las redes neuronales y los modelos de imagen o de texto.
+- Una métrica escrita por el usuario en los botones. Va en el notebook.
+
+**Reglas**
+
+- Datara propone la métrica. El usuario la puede cambiar.
+- La comparación, la búsqueda de ajustes y el resultado usan la misma métrica.
+- Un modelo complejo gana solo si su ventaja es mayor que el error de la validación.
+
+**Criterios de aceptación**
+
+1. Cada métrica da el mismo número que scikit-learn, y el índice C el de una implementación directa.
+2. Con una columna de grupo, ningún grupo está en las dos partes.
+3. Con datos de una verdad conocida, el modelo de riesgo ordena mejor que el azar, y los censurados cuentan.
+4. Sin los paquetes opcionales, los otros modelos funcionan igual.
+5. Los modelos de una versión anterior siguen visibles y predicen.
+
+## 15. Etapa 25 — Plantilla del flujo de ML
+
+Objetivo: hacer el proyecto completo de machine learning de un curso o de una competencia sin escribir el código desde cero.
+
+**Alcance**
+
+- **New from a template** en el notebook. El usuario selecciona la tabla, la tabla de prueba (opcional), la columna que predice, las columnas que no usa y la métrica.
+- El notebook sigue CRISP-DM: carga, vacíos y balance, gráficos, componentes principales, preparación, comparación de modelos con la diferencia entre entrenamiento y validación, curvas de aprendizaje, evaluación en la prueba, matrices de confusión, importancia, búsqueda aleatoria, Optuna con penalización, stacking, explicación, archivo del modelo y conclusiones.
+- Los paquetes opcionales (XGBoost, LightGBM, CatBoost, Optuna, imbalanced-learn y SHAP) se instalan con un botón. Sin ellos, las celdas usan lo que hay.
+- `log_model(...)` en el notebook guarda un resultado en **Experiments**.
+
+**Reglas**
+
+- La preparación se ajusta solo con las filas de entrenamiento de cada parte de la validación cruzada.
+- La tabla de prueba no elige el modelo. El notebook lo dice.
+- El notebook no tiene claves. Las conclusiones usan los números calculados.
+
+**Criterios de aceptación**
+
+1. El notebook corre completo, sin cambios, con una clasificación de dos valores, una de varias clases y un número.
+2. Corre sin los paquetes opcionales y con ellos.
+3. El mismo archivo corre fuera de Datara.
+
+## 16. Etapa 26 — Kaggle
+
+Objetivo: trabajar una competencia de tablas de principio a fin.
+
+**Alcance**
+
+- La clave de Kaggle del usuario, en el almacén de credenciales de Windows.
+- Descargar los datos de una competencia o de un dataset e importarlos.
+- Comprobar un envío con el archivo de ejemplo: columnas, identificadores, vacíos y repetidos. Escribir el CSV.
+- Enviar el archivo, o subir el notebook si la competencia lo exige, y ver los puntajes.
+- Exportar un notebook que lee `/kaggle/input` sin cambios.
+- Un proyecto se puede marcar como privado. Entonces solo usa la IA del computador.
+
+**Reglas**
+
+- Datara envía algo a Kaggle solo cuando el usuario lo confirma.
+- El usuario acepta las reglas de la competencia en la página de Kaggle. Datara no las acepta por el usuario.
+
+**Criterios de aceptación**
+
+1. Un envío con un identificador que falta, repetido o vacío da un mensaje con la causa y no se escribe.
+2. El notebook exportado corre con la estructura de carpetas de Kaggle.
+3. Un proyecto privado rechaza OpenRouter y Anthropic en el motor, no solo en la pantalla.
+4. La clave no está en ningún archivo ni en ninguna respuesta.
+
+## 17. Etapa 27 — Asistentes por MCP
+
+Objetivo: pedir a un asistente, por ejemplo Claude, que trabaje en Datara mientras el usuario lo ve.
+
+**Alcance**
+
+- Un servidor MCP dentro de la aplicación. `datara-desktop.exe mcp` conecta el asistente con la ventana abierta.
+- Herramientas: proyectos, importación, tablas, perfil, filas, SQL, pasos de limpieza, estadística, modelos, notebook y exportación.
+- La opción **Let an assistant use Datara**, apagada al inicio, con la lista de lo que el asistente hizo.
+
+**Reglas**
+
+- El servidor no abre un puerto de red. Usa una tubería con nombre que solo acepta procesos del mismo usuario.
+- Un proyecto privado no entrega filas ni valores al asistente.
+- Ninguna herramienta borra proyectos, tablas ni modelos, ni envía datos a internet.
+- Cada cambio de una tabla es una versión nueva, y el usuario puede volver a la anterior.
+
+**Criterios de aceptación**
+
+1. Un cliente MCP lista las herramientas, importa un archivo, lo limpia y entrena un modelo.
+2. Con la opción apagada, el asistente recibe un mensaje que dice cómo encenderla.
+3. Un proyecto privado da solo la estructura de sus tablas.
+4. La ventana muestra el cambio sin recargar.
+
+## 18. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 

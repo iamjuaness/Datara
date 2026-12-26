@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Button, Dialog, DialogClose, DialogContent, TextField } from "../../components/ui";
-import { isDatabase, isJson, isText, isWorkbook, useImportDataset, useLayout, usePreview, useSheets, type Area, type ImportOptions, type Preview } from "./api";
+import { importFound, isDatabase, isJson, isText, isWorkbook, isZip, useImportDataset, useLayout, usePreview, useSheets, type Area, type ImportOptions, type Preview } from "./api";
 import { typeName } from "./steps";
 import { TablePicker, type Tables } from "./TablePicker";
+import { ZipForm } from "./ZipForm";
 
 /** The texts that mean "no value" in most public datasets. */
-const NULL_VALUES = ["NA", "N/A", "NaN", "nan", "null", "NULL", "None", "#N/A"];
+const NULL_VALUES = ["NA", "N/A", "NaN", "nan", "null", "NULL", "None", "#N/A", "?"];
 
 const defaultOptions: ImportOptions = {
   delimiter: "",
@@ -24,22 +25,37 @@ export type ImportDialogProps = {
   path: string | null;
   /** The web address of the file. */
   address?: string;
+  /** The files that wait after this one. */
+  waiting?: string[];
+  /** Gets the files that the user selected in a ZIP file. */
+  onFiles?: (paths: string[]) => void;
+  /** All the files that wait are imported. */
+  onAll?: () => void;
   onClose: () => void;
 };
 
-export function ImportDialog({ projectId, path, address, onClose }: ImportDialogProps) {
+const NO_FILES: string[] = [];
+
+export function ImportDialog({ projectId, path, address, waiting = NO_FILES, onFiles, onAll, onClose }: ImportDialogProps) {
   return (
     <Dialog open={path !== null} onOpenChange={(open) => !open && onClose()}>
-      {path !== null && (
+      {path !== null && isZip(path) && (
+        <DialogContent title="Import a ZIP file" description={path} size="lg">
+          <ZipForm projectId={projectId} path={path} onFiles={(paths) => onFiles?.(paths)} />
+        </DialogContent>
+      )}
+      {path !== null && !isZip(path) && (
         <DialogContent title="Import file" description={address ?? path} size="lg">
-          <ImportForm projectId={projectId} path={path} address={address} onDone={onClose} />
+          <ImportForm projectId={projectId} path={path} address={address} waiting={waiting} onDone={onClose} onAll={onAll ?? onClose} />
         </DialogContent>
       )}
     </Dialog>
   );
 }
 
-function ImportForm({ projectId, path, address, onDone }: { projectId: string; path: string; address?: string; onDone: () => void }) {
+type ImportFormProps = { projectId: string; path: string; address?: string; waiting: string[]; onDone: () => void; onAll: () => void };
+
+function ImportForm({ projectId, path, address, waiting, onDone, onAll }: ImportFormProps) {
   const [options, setAllOptions] = useState(defaultOptions);
   // `undefined` uses the tables that Datara found. `null` reads the whole file.
   const [choice, setChoice] = useState<Tables | null | undefined>();
@@ -55,7 +71,11 @@ function ImportForm({ projectId, path, address, onDone }: { projectId: string; p
   const tables = choice === undefined ? (layout.data?.clean ? null : (found ?? null)) : choice;
   const preview = usePreview(path, { ...options, area: tables?.list[tables.active].area ?? null }, !layout.isLoading);
   const importDataset = useImportDataset(projectId);
+  // The files that `importRest` could not import, with the cause.
+  const [failed, setFailed] = useState<string[]>([]);
+  const [current, setCurrent] = useState<string | null>(null);
   const error = importDataset.error ?? sheets.error ?? preview.error;
+  const busy = importDataset.isPending || current !== null;
   const areas = tables ? tables.list.filter((t) => t.on).map((t) => t.area) : [null];
 
   function setOptions(next: ImportOptions) {
@@ -63,10 +83,42 @@ function ImportForm({ projectId, path, address, onDone }: { projectId: string; p
     if (next.sheetName !== options.sheetName || next.delimiter !== options.delimiter) setChoice(undefined);
     setAllOptions(next);
   }
-  async function importAll() {
+  async function importThis() {
     // An import that fails keeps the dialog open with its message.
     for (const area of areas) await importDataset.mutateAsync({ path, options: { ...options, area, address } });
-    onDone();
+  }
+  async function importRest() {
+    await importThis();
+    const errors: string[] = [];
+    for (const file of waiting) {
+      setCurrent(fileName(file));
+      try {
+        await importFound(projectId, file, options);
+      } catch (error) {
+        errors.push(`${fileName(file)}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    setCurrent(null);
+    if (errors.length > 0) setFailed(errors);
+    else onAll();
+  }
+
+  if (failed.length > 0) {
+    return (
+      <div className="flex flex-col gap-4">
+        <p role="alert">
+          Datara did not import {failed.length} of the {waiting.length + 1} files:
+        </p>
+        <ul className="list-disc pl-5 text-danger-text">
+          {failed.map((text) => (
+            <li key={text}>{text}</li>
+          ))}
+        </ul>
+        <Button className="self-end" onClick={onAll}>
+          Close
+        </Button>
+      </div>
+    );
   }
 
   return (
@@ -118,18 +170,29 @@ function ImportForm({ projectId, path, address, onDone }: { projectId: string; p
 
       <div className="flex justify-end gap-2">
         <DialogClose asChild>
-          <Button variant="secondary">Cancel</Button>
+          <Button variant="secondary">{waiting.length > 0 ? "Skip this file" : "Cancel"}</Button>
         </DialogClose>
+        {waiting.length > 0 && !waiting.some(isZip) && (
+          <Button
+            variant="secondary"
+            disabled={!preview.isSuccess || busy || areas.length === 0}
+            onClick={() => void importRest().catch(() => undefined)}
+          >
+            {current ? `Importing ${current}…` : `Import all ${waiting.length + 1} files`}
+          </Button>
+        )}
         <Button
-          disabled={!preview.isSuccess || importDataset.isPending || areas.length === 0}
-          onClick={() => void importAll().catch(() => undefined)}
+          disabled={!preview.isSuccess || busy || areas.length === 0}
+          onClick={() => void importThis().then(onDone, () => undefined)}
         >
-          {importDataset.isPending ? "Importing…" : areas.length > 1 ? `Import ${areas.length} tables` : "Import"}
+          {busy ? "Importing…" : areas.length > 1 ? `Import ${areas.length} tables` : "Import"}
         </Button>
       </div>
     </div>
   );
 }
+
+const fileName = (path: string) => path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1);
 
 function CsvFields({
   options,
@@ -180,7 +243,7 @@ function CsvFields({
   );
 }
 
-function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
+export function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
   return (
     <label className="flex items-center gap-2">
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="accent-accent" />

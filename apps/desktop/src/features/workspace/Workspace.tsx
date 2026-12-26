@@ -312,7 +312,15 @@ function Loaded({
             Drop the files to import them
           </div>
         )}
-        <ImportDialog key={files.path} projectId={project.id} path={files.path} onClose={files.next} />
+        <ImportDialog
+          key={files.path}
+          projectId={project.id}
+          path={files.path}
+          waiting={files.paths.slice(1)}
+          onFiles={files.replace}
+          onAll={files.clear}
+          onClose={files.next}
+        />
         {web === "ask" ? (
           <WebDialog projectId={project.id} open onClose={() => setWeb(null)} onFile={setWeb} />
         ) : (

@@ -300,7 +300,11 @@ export function isJson(path: string): boolean {
 
 /** `true` for CSV, TSV and TXT files. */
 export function isText(path: string): boolean {
-  return /\.(csv|tsv|txt)$/i.test(path);
+  return /\.(csv|tsv|txt|data|dat|test)$/i.test(path);
+}
+
+export function isZip(path: string): boolean {
+  return /\.zip$/i.test(path);
 }
 
 const datasetsKey = (projectId: string) => ["projects", projectId, "datasets"] as const;
@@ -543,6 +547,33 @@ export function useWebFile(projectId: string) {
 }
 
 /** The first cells of a workbook or of a text file as they are, and the tables that Datara found (spec 11.21). */
+const zipEntrySchema = z.object({ name: z.string(), size: z.number() });
+export type ZipEntry = z.infer<typeof zipEntrySchema>;
+
+/** The files of a ZIP file that Datara can import. */
+export function useZipFiles(path: string) {
+  return useQuery({
+    queryKey: ["import-zip", path],
+    queryFn: () => invokeCommand("import_zip_files", z.array(zipEntrySchema), { path }),
+    retry: false,
+  });
+}
+
+/** Extracts files of a ZIP file into the project. Returns their paths. */
+export function useUnzip(projectId: string) {
+  return useMutation({
+    mutationFn: (args: { path: string; names: string[] }) => invokeCommand("import_unzip", z.array(z.string()), { projectId, ...args }),
+  });
+}
+
+/** Imports a file with the table that Datara finds in it. */
+export async function importFound(projectId: string, path: string, options: ImportOptions) {
+  const own = { ...options, delimiter: "", sheetName: null, area: null };
+  const layout = isWorkbook(path) || isText(path) ? await invokeCommand("import_layout", layoutSchema, { path, options: toArgs(own) }) : null;
+  const area = layout && !layout.clean ? (layout.tables[0] ?? null) : null;
+  return invokeCommand("import_dataset", jobSchema, { projectId, path, options: toArgs({ ...own, area }) });
+}
+
 export function useLayout(path: string, options: ImportOptions) {
   return useQuery({
     queryKey: ["import-layout", path, options],

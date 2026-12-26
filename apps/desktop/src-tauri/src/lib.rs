@@ -151,6 +151,8 @@ pub fn run() {
             commands::projects::project_save_all,
             commands::imports::import_list_sheets,
             commands::imports::import_web,
+            commands::imports::import_zip_files,
+            commands::imports::import_unzip,
             commands::imports::import_layout,
             commands::imports::import_preview,
             commands::imports::import_dataset,

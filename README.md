@@ -8,7 +8,7 @@ Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-t
 
 ## Functions
 
-- Import CSV, TSV, Excel, JSON, Parquet and SQLite files. Plugins add more file types.
+- Import CSV, TSV, Excel, JSON, Parquet and SQLite files, and the ones in a ZIP file. Plugins add more file types.
 - Read a file, a JSON service or a shared Google sheet from its web address, and refresh it.
 - Connect to PostgreSQL, MySQL, SQL Server and Oracle. Import a table or a query, and refresh it with the new rows only.
 - Save a complete project in one `.dtr` file, and open it on another computer. Copy all the projects to a folder.
