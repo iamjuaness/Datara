@@ -9,7 +9,9 @@ use anthropic::types::beta::messages::{BetaFallbacksParam, BetaMessageParam, Mes
 use datara_domain::ai::{
     AiAnalyst, AiAnswer, AiConclusions, AiModel, AiPlan, Provider, SecretStore,
 };
+use datara_domain::connection::PasswordStore;
 use datara_domain::error::{DomainError, ErrorCode};
+use datara_shared::ids::ConnectionId;
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::Deserialize;
@@ -212,7 +214,7 @@ fn no_answer() -> DomainError {
     )
 }
 
-/// Keeps the API keys in the Windows Credential Manager, the macOS Keychain or the Secret Service.
+/// Keeps the API keys and the passwords of the databases in the Windows Credential Manager, the macOS Keychain or the Secret Service.
 #[derive(Debug, Clone)]
 pub struct KeyringStore {
     service: String,
@@ -231,15 +233,47 @@ impl KeyringStore {
         let service = format!("{}.{}", self.service, provider.id());
         keyring::Entry::new(&service, "api-key").map_err(store_error)
     }
+
+    fn password(&self, id: ConnectionId) -> Result<keyring::Entry, DomainError> {
+        let service = format!("{}.database", self.service);
+        keyring::Entry::new(&service, &id.to_string()).map_err(store_error)
+    }
+}
+
+fn read(entry: &keyring::Entry) -> Result<Option<String>, DomainError> {
+    match entry.get_password() {
+        Ok(secret) => Ok(Some(secret)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(store_error(error)),
+    }
+}
+
+fn remove(entry: &keyring::Entry) -> Result<(), DomainError> {
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(store_error(error)),
+    }
+}
+
+impl PasswordStore for KeyringStore {
+    fn get(&self, id: ConnectionId) -> Result<Option<String>, DomainError> {
+        read(&self.password(id)?)
+    }
+
+    fn set(&self, id: ConnectionId, password: &str) -> Result<(), DomainError> {
+        self.password(id)?
+            .set_password(password)
+            .map_err(store_error)
+    }
+
+    fn delete(&self, id: ConnectionId) -> Result<(), DomainError> {
+        remove(&self.password(id)?)
+    }
 }
 
 impl SecretStore for KeyringStore {
     fn get(&self, provider: Provider) -> Result<Option<String>, DomainError> {
-        match self.entry(provider)?.get_password() {
-            Ok(key) => Ok(Some(key)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(store_error(error)),
-        }
+        read(&self.entry(provider)?)
     }
 
     fn set(&self, provider: Provider, key: &str) -> Result<(), DomainError> {
@@ -247,10 +281,7 @@ impl SecretStore for KeyringStore {
     }
 
     fn delete(&self, provider: Provider) -> Result<(), DomainError> {
-        match self.entry(provider)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(store_error(error)),
-        }
+        remove(&self.entry(provider)?)
     }
 }
 

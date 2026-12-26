@@ -15,7 +15,7 @@ const datasetSchema = z.object({
   created_at: z.string(),
 });
 
-const previewSchema = z.object({
+export const previewSchema = z.object({
   columns: z.array(columnSchema),
   rows: z.array(z.array(z.string().nullable())),
 });
@@ -46,6 +46,8 @@ const datasetDetailSchema = datasetSchema.extend({
     original_path: z.string().nullable(),
     content_hash: z.string().nullable(),
     imported_at: z.string(),
+    /** `true` if a refresh reads only the new rows of a database. */
+    incremental: z.boolean().default(false),
   }),
   columns: z.array(columnSchema),
 });
@@ -336,11 +338,14 @@ export function useVersions(datasetId: string, enabled = true) {
   return useQuery({ ...versionsQuery(datasetId), enabled });
 }
 
-/** Starts a job that reads the source file again and applies the recipe again (spec 11.18). */
+/**
+ * Starts a job that reads the source again and applies the recipe again (spec 11.18). With `complete`, an
+ * incremental source also reads its old rows.
+ */
 export function useRefreshDataset(projectId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (datasetId: string) => invokeCommand("dataset_refresh", jobSchema, { datasetId }),
+    mutationFn: (args: { datasetId: string; complete?: boolean }) => invokeCommand("dataset_refresh", jobSchema, args),
     // The job events refresh the dataset when the job completes.
     onSuccess: () => client.invalidateQueries({ queryKey: jobsKey(projectId) }),
   });
@@ -393,6 +398,49 @@ export function profileQuery(datasetId: string, versionId: string | null) {
     queryFn: () => invokeCommand("dataset_profile", profileSchema.nullable(), { datasetId, versionId }),
     retry: false,
   };
+}
+
+const text = z.string();
+
+// Keep in sync with crates/domain/src/dataset/rules.rs.
+const ruleSchema = z.discriminatedUnion("check", [
+  z.object({ check: z.literal("not_blank"), column: text, blocks: z.boolean() }),
+  z.object({ check: z.literal("unique"), columns: z.array(text), blocks: z.boolean() }),
+  z.object({ check: z.literal("range"), column: text, min: text.nullable(), max: text.nullable(), blocks: z.boolean() }),
+  z.object({ check: z.literal("one_of"), column: text, values: z.array(text), blocks: z.boolean() }),
+  z.object({ check: z.literal("pattern"), column: text, pattern: text, blocks: z.boolean() }),
+  z.object({ check: z.literal("min_rows"), rows: z.number(), blocks: z.boolean() }),
+  z.object({ check: z.literal("columns"), columns: z.array(text), blocks: z.boolean() }),
+  z.object({ check: z.literal("recent"), column: text, days: z.number(), blocks: z.boolean() }),
+]);
+const ruleResultSchema = z.object({ passed: z.boolean(), message: text, examples: z.array(text) });
+
+/** What the data of a table must meet. `blocks` stops a refresh that does not meet the rule. */
+export type QualityRule = z.infer<typeof ruleSchema>;
+
+export function useRules(datasetId: string) {
+  return useQuery({
+    queryKey: ["datasets", datasetId, "rules"],
+    queryFn: () => invokeCommand("dataset_rules", z.array(ruleSchema), { datasetId }),
+  });
+}
+
+/** The result of each rule on the current data, in the order of the rules. */
+export function useRuleResults(datasetId: string) {
+  return useQuery({
+    // A completed job and a change of the rules invalidate this key.
+    queryKey: ["datasets", datasetId, "rules", "results"],
+    queryFn: () => invokeCommand("dataset_check_rules", z.array(ruleResultSchema), { datasetId }),
+    retry: false,
+  });
+}
+
+export function useSaveRules(datasetId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (rules: QualityRule[]) => invokeCommand("dataset_save_rules", z.null(), { datasetId, rules }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["datasets", datasetId, "rules"] }),
+  });
 }
 
 /** Starts a job that computes and saves the profile of a version. */

@@ -1,6 +1,7 @@
 # Datara Python Worker
 
 The worker runs the statistics tests and the models of Datara (spec 7, 11.14, 11.15 and 11.22).
+It also reads PostgreSQL, MySQL, SQL Server and Oracle (`docs/specifications/professional-evolution.md`, stage 14).
 
 ## Protocol
 
@@ -15,6 +16,12 @@ A process works on one request at a time. The app starts a second process for a 
 The request has `protocol_version`, `request_id`, `operation`, `input.dataset_path` and `parameters`.
 The response has `status` `completed` with a `result`, or `failed` with an `error`.
 
+## Databases
+
+`databases.py` has three operations: `databases.test`, `databases.tables` and `databases.read`.
+The request has the connection with its password. The password comes only through stdin.
+`databases.read` writes a Parquet file at `output_path`. With `sync`, it reads only the new rows and joins them with the file in `input.dataset_path`.
+
 ## Environment
 
 The app runs `uv sync --frozen` with `UV_PROJECT_ENVIRONMENT` in the app data folder.
@@ -27,3 +34,5 @@ Run the tests from this folder:
 ```sh
 uv run --frozen pytest
 ```
+
+The tests of the real servers run only with the variable `DATARA_TEST_DATABASES`. It is a JSON list of connections. See `.github/workflows/ci.yml` for an example. The tests make and delete the table `datara_test`.

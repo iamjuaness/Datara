@@ -1,7 +1,7 @@
-import { Copy, Download, EllipsisVertical, Pencil, RefreshCw, Table2, Trash2 } from "lucide-react";
+import { CircleAlert, Copy, Download, EllipsisVertical, Pencil, RefreshCw, Table2, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Button, cn, Dialog, DialogContent, Menu, TextField } from "../../components/ui";
-import { useDeleteDataset, useDeriveDataset, useRefreshDataset, useRenameDataset, type DatasetDetail } from "../datasets/api";
+import { useDeleteDataset, useDeriveDataset, useRefreshDataset, useRenameDataset, useRuleResults, type DatasetDetail } from "../datasets/api";
 import { ExportDialog } from "../datasets/ExportDialog";
 import { renameTable, withoutTable } from "../model/doc";
 import { useWorkspace } from "../workspace/context";
@@ -38,6 +38,7 @@ export function TablesPane() {
                   {d.name}
                   {drafts[d.id] && <span title="This table has changes that you did not apply"> •</span>}
                 </span>
+                <FailedRules datasetId={d.id} />
                 <span className="block text-[11px] text-text-muted">
                   {d.row_count?.toLocaleString("en") ?? "?"} rows · {d.column_count} columns
                 </span>
@@ -51,7 +52,16 @@ export function TablesPane() {
                   icon: Copy,
                   onSelect: () => derive.mutate({ datasetId: d.id, name: `${d.name} copy`, steps: [] }, { onError: failed }),
                 },
-                { label: "Refresh", icon: RefreshCw, onSelect: () => refresh.mutate(d.id, { onError: failed }) },
+                { label: "Refresh", icon: RefreshCw, onSelect: () => refresh.mutate({ datasetId: d.id }, { onError: failed }) },
+                ...(d.source.incremental
+                  ? [
+                      {
+                        label: "Refresh all the rows",
+                        icon: RefreshCw,
+                        onSelect: () => refresh.mutate({ datasetId: d.id, complete: true }, { onError: failed }),
+                      },
+                    ]
+                  : []),
                 { label: "Export", icon: Download, onSelect: () => setAction({ kind: "export", dataset: d }) },
                 "separator",
                 { label: "Delete", icon: Trash2, danger: true, onSelect: () => setAction({ kind: "delete", dataset: d }) },
@@ -75,6 +85,18 @@ export function TablesPane() {
       {action?.kind === "rename" && <RenameDialog dataset={action.dataset} onClose={close} />}
       {action?.kind === "delete" && <DeleteDialog dataset={action.dataset} onClose={close} />}
     </section>
+  );
+}
+
+/** Tells that the current data of a table do not meet its quality rules. */
+function FailedRules({ datasetId }: { datasetId: string }) {
+  const failed = useRuleResults(datasetId).data?.filter((r) => !r.passed) ?? [];
+  if (failed.length === 0) return null;
+  return (
+    <span className="flex items-center gap-1 text-[11px] text-danger-text" title={failed.map((r) => r.message).join("\n")}>
+      <CircleAlert size={11} aria-hidden />
+      {failed.length === 1 ? "1 quality rule fails" : `${failed.length} quality rules fail`}
+    </span>
   );
 }
 
@@ -117,7 +139,7 @@ function DeleteDialog({ dataset, onClose }: { dataset: DatasetDetail; onClose: (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         title="Delete table"
-        description={`Delete "${dataset.name}" with its versions, its measures and its relationships? The original file does not change. The visuals that use the table stop. You cannot undo this action.`}
+        description={`Delete "${dataset.name}" with its versions, its measures and its relationships? The original file or database does not change. The visuals that use the table stop. You cannot undo this action.`}
       >
         {remove.error && (
           <p role="alert" className="mb-4 text-xs text-danger-text">

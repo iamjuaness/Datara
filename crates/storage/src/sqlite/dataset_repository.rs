@@ -3,6 +3,7 @@
 use std::str::FromStr;
 
 use datara_domain::dataset::profile::PROFILE_VERSION;
+use datara_domain::dataset::rules::QualityRule;
 use datara_domain::dataset::{
     DataSource, Dataset, DatasetDetail, DatasetProfile, DatasetRepository, DatasetVersion,
     SourceType,
@@ -223,6 +224,32 @@ impl DatasetRepository for SqliteDatasetRepository {
              ON CONFLICT (dataset_version_id) DO UPDATE SET profile = excluded.profile",
         )
         .bind(version_id.to_string())
+        .bind(text)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| storage_error(&e))?;
+        Ok(())
+    }
+
+    async fn rules(&self, id: DatasetId) -> Result<Vec<QualityRule>, DomainError> {
+        let text: Option<String> =
+            sqlx::query_scalar("SELECT rules FROM quality_rules WHERE dataset_id = ?")
+                .bind(id.to_string())
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| storage_error(&e))?;
+        text.map_or(Ok(vec![]), |text| {
+            serde_json::from_str(&text).map_err(|e| storage_error(&e))
+        })
+    }
+
+    async fn save_rules(&self, id: DatasetId, rules: &[QualityRule]) -> Result<(), DomainError> {
+        let text = serde_json::to_string(rules).map_err(|e| storage_error(&e))?;
+        sqlx::query(
+            "INSERT INTO quality_rules (dataset_id, rules) VALUES (?, ?) \
+             ON CONFLICT (dataset_id) DO UPDATE SET rules = excluded.rules",
+        )
+        .bind(id.to_string())
         .bind(text)
         .execute(&self.pool)
         .await

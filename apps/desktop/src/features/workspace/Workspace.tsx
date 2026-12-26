@@ -7,12 +7,13 @@ import { Button, cn } from "../../components/ui";
 import { useDocument } from "../../lib/document";
 import { setTheme, useTheme } from "../../lib/theme";
 import { AnalyzeView } from "../analyze/AnalyzeView";
+import { DatabaseDialog } from "../connections/DatabaseDialog";
 import { DataView } from "../data/DataView";
 import { datasetQuery, useApplyRecipe, useDatasets, useRefreshDataset, type DatasetDetail, type Step } from "../datasets/api";
 import { ImportDialog } from "../datasets/ImportDialog";
 import { newWork } from "../ai/build";
 import { GuideView } from "../guide/GuideView";
-import { useJobEvents, useJobs } from "../jobs/api";
+import { useJobEvents, useJobs, type Job } from "../jobs/api";
 import { detect } from "../model/detect";
 import { EMPTY_MODEL, modelSchema, type ModelDoc } from "../model/doc";
 import { engineFacts } from "../model/facts";
@@ -43,7 +44,8 @@ export function Workspace() {
   const details = useQueries({ queries: (datasets.data ?? []).map((d) => datasetQuery(d.id)) });
   const model = useDocument<ModelDoc>(projectId, "model", modelSchema, () => EMPTY_MODEL);
   const report = useDocument<ReportDoc>(projectId, "report", reportSchema, () => initialReport(projectId));
-  useJobEvents(projectId);
+  const [failed, setFailed] = useState<Job | null>(null);
+  useJobEvents(projectId, setFailed);
 
   const loaded = details.flatMap((d) => (d.data ? [d.data] : []));
   const error = project.error ?? datasets.error ?? details.find((d) => d.error)?.error ?? null;
@@ -78,6 +80,7 @@ export function Workspace() {
       datasets={current}
       model={{ ...model, doc: modelDoc }}
       report={{ ...report, doc: reportDoc }}
+      failed={failed}
     />
   );
 }
@@ -87,11 +90,14 @@ function Loaded({
   datasets,
   model,
   report,
+  failed,
 }: {
   project: Project;
   datasets: DatasetDetail[];
   model: WorkspaceState["model"];
   report: WorkspaceState["report"];
+  /** The last job that failed while the project is open. */
+  failed: Job | null;
 }) {
   // A project without charts opens the guide. The view stays when the user adds the first chart.
   const [home] = useState(report.doc.pages.some((p) => p.visuals.length > 0) ? "report" : "guide");
@@ -104,6 +110,7 @@ function Loaded({
   // The start page sends the files that the user opened there.
   const files = useFiles((location.state as { files?: string[] } | null)?.files);
   const [entering, setEntering] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Step[]>>({});
   const [applying, setApplying] = useState<Record<string, string>>({});
@@ -132,9 +139,18 @@ function Loaded({
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 8000);
+    const timer = setTimeout(() => setNotice(null), notice.kind === "error" ? 20000 : 8000);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  // An import or a refresh has no place of its own in the views for its failure.
+  useEffect(() => {
+    if (failed && ["dataset.import", "dataset.refresh"].includes(failed.operation)) {
+      // The backend sends the state of a job as an event, so this is not a value of the render.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setNotice({ kind: "error", text: `${failed.label}: ${failed.message ?? "The job stopped."}` });
+    }
+  }, [failed]);
 
   // A finished job drops the draft that it saved. A failed job keeps the draft, so the user can correct it.
   useEffect(() => {
@@ -197,12 +213,13 @@ function Loaded({
     },
     applying: Object.keys(applying),
     getData: () => void files.select(),
+    getDatabase: () => setConnecting(true),
     enterData: () => setEntering(true),
     refreshAll: () => {
       for (const dataset of datasets) {
-        refresh.mutate(dataset.id, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
+        refresh.mutate({ datasetId: dataset.id }, { onError: (error) => setNotice({ kind: "error", text: error.message }) });
       }
-      setNotice({ kind: "info", text: "Datara reads the files again." });
+      setNotice({ kind: "info", text: "Datara reads the files and the databases again." });
     },
     notify: setNotice,
     aiWork,
@@ -260,6 +277,7 @@ function Loaded({
           </div>
         )}
         <ImportDialog key={files.path} projectId={project.id} path={files.path} onClose={files.next} />
+        <DatabaseDialog projectId={project.id} open={connecting} onClose={() => setConnecting(false)} />
         <EnterDataDialog open={entering} onClose={() => setEntering(false)} />
       </div>
     </WorkspaceContext>

@@ -44,10 +44,48 @@ jobs:
     defaults:
       run:
         working-directory: runtimes/python/worker
+    # The real servers for the tests of the connections. The passwords are only for these containers.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: Datara-test-1
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: Datara-test-1
+          MYSQL_DATABASE: datara
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -pDatara-test-1" --health-interval 5s --health-retries 30
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Datara-test-1
+        ports: ["1433:1433"]
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Datara-test-1 -Q 'SELECT 1'"
+          --health-interval 5s --health-retries 40
+      oracle:
+        image: gvenzl/oracle-free:23-slim-faststart
+        env:
+          ORACLE_PASSWORD: Datara-test-1
+          APP_USER: datara
+          APP_USER_PASSWORD: Datara-test-1
+        ports: ["1521:1521"]
+        options: --health-cmd healthcheck.sh --health-interval 10s --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv run --frozen pytest -q
+        env:
+          DATARA_TEST_DATABASES: >-
+            [{"kind": "postgres", "host": "localhost", "port": 5432, "database": "postgres", "user": "postgres", "password": "Datara-test-1", "security": "off"},
+            {"kind": "mysql", "host": "127.0.0.1", "port": 3306, "database": "datara", "user": "root", "password": "Datara-test-1", "security": "encrypt"},
+            {"kind": "sqlserver", "host": "localhost", "port": 1433, "database": "master", "user": "sa", "password": "Datara-test-1", "security": "encrypt"},
+            {"kind": "oracle", "host": "localhost", "port": 1521, "database": "FREEPDB1", "user": "datara", "password": "Datara-test-1", "security": "off"}]
 
   frontend:
     name: frontend

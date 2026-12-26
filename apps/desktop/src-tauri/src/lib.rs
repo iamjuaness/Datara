@@ -16,8 +16,8 @@ use datara_infrastructure::plugins::WasmPlugins;
 use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
 use datara_infrastructure::python::PythonWorker;
 use datara_storage::sqlite::{
-    SqliteAnalysisRepository, SqliteDatasetRepository, SqliteJobRepository, SqliteModelRepository,
-    SqliteVisualRepository,
+    SqliteAnalysisRepository, SqliteConnectionRepository, SqliteDatasetRepository,
+    SqliteJobRepository, SqliteModelRepository, SqliteVisualRepository,
 };
 
 use crate::commands::datasets::Datasets;
@@ -86,12 +86,21 @@ pub fn run() {
                 storage.clone(),
                 PolarsDatasetReader::default(),
             );
-            app.manage(commands::imports::Refresh::new(imports, datasets.clone()));
             // The worker files are read-only resources. The environment goes to the data folder.
             let worker = PythonWorker::new(
                 app.path().resource_dir()?.join("worker"),
                 data_dir.join("python").join("worker-env"),
             );
+            let connections = commands::connections::service(
+                SqliteConnectionRepository::new(pool.clone()),
+                worker.clone(),
+            );
+            app.manage(connections.clone());
+            app.manage(commands::imports::Refresh::new(
+                imports,
+                datasets.clone(),
+                connections,
+            ));
             app.manage(Statistics::new(
                 datasets.clone(),
                 worker.clone(),
@@ -123,6 +132,12 @@ pub fn run() {
             commands::imports::import_preview,
             commands::imports::import_dataset,
             commands::imports::dataset_refresh,
+            commands::connections::connection_list,
+            commands::connections::connection_save,
+            commands::connections::connection_delete,
+            commands::connections::connection_tables,
+            commands::connections::connection_preview,
+            commands::connections::connection_import,
             commands::datasets::dataset_list,
             commands::datasets::dataset_get,
             commands::datasets::dataset_preview,
@@ -132,6 +147,9 @@ pub fn run() {
             commands::datasets::dataset_derive,
             commands::datasets::dataset_rename,
             commands::datasets::dataset_export,
+            commands::datasets::dataset_rules,
+            commands::datasets::dataset_save_rules,
+            commands::datasets::dataset_check_rules,
             commands::datasets::dataset_profile,
             commands::datasets::dataset_profile_run,
             commands::jobs::job_get,

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use datara_domain::connection::{Incremental, RemoteRead, check_query};
 use datara_domain::dataset::{DataSource, Dataset, DatasetRepository, DatasetVersion, SourceType};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::{
@@ -9,13 +10,17 @@ use datara_domain::import::{
 };
 use datara_domain::project::ProjectRepository;
 use datara_domain::storage::StorageProvider;
-use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
+use datara_shared::ids::{ConnectionId, DatasetId, DatasetVersionId, ProjectId, SourceId};
 
-use crate::datasets::free_name;
-use crate::jobs::JobContext;
+use crate::connections::RemoteSource;
+use crate::datasets::{free_name, parse_name};
+use crate::jobs::{JobContext, cancelled_error};
 
 /// The job operation of an import.
 pub const IMPORT_OPERATION: &str = "dataset.import";
+
+/// The first message of a job that reads a database server.
+pub const READING: &str = "Reading the database. The first time, Datara prepares Python";
 
 /// The number of rows in a preview.
 pub const PREVIEW_ROWS: usize = 100;
@@ -56,6 +61,17 @@ impl PreparedImport {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default()
     }
+}
+
+/// A query of a database server to import as a dataset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteImport {
+    pub project_id: ProjectId,
+    pub connection_id: ConnectionId,
+    /// The name of the new table.
+    pub name: String,
+    pub query: String,
+    pub incremental: Option<Incremental>,
 }
 
 /// Runs the import use cases.
@@ -142,12 +158,7 @@ where
     ) -> Result<PreparedImport, DomainError> {
         let source_type = self.source_type(path).await?;
         let options = self.read_options(path, source_type, input).await?;
-        if self.projects.get(project_id).await?.is_none() {
-            return Err(DomainError::new(
-                ErrorCode::ProjectNotFound,
-                "The project does not exist.",
-            ));
-        }
+        self.check_project(project_id).await?;
         Ok(PreparedImport {
             project_id,
             path: path.to_owned(),
@@ -171,6 +182,7 @@ where
     where
         S: Clone + 'static,
     {
+        let name = dataset_name(&request.path);
         let source = DataSource {
             id: SourceId::new(),
             project_id: request.project_id,
@@ -181,14 +193,147 @@ where
             imported_at: crate::now(),
             read_options: Some(request.options.clone()),
         };
+        self.save(source, &name, &request.path, &request.options, job)
+            .await
+    }
+
+    /// Checks the import of a query before its job starts.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED`, `PROJECT_NOT_FOUND` or `STORAGE_ERROR`.
+    pub async fn prepare_remote(
+        &self,
+        mut request: RemoteImport,
+    ) -> Result<RemoteImport, DomainError> {
+        check_query(&request.query)?;
+        request.name = parse_name(&request.name)?;
+        self.check_project(request.project_id).await?;
+        Ok(request)
+    }
+
+    /// Reads a query of a database server and registers the result as a dataset. Runs in a job. A
+    /// cancel stops the read.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` with the message of the server, `WORKER_UNAVAILABLE`, `JOB_CANCELLED`
+    /// or a storage error code.
+    pub async fn run_remote(
+        &self,
+        remote: &impl RemoteSource,
+        request: RemoteImport,
+        job: &JobContext,
+    ) -> Result<Dataset, DomainError>
+    where
+        S: Clone + 'static,
+    {
+        job.report(0.0, READING);
+        let file = self.temporary_file(request.project_id);
+        let result = async {
+            let read = RemoteRead {
+                query: &request.query,
+                limit: None,
+                sync: request.incremental.as_ref(),
+                previous: None,
+                output: &file,
+            };
+            let connection = tokio::select! {
+                name = remote.fetch(request.connection_id, read) => name?,
+                () = job.cancelled() => return Err(cancelled_error()),
+            };
+            let source = DataSource {
+                id: SourceId::new(),
+                project_id: request.project_id,
+                source_type: SourceType::Database,
+                original_name: connection,
+                original_path: None,
+                content_hash: None,
+                imported_at: crate::now(),
+                read_options: Some(ReadOptions::Database {
+                    connection_id: request.connection_id,
+                    query: request.query,
+                    incremental: request.incremental,
+                }),
+            };
+            self.save(source, &request.name, &file, &ReadOptions::Parquet, job)
+                .await
+        }
+        .await;
+        let _ = self.storage.delete_file(&file);
+        result
+    }
+
+    /// Reads the first [`PREVIEW_ROWS`] rows of a query of a database server.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` with the message of the server, `WORKER_UNAVAILABLE` or a storage error
+    /// code.
+    pub async fn preview_remote(
+        &self,
+        remote: &impl RemoteSource,
+        project_id: ProjectId,
+        connection_id: ConnectionId,
+        query: &str,
+    ) -> Result<TablePreview, DomainError> {
+        self.check_project(project_id).await?;
+        let file = self.temporary_file(project_id);
+        let result = async {
+            let read = RemoteRead {
+                query,
+                limit: Some(PREVIEW_ROWS),
+                sync: None,
+                previous: None,
+                output: &file,
+            };
+            remote.fetch(connection_id, read).await?;
+            self.reader
+                .preview(&file, &ReadOptions::Parquet, PREVIEW_ROWS)
+                .await
+        }
+        .await;
+        let _ = self.storage.delete_file(&file);
+        result
+    }
+
+    fn temporary_file(&self, project_id: ProjectId) -> PathBuf {
+        self.storage
+            .project_root(project_id)
+            .join("tmp")
+            .join(format!("{}-database.parquet", DatasetVersionId::new()))
+    }
+
+    async fn check_project(&self, project_id: ProjectId) -> Result<(), DomainError> {
+        match self.projects.get(project_id).await? {
+            Some(_) => Ok(()),
+            None => Err(DomainError::new(
+                ErrorCode::ProjectNotFound,
+                "The project does not exist.",
+            )),
+        }
+    }
+
+    /// Converts a file to Parquet in the project folder and registers it with its source.
+    async fn save(
+        &self,
+        source: DataSource,
+        name: &str,
+        path: &Path,
+        options: &ReadOptions,
+        job: &JobContext,
+    ) -> Result<Dataset, DomainError>
+    where
+        S: Clone + 'static,
+    {
         let dataset_id = DatasetId::new();
         let dataset_dir = self
             .storage
-            .project_root(request.project_id)
+            .project_root(source.project_id)
             .join("datasets")
             .join(dataset_id.to_string());
         let result = self
-            .import_into(source, dataset_id, &request, &dataset_dir, job)
+            .import_into(source, dataset_id, name, (path, options), &dataset_dir, job)
             .await;
         if result.is_err() {
             // Ignore a failed cleanup: the import error is the error to report.
@@ -201,25 +346,22 @@ where
         &self,
         mut source: DataSource,
         dataset_id: DatasetId,
-        request: &PreparedImport,
+        name: &str,
+        (path, options): (&Path, &ReadOptions),
         dataset_dir: &Path,
         job: &JobContext,
     ) -> Result<Dataset, DomainError>
     where
         S: Clone + 'static,
     {
-        let path = request.path.as_path();
-        job.report(0.0, "Reading the source file");
+        job.report(0.05, "Reading the source file");
         source.content_hash = Some(self.hash(path).await?);
         job.check_cancelled()?;
 
         job.report(0.1, "Converting to Parquet");
         let target = dataset_dir.join("v1.parquet");
         // shortcut: the conversion cannot stop halfway. A cancel takes effect after it.
-        let summary = self
-            .reader
-            .to_parquet(path, &request.options, &target)
-            .await?;
+        let summary = self.reader.to_parquet(path, options, &target).await?;
         job.check_cancelled()?;
 
         job.report(0.8, "Checking the result");
@@ -239,10 +381,7 @@ where
             id: dataset_id,
             project_id: source.project_id,
             source_id: source.id,
-            name: free_name(
-                &self.datasets.list(source.project_id).await?,
-                &dataset_name(path),
-            ),
+            name: free_name(&self.datasets.list(source.project_id).await?, name),
             row_count: Some(summary.row_count),
             column_count: u32::try_from(summary.columns.len()).unwrap_or(u32::MAX),
             schema_hash: summary.schema_hash.clone(),
@@ -323,7 +462,7 @@ where
             SourceType::Plugin => Ok(ReadOptions::Plugin {
                 id: self.plugin(path).await?.ok_or_else(unknown_format)?,
             }),
-            SourceType::Derived => Err(unknown_format()),
+            SourceType::Derived | SourceType::Database => Err(unknown_format()),
         }
     }
 

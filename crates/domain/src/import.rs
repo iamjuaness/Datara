@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
-use datara_shared::ids::DatasetId;
+use datara_shared::ids::{ConnectionId, DatasetId};
 use serde::{Deserialize, Serialize};
 
+use crate::connection::Incremental;
 use crate::dataset::transform::Step;
 use crate::error::DomainError;
 
@@ -114,6 +115,13 @@ pub enum ReadOptions {
     Derived {
         dataset_id: DatasetId,
         steps: Vec<Step>,
+    },
+    /// A query of a database server. No file reader uses it.
+    Database {
+        connection_id: ConnectionId,
+        query: String,
+        /// `None` reads all the rows in each refresh.
+        incremental: Option<Incremental>,
     },
 }
 

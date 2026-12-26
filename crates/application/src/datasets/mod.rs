@@ -1,7 +1,10 @@
 //! Dataset use cases: list, get, delete (spec 11.4), read pages (spec 11.6)
-//! apply recipes as new versions (spec 11.11) and profile versions (spec 11.12).
+//! apply recipes as new versions (spec 11.11), profile versions (spec 11.12) and check quality rules.
+
+mod rules;
 
 use datara_domain::dataset::profile::MAX_PROFILE_COLUMNS;
+use datara_domain::dataset::rules::{self as domain_rules, QualityRule, RuleResult};
 use datara_domain::dataset::transform::{self, Step, StepInputs};
 use std::path::PathBuf;
 
@@ -537,8 +540,8 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
     ///
     /// # Errors
     ///
-    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` if a step does not fit the new data,
-    /// `JOB_CANCELLED`, or a storage error code.
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` if a step does not fit the new data or a rule that
+    /// blocks fails, `JOB_CANCELLED`, or a storage error code.
     pub async fn save_refresh(
         &self,
         dataset_id: DatasetId,
@@ -549,29 +552,14 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         S: Clone + 'static,
     {
         let detail = self.get(dataset_id).await?;
-        let versions = self.datasets.versions(dataset_id).await?;
-        // Walk from the current version to the first version without a parent.
-        let mut chain = Vec::new();
-        let mut next = Some(detail.version.id);
-        while let Some(id) = next {
-            if chain.len() > versions.len() {
-                return Err(DomainError::new(
-                    ErrorCode::StorageError,
-                    "The versions have a loop.",
-                ));
-            }
-            let version = versions.iter().find(|v| v.id == id).ok_or_else(|| {
-                DomainError::new(ErrorCode::StorageError, "A parent version is missing.")
-            })?;
-            chain.push(version.steps.clone());
-            next = version.parent_version_id;
-        }
-        let mut lineage: Vec<Step> = chain.into_iter().rev().flatten().collect();
+        let chain = self.chain(&detail).await?;
+        let mut lineage: Vec<Step> = chain.into_iter().rev().flat_map(|v| v.steps).collect();
         for (_, version) in lineage.iter_mut().flat_map(Step::inputs) {
             *version = None;
         }
         let none = StepInputs::new();
         if lineage.is_empty() {
+            self.check_blocking_rules(dataset_id, file).await?;
             return self
                 .save_version(&detail, None, file, &[], &none, vec![], false, job)
                 .await;
@@ -584,6 +572,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
             self.reader
                 .write_version(file, &steps, &inputs, &changed)
                 .await?;
+            self.check_blocking_rules(dataset_id, &changed).await?;
             let raw = self
                 .save_version(&detail, None, file, &[], &none, vec![], false, job)
                 .await?;
@@ -602,6 +591,105 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         .await;
         self.remove_file(&changed);
         result
+    }
+
+    /// Returns the quality rules of a dataset.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub async fn rules(&self, id: DatasetId) -> Result<Vec<QualityRule>, DomainError> {
+        self.datasets.rules(id).await
+    }
+
+    /// Replaces the quality rules of a dataset.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND`, `VALIDATION_FAILED` for a rule without its values, or `STORAGE_ERROR`.
+    pub async fn save_rules(
+        &self,
+        id: DatasetId,
+        rules: &[QualityRule],
+    ) -> Result<(), DomainError> {
+        self.get(id).await?;
+        domain_rules::validate(rules)?;
+        self.datasets.save_rules(id, rules).await
+    }
+
+    /// Runs the quality rules on the current version. The results have the order of the rules.
+    ///
+    /// # Errors
+    ///
+    /// `DATASET_NOT_FOUND` or `STORAGE_ERROR`.
+    pub async fn check_rules(&self, id: DatasetId) -> Result<Vec<RuleResult>, DomainError> {
+        let detail = self.get(id).await?;
+        let path = self
+            .storage
+            .project_root(detail.dataset.project_id)
+            .join(&detail.version.storage_uri);
+        rules::check(&self.reader, &path, &self.datasets.rules(id).await?).await
+    }
+
+    /// Runs the rules that stop a refresh on its result, before Datara saves it.
+    async fn check_blocking_rules(
+        &self,
+        id: DatasetId,
+        file: &std::path::Path,
+    ) -> Result<(), DomainError> {
+        let mut blocking = self.datasets.rules(id).await?;
+        blocking.retain(|rule| rule.blocks);
+        let results = rules::check(&self.reader, file, &blocking).await?;
+        let failed: Vec<&str> = results
+            .iter()
+            .filter(|r| !r.passed)
+            .map(|r| r.message.as_str())
+            .collect();
+        if failed.is_empty() {
+            return Ok(());
+        }
+        Err(DomainError::new(
+            ErrorCode::ValidationFailed,
+            format!(
+                "A quality rule stopped the refresh, and the table keeps its last data. {}",
+                failed.join(" ")
+            ),
+        ))
+    }
+
+    /// The versions from the current one to the first one, which has no parent.
+    async fn chain(&self, detail: &DatasetDetail) -> Result<Vec<DatasetVersion>, DomainError> {
+        let versions = self.datasets.versions(detail.dataset.id).await?;
+        let mut chain: Vec<DatasetVersion> = Vec::new();
+        let mut next = Some(detail.version.id);
+        while let Some(id) = next {
+            if chain.len() > versions.len() {
+                return Err(DomainError::new(
+                    ErrorCode::StorageError,
+                    "The versions have a loop.",
+                ));
+            }
+            let version = versions.iter().find(|v| v.id == id).ok_or_else(|| {
+                DomainError::new(ErrorCode::StorageError, "A parent version is missing.")
+            })?;
+            chain.push(version.clone());
+            next = version.parent_version_id;
+        }
+        Ok(chain)
+    }
+
+    /// The file with the rows of the source as Datara read them, before all the steps.
+    ///
+    /// # Errors
+    ///
+    /// `STORAGE_ERROR`.
+    pub async fn source_file(&self, detail: &DatasetDetail) -> Result<PathBuf, DomainError> {
+        let chain = self.chain(detail).await?;
+        let first = chain.last().unwrap_or(&detail.version);
+        Ok(self
+            .storage
+            .project_root(detail.dataset.project_id)
+            .join(&first.storage_uri))
     }
 
     /// Checks a new dataset that a recipe makes from the current version of another dataset
@@ -839,7 +927,7 @@ impl PreparedDerive {
 }
 
 /// Returns the trimmed name of a dataset. Formulas write a name as `'Name'[Column]`.
-fn parse_name(value: &str) -> Result<String, DomainError> {
+pub(crate) fn parse_name(value: &str) -> Result<String, DomainError> {
     let name = value.trim();
     let valid = (1..=MAX_NAME_CHARS).contains(&name.chars().count());
     if !valid || name.contains(['[', ']', '\'', '"']) {

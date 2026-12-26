@@ -17,6 +17,8 @@ pub enum SourceType {
     Plugin,
     /// Another dataset of the project with a recipe.
     Derived,
+    /// A query of a database server.
+    Database,
 }
 
 impl SourceType {
@@ -31,6 +33,7 @@ impl SourceType {
             Self::LocalSqlite => "local.sqlite",
             Self::Plugin => "plugin",
             Self::Derived => "derived",
+            Self::Database => "database",
         }
     }
 
@@ -46,6 +49,7 @@ impl SourceType {
             "local.sqlite" => Some(Self::LocalSqlite),
             "plugin" => Some(Self::Plugin),
             "derived" => Some(Self::Derived),
+            "database" => Some(Self::Database),
             _ => None,
         }
     }

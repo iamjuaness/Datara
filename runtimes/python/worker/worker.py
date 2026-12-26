@@ -9,9 +9,15 @@ from __future__ import annotations
 
 import json
 import math
+import pathlib
 import re
 import sys
 from typing import Any
+
+# The app starts Python with `-I`, which leaves out the folder of the script.
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+
+import databases  # noqa: E402
 
 PROTOCOL_VERSION = "1.0"
 # The process uses some hundred MB, so it stops when the user does something else.
@@ -1107,11 +1113,13 @@ def handle(line: str | bytes) -> dict[str, Any]:
             raise UserError("The worker does not support this protocol version.")
         operations = {"statistics.test": run, "models.train": train, "models.predict": predict, "models.predict_one": predict_one}
         operation = operations.get(request.get("operation"))
+        if str(request.get("operation")).startswith("databases."):
+            operation = lambda parameters, path: databases.run(request["operation"], parameters, path)  # noqa: E731
         if operation is None:
             raise UserError(f"The operation `{request.get('operation')}` is not known.")
         result = operation(request["parameters"], request["input"]["dataset_path"])
         return {"protocol_version": PROTOCOL_VERSION, "request_id": request_id, "status": "completed", "result": result}
-    except UserError as error:
+    except (UserError, databases.DatabaseError) as error:
         return {
             "protocol_version": PROTOCOL_VERSION,
             "request_id": request_id,

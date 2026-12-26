@@ -12,6 +12,7 @@ use datara_storage::sqlite::{SqliteDatasetRepository, SqliteProjectRepository};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::commands::connections::Connections;
 use crate::commands::jobs::{JobDto, Jobs};
 use crate::error::IpcError;
 
@@ -30,6 +31,7 @@ pub type Refresh = datara_application::refresh::RefreshService<
     LocalStorageProvider,
     PolarsTabularReader,
     datara_infrastructure::polars::PolarsDatasetReader,
+    Connections,
 >;
 
 /// The import options from the import dialog. The file extension selects the format.
@@ -166,15 +168,19 @@ pub async fn import_dataset(
     Ok(job.into())
 }
 
-/// Starts a job that reads the source file of a dataset again and applies the recipe of the
-/// current version again (spec 11.18). The job result is the id of the new version.
+/// Starts a job that reads the source of a dataset again and applies the recipe of the current
+/// version again (spec 11.18). With `complete`, an incremental source also reads its old rows. The
+/// job result is the id of the new version.
 #[tauri::command]
 pub async fn dataset_refresh(
     refresh: State<'_, Refresh>,
     jobs: State<'_, Jobs>,
     dataset_id: DatasetId,
+    complete: Option<bool>,
 ) -> Result<JobDto, IpcError> {
-    let request = refresh.prepare(dataset_id).await?;
+    let request = refresh
+        .prepare(dataset_id, complete.unwrap_or_default())
+        .await?;
     let label = request.label().to_owned();
     let service = refresh.inner().clone();
     let job = jobs
@@ -208,6 +214,8 @@ mod tests {
     use tauri::{App, Listener, Manager, WebviewWindow};
 
     use super::*;
+    use crate::commands::connections::fakes::FileServer;
+    use crate::commands::connections::{self, Connections};
     use crate::commands::datasets::{self, Datasets};
     use crate::commands::jobs::{self, EventNotifier};
     use crate::commands::models::{self, Models};
@@ -251,7 +259,13 @@ mod tests {
         let storage = LocalStorageProvider::new(data.path());
         let jobs_pool = pool.clone();
         let plugins = datara_infrastructure::plugins::WasmPlugins::new(data.path().join("plugins"));
+        let connections = Connections::new(
+            datara_storage::sqlite::SqliteConnectionRepository::new(pool.clone()),
+            Default::default(),
+            FileServer::default(),
+        );
         let app = mock_builder()
+            .manage(connections.clone())
             .manage(plugins.clone())
             .manage(Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
@@ -267,6 +281,7 @@ mod tests {
                     PolarsTabularReader::new(plugins),
                 ),
                 datasets_service(&pool, &storage),
+                connections,
             ))
             .manage(Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
@@ -294,6 +309,12 @@ mod tests {
                 import_layout,
                 import_preview,
                 import_dataset,
+                connections::connection_list,
+                connections::connection_save,
+                connections::connection_delete,
+                connections::connection_tables,
+                connections::connection_preview,
+                connections::connection_import,
                 datasets::dataset_list,
                 datasets::dataset_get,
                 datasets::dataset_preview,
@@ -303,6 +324,9 @@ mod tests {
                 datasets::dataset_derive,
                 datasets::dataset_rename,
                 datasets::dataset_export,
+                datasets::dataset_rules,
+                datasets::dataset_save_rules,
+                datasets::dataset_check_rules,
                 datasets::dataset_profile,
                 datasets::dataset_profile_run,
                 jobs::job_get,
@@ -1236,6 +1260,145 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_finds_old_data() {
+        let app = app();
+        let project_id = create_project(&app);
+        let today = jiff::ZonedDateTime::now();
+        let path = app.data.path().join("days.csv");
+        let day = today.date();
+        fs::write(&path, format!("old,new\n2020-01-31,2020-01-31\n,{day}\n")).unwrap();
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let dataset = import(&app, &project_id, &path, csv);
+        let rules = json!([
+            { "check": "recent", "column": "old", "days": 30, "blocks": false },
+            { "check": "recent", "column": "new", "days": 0, "blocks": false },
+            { "check": "range", "column": "old", "min": "2020-02-01", "max": null, "blocks": false },
+            { "check": "range", "column": "old", "min": "x", "max": null, "blocks": false },
+            { "check": "pattern", "column": "old", "pattern": "(", "blocks": false },
+        ]);
+        let args = json!({ "datasetId": dataset["id"], "rules": rules });
+        invoke(&app, "dataset_save_rules", args.clone()).unwrap();
+        let results = invoke(&app, "dataset_check_rules", args).unwrap();
+        let text = |i: usize| results[i]["message"].as_str().unwrap().to_owned();
+        assert!(text(0).starts_with("The newest date of `old` is 2020-01-31. It must be "));
+        assert_eq!(results[1]["passed"], true, "{results}");
+        assert_eq!(results[2]["examples"], json!(["2020-01-31"]));
+        for i in [3, 4] {
+            assert_eq!(results[i]["passed"], false);
+            assert!(
+                text(i).starts_with("Datara cannot check this rule: "),
+                "{}",
+                text(i)
+            );
+        }
+        assert!(!text(3).contains("Step"), "{}", text(3));
+    }
+
+    #[test]
+    fn a_query_of_a_server_is_imported_and_refreshed() {
+        let app = app();
+        let project_id = create_project(&app);
+        // The fake server gives the rows of a Parquet file, and its host is the path of the file.
+        let table = |text: &str, name: &str| {
+            let path = app.data.path().join(format!("{name}.csv"));
+            fs::write(&path, text).unwrap();
+            let options = json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+            let id = import(&app, &project_id, &path, options)["id"].clone();
+            app.data
+                .path()
+                .join("projects")
+                .join(&project_id)
+                .join("datasets")
+                .join(id.as_str().unwrap())
+                .join("v1.parquet")
+        };
+        let source = table("id,city\n1, north \n2,south\n", "source");
+        let server = json!({
+            "kind": "postgres", "host": source, "port": null,
+            "database": "shop", "user": "ana", "security": "verify",
+        });
+        let save = |password: &str| {
+            let args = json!({ "connectionId": null, "name": "Shop", "server": server, "password": password });
+            invoke(&app, "connection_save", args)
+        };
+        let error = save("bad").unwrap_err();
+        assert_eq!(error["code"], "VALIDATION_FAILED");
+        assert_eq!(
+            invoke(&app, "connection_list", json!({})).unwrap(),
+            json!([])
+        );
+        let connection = save("test-1").unwrap();
+        assert!(!connection.to_string().contains("test-1"));
+        assert_eq!(connection["kind"], "postgres");
+
+        let id = &connection["id"];
+        let tables = invoke(&app, "connection_tables", json!({ "connectionId": id })).unwrap();
+        let query = &tables[0]["query"];
+        let args = json!({ "projectId": project_id, "connectionId": id, "query": query });
+        let preview = invoke(&app, "connection_preview", args).unwrap();
+        assert_eq!(preview["columns"][0]["data_type"], "Int64");
+        assert_eq!(preview["rows"][1], json!(["2", "south"]));
+
+        let args = json!({
+            "projectId": project_id, "connectionId": id, "name": "orders", "query": query,
+            "incremental": { "column": "id", "key": "id" },
+        });
+        let job = finished(&app, &invoke(&app, "connection_import", args).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        let get = || {
+            invoke(
+                &app,
+                "dataset_get",
+                json!({ "datasetId": job["result_ref"] }),
+            )
+            .unwrap()
+        };
+        assert_eq!(get()["name"], "orders");
+        assert_eq!(get()["source"]["original_name"], "Shop");
+        assert_eq!(get()["source"]["incremental"], true);
+
+        let steps = json!([{ "op": "trim", "column": "city" }]);
+        let args = json!({ "datasetId": job["result_ref"], "steps": steps });
+        let applied = invoke(&app, "dataset_apply_recipe", args).unwrap();
+        assert_eq!(finished(&app, &applied)["status"], "completed");
+        fs::copy(
+            table("id,city\n1, north \n3, east \n4,west\n", "newer"),
+            &source,
+        )
+        .unwrap();
+        for complete in [false, true] {
+            let args = json!({ "datasetId": job["result_ref"], "complete": complete });
+            let refresh = finished(&app, &invoke(&app, "dataset_refresh", args).unwrap());
+            assert_eq!(refresh["status"], "completed", "{refresh}");
+        }
+        let args = json!({ "datasetId": job["result_ref"], "page": { "offset": 0, "limit": 10 } });
+        let page = invoke(&app, "dataset_preview", args).unwrap();
+        assert_eq!(page["total_rows"], 3);
+        assert_eq!(page["rows"][1], json!(["3", "east"]));
+        let tmp = app
+            .data
+            .path()
+            .join("projects")
+            .join(&project_id)
+            .join("tmp");
+        assert_eq!(fs::read_dir(tmp).unwrap().count(), 0, "no file stays");
+
+        // The table stays without its connection, and a refresh tells the reason.
+        invoke(&app, "connection_delete", json!({ "connectionId": id })).unwrap();
+        let args = json!({ "datasetId": job["result_ref"] });
+        let refresh = finished(&app, &invoke(&app, "dataset_refresh", args).unwrap());
+        assert!(
+            refresh["message"]
+                .as_str()
+                .unwrap()
+                .contains("connection of this table"),
+            "{refresh}"
+        );
+        assert_eq!(get()["row_count"], 3);
+    }
+
+    #[test]
     fn a_refresh_reads_the_source_again_and_applies_the_recipe() {
         let app = app();
         let project_id = create_project(&app);
@@ -1292,6 +1455,75 @@ mod tests {
         )
         .unwrap();
         assert_eq!(versions[0]["steps"].as_array().unwrap().len(), 1);
+
+        // A rule that blocks stops the refresh. The other rules only show their result.
+        let rules = json!([
+            { "check": "not_blank", "column": "region", "blocks": false },
+            { "check": "unique", "columns": ["region"], "blocks": true },
+            { "check": "range", "column": "amount", "min": "10", "max": "30", "blocks": true },
+            { "check": "one_of", "column": "region", "values": ["north", "south", "east"], "blocks": true },
+            { "check": "pattern", "column": "region", "pattern": "^[a-z]+$", "blocks": true },
+            { "check": "min_rows", "rows": 3, "blocks": true },
+            { "check": "columns", "columns": ["amount", "region"], "blocks": true },
+            { "check": "recent", "column": "amount", "days": 1, "blocks": false },
+        ]);
+        let save = |rules: &Value| {
+            let args = json!({ "datasetId": dataset["id"], "rules": rules });
+            invoke(&app, "dataset_save_rules", args)
+        };
+        save(&rules).unwrap();
+        let bad = json!([{ "check": "unique", "columns": [], "blocks": true }]);
+        assert_eq!(save(&bad).unwrap_err()["code"], "VALIDATION_FAILED");
+        let args = json!({ "datasetId": dataset["id"] });
+        assert_eq!(invoke(&app, "dataset_rules", args.clone()).unwrap(), rules);
+        let check = || invoke(&app, "dataset_check_rules", args.clone()).unwrap();
+        let passed = |results: &Value| -> Vec<bool> {
+            let results = results.as_array().unwrap();
+            results
+                .iter()
+                .map(|r| r["passed"].as_bool().unwrap())
+                .collect()
+        };
+        assert_eq!(
+            passed(&check()),
+            [true, true, true, true, true, true, true, false]
+        );
+        assert_eq!(check()[7]["message"], "`amount` is not a date column.");
+
+        fs::write(&path, "region,amount\nnorth,10\nnorth,99\nWEST,30\n").unwrap();
+        let job = refresh(&app);
+        assert_eq!(job["error_code"], "VALIDATION_FAILED");
+        let message = job["message"].as_str().unwrap();
+        for part in [
+            "the table keeps its last data. 1 value is in two or more rows.",
+            "1 row has a value of `amount` outside the range.",
+            "1 row has a value of `region` that is not in the list.",
+            "1 row has a value of `region` that does not match the pattern.",
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
+        // The same data are saved when no rule blocks, and the results show what is wrong.
+        let mut open = rules.clone();
+        for rule in open.as_array_mut().unwrap() {
+            rule["blocks"] = json!(false);
+        }
+        save(&open).unwrap();
+        fs::write(&path, "region,amount\nnorth,10\n,5\n").unwrap();
+        assert_eq!(refresh(&app)["status"], "completed");
+        let results = check();
+        assert_eq!(
+            passed(&results),
+            [false, true, false, true, true, false, true, false]
+        );
+        assert_eq!(results[0]["message"], "1 row has no value in `region`.");
+        assert_eq!(results[0]["examples"], json!(["amount: 5"]));
+        assert_eq!(results[2]["examples"], json!(["5"]));
+        assert_eq!(
+            results[5]["message"],
+            "The table has 2 rows. The minimum is 3."
+        );
+        save(&json!([])).unwrap();
+        let versions = invoke(&app, "dataset_versions", args.clone()).unwrap();
 
         // Data that do not fit the recipe leave the versions as they were.
         fs::write(&path, "area,amount\nnorth,10\n").unwrap();

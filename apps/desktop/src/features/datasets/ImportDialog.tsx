@@ -186,11 +186,11 @@ function Checkbox({ label, checked, onChange }: { label: string; checked: boolea
   );
 }
 
-function PreviewTable({ preview }: { preview: Preview }) {
+export function PreviewTable({ preview }: { preview: Preview }) {
   return (
     <div className="max-h-80 overflow-auto rounded-md border border-border">
       <table className="w-full border-collapse text-left text-xs">
-        <caption className="sr-only">First {preview.rows.length} rows of the file</caption>
+        <caption className="sr-only">First {preview.rows.length} rows</caption>
         <thead className="sticky top-0 bg-surface-raised">
           <tr>
             {preview.columns.map((column, index) => (

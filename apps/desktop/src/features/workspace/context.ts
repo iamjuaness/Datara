@@ -34,6 +34,8 @@ export type Workspace = {
   applying: string[];
   /** Selects files and shows the import dialog. */
   getData: () => void;
+  /** Shows the dialog of the database servers. */
+  getDatabase: () => void;
   enterData: () => void;
   refreshAll: () => void;
   notify: (notice: Notice) => void;

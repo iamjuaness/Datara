@@ -27,7 +27,7 @@ A project opens in the **Guide** view. It has the steps of a data analyst, and i
 | Step | What you do | What Datara does |
 | --- | --- | --- |
 | **Ask** | Write the question | Suggests questions that your data can answer |
-| **Get data** | Open files or paste a table | Finds the tables between titles, notes, totals and figures |
+| **Get data** | Open files, connect to a database or paste a table | Finds the tables between titles, notes, totals and figures |
 | **Clean** | Select the corrections | Finds the problems, gives the reason, and shows the rows before and after |
 | **Connect** | Check the relationships | Finds the equal keys of two tables, and the rows without a match |
 | **Explore** | Add the charts that you want | Recommends charts, with the question that each one answers |
@@ -57,6 +57,41 @@ Open the **Data** view and select a table.
 - To join two columns, select **Merge with** in the menu of the first one.
 - To correct some values, select **Correct values…** and write one correction in each line, for example `Calli → Cali`.
 - To go back, remove the step from **Applied steps**. The source file never changes.
+
+## Read a database
+
+Datara reads PostgreSQL, MySQL, MariaDB, SQL Server and Oracle. It never writes in them.
+
+Ask the owner of the database for a user that can only read.
+
+1. In the **Data** view, select **Database**. In an empty project, select **Connect to a database**.
+2. Select the type, and type the server, the database, the user and the password.
+3. Select **Connect**. The first time, Datara prepares Python, and this can take some minutes.
+4. Select a table. Datara shows its first rows.
+5. To read less data, change the query and select **See the first rows**.
+6. Select what each refresh does, then select **Import**.
+
+| On each refresh | Use it for |
+| --- | --- |
+| Read all the rows | A small table, or a table where rows disappear |
+| Read the new rows | A table that only gets new rows, for example a log |
+| Read the new and changed rows | A large table with a date of the last change and an identifier |
+
+Datara does not see the rows that the server deleted. To remove them, open the menu of the table and select **Refresh all the rows**.
+
+If the connection fails because of a certificate, ask the owner of the server for a correct one. On a network that you trust, you can select another option in **Security**.
+
+## Set quality rules
+
+A rule tells what the data must meet. For example: the order number is in one row only, or the data are of the last 7 days.
+
+1. In the **Data** view, select **Quality rules**.
+2. Select a rule, a column and its values. Then select **Add rule**.
+3. Read the result. Datara counts the rows that fail and shows examples.
+4. Select **Stop the refresh** for the rules that are necessary for the report.
+
+A rule never changes the data. When a rule stops a refresh, the table and the report keep their last data.
+The list of tables shows the tables with rules that fail. The **Check** step of the guide shows all the results.
 
 ## Let the AI do the work (optional)
 

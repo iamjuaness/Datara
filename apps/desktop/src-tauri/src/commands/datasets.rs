@@ -6,11 +6,13 @@ use datara_application::datasets::{
     DERIVE_OPERATION, DatasetService, EXPORT_OPERATION, PROFILE_OPERATION, TRANSFORM_OPERATION,
 };
 use datara_domain::dataset::quality::{self, QualityIssue};
+use datara_domain::dataset::rules::{QualityRule, RuleResult};
 use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{
     Dataset, DatasetDetail, DatasetProfile, DatasetVersion, ExportFormat, PageRequest, Sort,
     TablePage,
 };
+use datara_domain::import::ReadOptions;
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 use datara_storage::local::LocalStorageProvider;
@@ -58,6 +60,8 @@ pub struct SourceDto {
     pub original_path: Option<String>,
     pub content_hash: Option<String>,
     pub imported_at: String,
+    /// `true` if a refresh reads only the new rows.
+    pub incremental: bool,
 }
 
 /// A dataset with its source, current version and schema.
@@ -80,6 +84,13 @@ impl From<DatasetDetail> for DatasetDetailDto {
             schema_hash: detail.dataset.schema_hash.clone(),
             source: SourceDto {
                 source_type: detail.source.source_type.as_str().to_owned(),
+                incremental: matches!(
+                    detail.source.read_options,
+                    Some(ReadOptions::Database {
+                        incremental: Some(_),
+                        ..
+                    })
+                ),
                 original_name: detail.source.original_name,
                 original_path: detail.source.original_path,
                 content_hash: detail.source.content_hash,
@@ -334,6 +345,34 @@ pub async fn dataset_profile(
         issues: quality::issues(&profile),
         profile,
     }))
+}
+
+/// Returns the quality rules of a dataset.
+#[tauri::command]
+pub async fn dataset_rules(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+) -> Result<Vec<QualityRule>, IpcError> {
+    Ok(datasets.rules(dataset_id).await?)
+}
+
+/// Replaces the quality rules of a dataset.
+#[tauri::command]
+pub async fn dataset_save_rules(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+    rules: Vec<QualityRule>,
+) -> Result<(), IpcError> {
+    Ok(datasets.save_rules(dataset_id, &rules).await?)
+}
+
+/// Runs the quality rules on the current version. The results have the order of the rules.
+#[tauri::command]
+pub async fn dataset_check_rules(
+    datasets: State<'_, Datasets>,
+    dataset_id: DatasetId,
+) -> Result<Vec<RuleResult>, IpcError> {
+    Ok(datasets.check_rules(dataset_id).await?)
 }
 
 /// Starts a job that computes and saves the profile of a version.

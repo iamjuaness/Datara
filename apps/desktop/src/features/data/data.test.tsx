@@ -1,7 +1,8 @@
+import { emit } from "@tauri-apps/api/event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { dataset, mockBackend, project, versions } from "../../test/backend";
+import { dataset, job, mockBackend, project, versions } from "../../test/backend";
 import { renderApp } from "../../test/render-app";
 import { DataGrid } from "./DataGrid";
 
@@ -29,6 +30,63 @@ async function command(name: string, command: string) {
 }
 
 afterEach(() => clearMocks());
+
+describe("the quality rules", () => {
+  it("adds rules, shows which one fails, and can stop the refresh", async () => {
+    const { calls } = setup();
+    const saves = () => calls.filter((c) => c.cmd === "dataset_save_rules").map((c) => c.args.rules);
+    fireEvent.click(await screen.findByRole("button", { name: "Quality rules" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Quality rules of ventas" }));
+    const type = (label: string, value: string) => fireEvent.change(dialog.getByLabelText(label), { target: { value } });
+    const add = async () => {
+      await waitFor(() => expect(dialog.getByRole("button", { name: "Add rule" })).toBeEnabled());
+      fireEvent.click(dialog.getByRole("button", { name: "Add rule" }));
+    };
+    await dialog.findByText(/The table has no rules yet/);
+    type("Column", "precio");
+    await add();
+    expect(await dialog.findByText("1 row has no value in `precio`.")).toBeInTheDocument();
+    expect(dialog.getByText("For example: producto: Té")).toBeInTheDocument();
+
+    type("Rule", "one_of");
+    expect(dialog.getByRole("button", { name: "Add rule" })).toBeDisabled();
+    type("Column", "producto");
+    type("Correct values", "Café, Té,, Té");
+    await add();
+    expect(await dialog.findByText("producto is Café, Té")).toBeInTheDocument();
+    type("Rule", "range");
+    type("Column", "precio");
+    type("Minimum", "0");
+    await add();
+    await dialog.findByText("precio is 0 or more");
+    const blank = { check: "not_blank", column: "precio", blocks: false };
+    const list = { check: "one_of", column: "producto", values: ["Café", "Té"], blocks: false };
+    expect(saves().pop()).toEqual([blank, list, { check: "range", column: "precio", min: "0", max: null, blocks: false }]);
+
+    fireEvent.click(dialog.getAllByLabelText("Stop the refresh")[0]);
+    await waitFor(() => expect(saves().pop()?.[0]).toEqual({ ...blank, blocks: true }));
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Remove the rule: producto is Café, Té" })).toBeEnabled());
+    fireEvent.click(dialog.getByRole("button", { name: "Remove the rule: producto is Café, Té" }));
+    await waitFor(() => expect(saves().pop()).toHaveLength(2));
+    // The list of the tables shows the problem without the dialog.
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    expect(await screen.findByText("1 quality rule fails")).toBeInTheDocument();
+  });
+
+  it("tells that a refresh failed", async () => {
+    setup();
+    await command("ventas", "Refresh");
+    await emit("job:failed", {
+      ...job,
+      operation: "dataset.refresh",
+      label: "Refresh ventas from Shop",
+      status: "failed",
+      message: "A quality rule stopped the refresh.",
+      error_code: "VALIDATION_FAILED",
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Refresh ventas from Shop: A quality rule stopped the refresh.");
+  });
+});
 
 describe("the Data view", () => {
   it("shows the rows of the current version with a search", async () => {
