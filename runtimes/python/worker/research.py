@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from common import ALPHA, UserError, metric, number, p_text, percent, text, total_text
+from common import ALPHA, UserError, metric, number, p_text, percent, positive_of, text, total_text
 
 MAX_GROUPS = 50
 MAX_CATEGORIES = 50
@@ -19,6 +19,7 @@ MAX_LEVELS = 12
 MAX_PAIRS = 45
 MIN_NORMALITY_ROWS = 8
 SHAPIRO_MAX_ROWS = 5000
+# The points of a chart.
 MAX_CURVE_POINTS = 300
 SIMULATIONS = 5000
 # The number of earlier dates that check a simulation.
@@ -547,6 +548,56 @@ def chi_square(frame, left: str, right: str):
     )
 
 
+def components(frame, columns: list[str]):
+    """The principal components: the columns that change together, and a map of the rows in two directions."""
+    import numpy as np
+
+    if len(columns) < 2:
+        raise UserError("Select 2 or more number columns.")
+    rows = frame[columns].copy()
+    for name in columns:
+        rows[name] = as_numbers(frame, name)
+    rows = rows.dropna()
+    n, k = rows.shape
+    if n <= k or n < 10:
+        raise UserError(f"The question needs {max(10, k + 1)} or more rows without blanks.")
+    spread = rows.std(ddof=0)
+    if (spread == 0).any():
+        raise UserError(f"All the values of `{spread.idxmin()}` are equal. Remove it from the question.")
+    # Without equal scales, the column with the largest numbers is the first component.
+    scaled = ((rows - rows.mean()) / spread).to_numpy()
+    _, sizes, directions = np.linalg.svd(scaled, full_matrices=False)
+    # The sign of a component has no meaning. The column with the most weight is positive.
+    directions *= np.sign(directions[np.arange(k), np.abs(directions).argmax(axis=1)])[:, None]
+    shares = sizes**2 / (sizes**2).sum()
+    needed = int(np.searchsorted(shares.cumsum(), 0.8 - 1e-9)) + 1
+    weights = directions.T * sizes / math.sqrt(n)
+    strongest = float(np.abs(np.corrcoef(scaled, rowvar=False) - np.eye(k)).max())
+
+    def members(sign: int) -> str:
+        found = [i for i in np.argsort(-np.abs(weights[:, 0])) if weights[i, 0] * sign >= 0.5]
+        return ", ".join(f"`{columns[i]}`" for i in found[:5])
+
+    together, against = members(1), members(-1)
+    first = f" Component 1 joins {together}{f'. It goes down when {against} goes up' if against else ''}." if together else ""
+    places = scaled @ directions.T[:, :2]
+    sample = np.random.default_rng(0).permutation(n)[:MAX_CURVE_POINTS]
+    shown = min(k, 5)
+    return answer(
+        method="Principal component analysis (PCA)",
+        reason="It changes many columns into some components. Each component joins the columns that change together. All the columns have the same scale.",
+        assumptions=[
+            assumption("The columns are related", strongest >= 0.3, f"The strongest correlation between two columns is {text(strongest, 2)}. Without relations, the components do not help."),
+            assumption("A straight line", None, "The components read only straight relations."),
+        ],
+        limits=[*blank_limit(len(frame), n), f"The map shows {percent(shares[:2].sum())} of the variation. Two points that are near on the map can be different in the other components.", NOT_A_CAUSE],
+        metrics=[*[metric(f"Component {i + 1}", shares[i]) for i in range(shown)], metric("Components for 80% of the variation", needed), metric("Rows", n)],
+        table={"columns": ["Component 1", "Component 2"], "rows": [[text(a, 4), text(b, 4)] for a, b in places[sample]]},
+        details={"columns": ["Column", *[f"Component {i + 1}" for i in range(shown)]], "rows": [[name, *[text(w, 2) for w in weights[i, :shown]]] for i, name in enumerate(columns)]},
+        conclusion=f"{needed} of {k} components have {percent(shares[:needed].sum())} of the variation.{first}",
+    )
+
+
 def normality(frame, column: str):
     import numpy as np
     from scipy import stats
@@ -698,8 +749,7 @@ def two_values(values, column: str, positive: str | None) -> tuple[Any, str, str
     if len(found) != 2:
         raise UserError(f"The column `{column}` has {len(found)} different values. The question needs a column with 2 values, for example yes and no.")
     if positive is None:
-        yes = ("1", "true", "yes", "y", "si", "sí", "s", "x")
-        positive = next((v for v in found if v.strip().lower() in yes), found[1])
+        positive = positive_of(labels)
     if positive not in found:
         raise UserError(f"The column `{column}` does not have the value `{positive}`.")
     return (labels == positive).astype(float), positive, next(v for v in found if v != positive)

@@ -12,6 +12,14 @@ class UserError(Exception):
     """An error that the user can fix. The app shows the message."""
 
 
+def positive_of(labels) -> str:
+    """The value that a question or a model looks for: a word for yes, or the value with fewer rows."""
+    counts = labels.value_counts()
+    found = sorted(counts.index)
+    yes = ("1", "true", "yes", "y", "si", "sí", "s", "x")
+    return next((v for v in found if v.strip().lower() in yes), max(found, key=lambda v: (-counts[v], v)))
+
+
 def number(value: float | None) -> float | None:
     """Converts NaN and infinity to None, because JSON has no such values."""
     if value is None:

@@ -2,7 +2,7 @@
 name = "datara-worker"
 version = "0.1.0"
 description = "Datara Python Worker: statistics tests on Parquet files."
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "cryptography>=44",
     "matplotlib>=3.10",
@@ -13,7 +13,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pyarrow>=18",
     "pymysql>=1.1",
-    "scikit-learn>=1.6",
+    "scikit-learn>=1.10",
     "scipy>=1.14",
     "seaborn>=0.13",
     "statsmodels>=0.14",

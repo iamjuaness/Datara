@@ -32,6 +32,7 @@
       "../../../runtimes/python/worker/worker.py": "worker/worker.py",
       "../../../runtimes/python/worker/common.py": "worker/common.py",
       "../../../runtimes/python/worker/research.py": "worker/research.py",
+      "../../../runtimes/python/worker/models.py": "worker/models.py",
       "../../../runtimes/python/worker/databases.py": "worker/databases.py",
       "../../../runtimes/python/worker/notebook.py": "worker/notebook.py",
       "../../../runtimes/python/worker/notebook_figures.py": "worker/notebook_figures.py",
