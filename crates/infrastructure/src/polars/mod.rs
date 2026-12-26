@@ -9,6 +9,7 @@ mod formula;
 mod mask;
 mod profile;
 mod split;
+mod submission;
 mod transform;
 
 pub(crate) use detect::{convert_text, read_types};

@@ -24,6 +24,7 @@ pub struct ProjectDto {
     pub id: ProjectId,
     pub name: String,
     pub description: Option<String>,
+    pub private: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -38,6 +39,7 @@ impl From<Project> for ProjectDto {
                 .as_ref()
                 .map(ProjectDescription::as_str)
                 .map(str::to_owned),
+            private: project.private,
             created_at: project.created_at.to_string(),
             updated_at: project.updated_at.to_string(),
         }
@@ -49,6 +51,8 @@ impl From<Project> for ProjectDto {
 pub struct ProjectInputDto {
     pub name: String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub private: bool,
 }
 
 impl From<ProjectInputDto> for ProjectInput {
@@ -56,6 +60,7 @@ impl From<ProjectInputDto> for ProjectInput {
         Self {
             name: input.name,
             description: input.description,
+            private: input.private,
         }
     }
 }
@@ -97,8 +102,8 @@ pub async fn project_delete(
     notebooks: State<'_, Notebooks>,
     project_id: ProjectId,
 ) -> Result<(), IpcError> {
-    // The process of the notebook has its working folder in the project.
-    notebooks.stop(project_id).await;
+    // The process of the notebook has its working folder in the project. This also stops it.
+    notebooks.set_python(project_id, None).await?;
     Ok(projects.delete(project_id).await?)
 }
 

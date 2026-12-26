@@ -6,6 +6,7 @@ pub mod datasets;
 pub mod flow;
 pub mod imports;
 pub mod jobs;
+pub mod kaggle;
 pub mod models;
 pub mod notebook;
 pub mod projects;

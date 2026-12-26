@@ -3,6 +3,7 @@
 pub mod ai;
 pub mod excel;
 mod json;
+pub mod kaggle;
 mod layout;
 pub mod plugins;
 pub mod polars;

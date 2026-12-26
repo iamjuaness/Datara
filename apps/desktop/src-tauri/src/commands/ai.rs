@@ -5,9 +5,9 @@ use datara_application::ai::AiService;
 use datara_domain::ai::{AiAnswer, AiConclusions, AiModel, AiPlan, AiResearch, Provider};
 use datara_domain::dataset::transform::Step;
 use datara_infrastructure::polars::PolarsDatasetReader;
-use datara_shared::ids::{DatasetId, DatasetVersionId};
+use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 use datara_storage::local::LocalStorageProvider;
-use datara_storage::sqlite::SqliteDatasetRepository;
+use datara_storage::sqlite::{SqliteDatasetRepository, SqliteProjectRepository};
 use serde::Serialize;
 use tauri::State;
 
@@ -24,17 +24,26 @@ type Analyst = fakes::EchoAnalyst;
 type Store = fakes::MemoryStore;
 
 /// The AI service that the app keeps in its state.
-pub type Ai =
-    AiService<SqliteDatasetRepository, LocalStorageProvider, PolarsDatasetReader, Analyst, Store>;
+pub type Ai = AiService<
+    SqliteProjectRepository,
+    SqliteDatasetRepository,
+    LocalStorageProvider,
+    PolarsDatasetReader,
+    Analyst,
+    Store,
+>;
 
 /// Makes the AI service of the app.
 #[must_use]
-pub fn service(datasets: crate::commands::datasets::Datasets) -> Ai {
+pub fn service(
+    projects: SqliteProjectRepository,
+    datasets: crate::commands::datasets::Datasets,
+) -> Ai {
     #[cfg(not(test))]
     let (analyst, store) = (Analyst::default(), Store::new("datara"));
     #[cfg(test)]
     let (analyst, store) = (Analyst::default(), Store::default());
-    AiService::new(datasets, analyst, store)
+    AiService::new(projects, datasets, analyst, store)
 }
 
 #[derive(Debug, Serialize)]
@@ -163,12 +172,15 @@ pub async fn ai_research(
 #[tauri::command]
 pub async fn ai_conclude(
     ai: State<'_, Ai>,
+    project_id: ProjectId,
     provider: Provider,
     model: String,
     goal: String,
     results: String,
 ) -> Result<AiConclusions, IpcError> {
-    Ok(ai.conclude(provider, &model, &goal, &results).await?)
+    Ok(ai
+        .conclude(project_id, provider, &model, &goal, &results)
+        .await?)
 }
 
 #[cfg(test)]

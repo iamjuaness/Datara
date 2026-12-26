@@ -120,7 +120,11 @@ pub fn run() {
                 worker.clone(),
                 SqliteAnalysisRepository::new(pool.clone()),
             ));
-            app.manage(commands::ai::service(datasets.clone()));
+            app.manage(commands::ai::service(
+                SqliteProjectRepository::new(pool.clone()),
+                datasets.clone(),
+            ));
+            app.manage(commands::kaggle::service(datasets.clone()));
             app.manage(Notebooks::new(
                 datasets.clone(),
                 PythonNotebooks::new(worker.clone(), packages),
@@ -198,6 +202,7 @@ pub fn run() {
             commands::notebook::notebook_stop,
             commands::notebook::notebook_packages,
             commands::notebook::notebook_install,
+            commands::notebook::notebook_set_python,
             commands::statistics::statistics_status,
             commands::statistics::statistics_run,
             commands::statistics::analysis_list,
@@ -208,6 +213,16 @@ pub fn run() {
             commands::models::model_predict,
             commands::models::model_predict_one,
             commands::models::model_check,
+            commands::kaggle::kaggle_has_key,
+            commands::kaggle::kaggle_set_key,
+            commands::kaggle::kaggle_delete_key,
+            commands::kaggle::kaggle_download,
+            commands::kaggle::kaggle_check,
+            commands::kaggle::kaggle_submit,
+            commands::kaggle::kaggle_submissions,
+            commands::kaggle::kaggle_push_notebook,
+            commands::kaggle::kaggle_notebook_run,
+            commands::kaggle::kaggle_submit_notebook,
             commands::ai::ai_status,
             commands::ai::ai_models,
             commands::ai::ai_set_key,

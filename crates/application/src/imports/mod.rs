@@ -133,9 +133,18 @@ where
         project_id: ProjectId,
         address: &str,
     ) -> Result<PathBuf, DomainError> {
-        self.check_project(project_id).await?;
-        let folder = self.web_folder(project_id);
+        let folder = self.download_folder(project_id).await?;
         self.reader.download(address, &folder).await
+    }
+
+    /// A new folder of the project for a file that Datara reads from the web.
+    ///
+    /// # Errors
+    ///
+    /// `PROJECT_NOT_FOUND` or `STORAGE_ERROR`.
+    pub async fn download_folder(&self, project_id: ProjectId) -> Result<PathBuf, DomainError> {
+        self.check_project(project_id).await?;
+        Ok(self.web_folder(project_id))
     }
 
     /// Returns the files of a ZIP file that Datara can import.

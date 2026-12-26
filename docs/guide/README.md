@@ -592,6 +592,65 @@ Datara checks each number of the explanation with the output. It leaves out a te
 To open a notebook of Jupyter or Kaggle, select **Open**. Import its data files into the project, and change `pd.read_csv("train.csv")` to `table("train")`.
 To continue in Jupyter or VS Code, select **Export**. Then export the tables to the same folder as Parquet files.
 
+### Give a project its own Python
+
+Some packages do not work with the versions of Datara. For example, `scikit-survival` needs Python 3.12 and an older `scikit-learn`.
+
+1. In the **Notebook** view, select **Packages**.
+2. In **Python of this project**, select a version. Then select **Change Python**. Datara downloads about 500 MB.
+3. Install the package.
+
+The notebook starts again without its variables. The other projects do not change.
+To go back, select **Python of Datara**. This removes the packages that you installed in this project.
+
+## Work in a Kaggle competition
+
+Datara uses your Kaggle account. It sends data to Kaggle only when you select a button that says so.
+
+### Get the data
+
+1. Open the page of the competition on Kaggle. Join the competition and accept its rules.
+2. In the settings of your Kaggle account, make an API token.
+3. In the **Data** view, select **Kaggle**. Paste the token and select **Save key**.
+4. Enter the address of the competition or of the dataset. Then select **Download**.
+5. Select the files to import. Import the sample submission file too.
+
+A public dataset needs no key. Datara keeps the key in the credential store of the operating system.
+
+### Send a table
+
+1. Make a table with the identifier and the predictions. The columns must have the names of the sample file.
+2. In the menu of the table, select **Send to Kaggle**.
+3. Select the sample file. Then select **Check**.
+4. If there is a problem, correct the table and check it again.
+5. Enter the address of the competition and a note. Then select **Send to Kaggle**.
+6. Select **Show my scores** to see the result.
+
+The check finds columns that are missing, and identifiers that are missing, repeated, blank or unknown. It also finds blank values and the wrong type of value.
+A competition accepts only some submissions each day. **Save the CSV file** writes the file without a submission.
+
+### Send a notebook
+
+Some competitions accept only a notebook.
+
+1. In the **Notebook** view, write the result with `save(data, "submission")`.
+2. Select **Kaggle**. Enter a title and the address of the competition.
+3. Select **Send the notebook**. Kaggle saves it as a private notebook and runs it.
+4. When Kaggle ends, select **Send its result to the competition**.
+
+On Kaggle, `table("name")` reads the original file. That file does not have the steps that you applied in Datara, so do these steps in the code.
+The outputs of the notebook do not go to Kaggle.
+
+## Make a project private
+
+The rules of some data do not let you give them to other persons. Many competitions have this rule.
+
+1. On the start page, open the menu of the project and select **Rename**.
+2. Select **Private project**. Then select **Save**.
+
+The AI tools of a private project use only a model on this computer, with Ollama. Datara refuses the other providers, also for a summary.
+This option does not stop your own code in a notebook, and it does not stop an export.
+
 ## Connect an AI model (optional)
 
 Datara does all other work without AI. To ask questions in your words, open **Analyze > Ask AI** and select a provider.

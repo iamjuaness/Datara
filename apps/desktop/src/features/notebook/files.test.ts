@@ -18,11 +18,20 @@ const runs = {
   c: run(cells[2], [{ type: "table", columns: [{ name: "n", data_type: "Int64" }], rows: [["1"], [null]], total_rows: 9, total_columns: 1 }]),
 };
 
+const tables = [
+  { name: "ventas", source: { original_name: "sales 2024.csv" } },
+  { name: "train", source: { original_name: "train.csv" } },
+  { name: "hoja", source: { original_name: "book.xlsx" } },
+];
+
 describe("the files of a notebook", () => {
   it("writes a Jupyter notebook that Datara reads again", () => {
-    const text = toJupyter(notebook, runs, ["ventas"]);
+    const text = toJupyter(notebook, runs, tables);
     const file = JSON.parse(text) as { cells: { source: string[]; outputs: { output_type: string }[]; execution_count: number }[] };
-    expect(file.cells[0].source.join("")).toContain("def table(name):");
+    const setup = file.cells[0].source.join("");
+    expect(setup).toContain("def table(name):");
+    // Only a table with another name needs the name of its file on Kaggle.
+    expect(setup).toContain('FILES = {"ventas": "sales 2024.csv"}\n');
     expect(file.cells[2].outputs.map((o) => o.output_type)).toEqual(["stream", "display_data"]);
     expect(file.cells[3].source.join("")).toBe('filas = sql("""\nSELECT * FROM ventas\n""")\nfilas');
     const read = fromJupyter(text, "Copy");
@@ -43,9 +52,9 @@ describe("the files of a notebook", () => {
   });
 
   it("writes a script and a page without the HTML of the user", () => {
-    const script = toScript(notebook, ["ventas"]);
+    const script = toScript(notebook, tables);
     expect(script).toContain("# %% [markdown]\n# # Sales");
-    expect(script).toContain('for name in ["ventas"]:');
+    expect(script).toContain('for name in ["ventas", "train", "hoja"]:');
     const html = toHtml(notebook, runs);
     expect(html).toContain("<h1>Sales</h1>");
     expect(html).not.toContain("<script>");

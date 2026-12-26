@@ -19,7 +19,7 @@ const options = (values: Partial<Record<string, string>>) =>
     ));
 
 /** Makes a notebook with the complete flow of machine learning for a table (stage 25). */
-export function TemplateDialog({ tables, tableId, onCreate, onClose }: { tables: Table[]; tableId: string | null; onCreate: (notebook: Notebook) => void; onClose: () => void }) {
+export function TemplateDialog({ projectId, tables, tableId, onCreate, onClose }: { projectId: string; tables: Table[]; tableId: string | null; onCreate: (notebook: Notebook) => void; onClose: () => void }) {
   const [trainId, setTrainId] = useState(tableId ?? tables[0].id);
   const train = tables.find((t) => t.id === trainId) ?? tables[0];
   const columns = train.columns.map((c) => c.name);
@@ -93,7 +93,7 @@ export function TemplateDialog({ tables, tableId, onCreate, onClose }: { tables:
           <div className="max-h-32 overflow-y-auto text-xs">
             <ColumnChecks legend="Columns that the models must not use" columns={rest} checked={notUsed} onChange={setIgnored} />
           </div>
-          <Extras />
+          <Extras projectId={projectId} />
           {error && (
             <p role="alert" className="text-danger-text">
               {error}
@@ -109,12 +109,12 @@ export function TemplateDialog({ tables, tableId, onCreate, onClose }: { tables:
 }
 
 /** The optional packages of the template, with a button that installs the missing ones. */
-function Extras() {
-  const packages = usePackages();
-  const install = useInstallPackage();
+function Extras({ projectId }: { projectId: string }) {
+  const packages = usePackages(projectId);
+  const install = useInstallPackage(projectId);
   const [current, setCurrent] = useState<string | null>(null);
   if (!packages.data) return null;
-  const installed = packages.data.map((p) => p.split(" ")[0].replace(/_/g, "-").toLowerCase());
+  const installed = packages.data.packages.map((p) => p.split(" ")[0].replace(/_/g, "-").toLowerCase());
   const missing = FLOW_PACKAGES.filter((p) => !installed.includes(p));
   if (missing.length === 0) return <p className="text-xs text-text-muted">The optional packages are installed: {FLOW_PACKAGES.join(", ")}.</p>;
 

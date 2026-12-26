@@ -24,12 +24,13 @@ impl SqliteProjectRepository {
 impl ProjectRepository for SqliteProjectRepository {
     async fn create(&self, project: &Project) -> Result<(), DomainError> {
         sqlx::query(
-            "INSERT INTO projects (id, name, description, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO projects (id, name, description, private, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(project.id.to_string())
         .bind(project.name.as_str())
         .bind(project.description.as_ref().map(ProjectDescription::as_str))
+        .bind(project.private)
         .bind(format_timestamp(project.created_at))
         .bind(format_timestamp(project.updated_at))
         .execute(&self.pool)
@@ -40,7 +41,7 @@ impl ProjectRepository for SqliteProjectRepository {
 
     async fn get(&self, id: ProjectId) -> Result<Option<Project>, DomainError> {
         let row = sqlx::query(
-            "SELECT id, name, description, created_at, updated_at FROM projects WHERE id = ?",
+            "SELECT id, name, description, private, created_at, updated_at FROM projects WHERE id = ?",
         )
         .bind(id.to_string())
         .fetch_optional(&self.pool)
@@ -51,10 +52,11 @@ impl ProjectRepository for SqliteProjectRepository {
 
     async fn update(&self, project: &Project) -> Result<(), DomainError> {
         let result = sqlx::query(
-            "UPDATE projects SET name = ?, description = ?, updated_at = ? WHERE id = ?",
+            "UPDATE projects SET name = ?, description = ?, private = ?, updated_at = ? WHERE id = ?",
         )
         .bind(project.name.as_str())
         .bind(project.description.as_ref().map(ProjectDescription::as_str))
+        .bind(project.private)
         .bind(format_timestamp(project.updated_at))
         .bind(project.id.to_string())
         .execute(&self.pool)
@@ -68,7 +70,7 @@ impl ProjectRepository for SqliteProjectRepository {
 
     async fn list(&self) -> Result<Vec<Project>, DomainError> {
         let rows = sqlx::query(
-            "SELECT id, name, description, created_at, updated_at FROM projects \
+            "SELECT id, name, description, private, created_at, updated_at FROM projects \
              ORDER BY created_at DESC, id DESC",
         )
         .fetch_all(&self.pool)
@@ -107,6 +109,7 @@ fn project_from_row(row: &SqliteRow) -> Result<Project, DomainError> {
             Some(value) => ProjectDescription::parse(&value)?,
             None => None,
         },
+        private: row.try_get("private").map_err(|e| storage_error(&e))?,
         created_at: parse_timestamp(&text("created_at")?)?,
         updated_at: parse_timestamp(&text("updated_at")?)?,
     })
@@ -170,7 +173,7 @@ mod tests {
         let mut original = project("Sales", 0);
         repo.create(&original).await.unwrap();
         let later = original.updated_at + SignedDuration::from_mins(1);
-        original.edit(ProjectName::parse("Sales EU").unwrap(), None, later);
+        original.edit(ProjectName::parse("Sales EU").unwrap(), None, true, later);
         repo.update(&original).await.unwrap();
         assert_eq!(repo.get(original.id).await.unwrap(), Some(original));
     }

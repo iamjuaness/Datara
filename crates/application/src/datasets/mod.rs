@@ -15,6 +15,7 @@ use datara_domain::dataset::{
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::{ColumnInfo, ImportSummary, ReadOptions};
+use datara_domain::kaggle::SubmissionCheck;
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
 
@@ -179,6 +180,42 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
         self.reader
             .export(&request.source, request.format, &request.target)
             .await
+    }
+
+    /// Compares the current version of a table with the sample file of a competition, which is also a
+    /// table. With `target`, it writes the CSV file to send if there is no problem.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for a bad target, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
+    pub async fn submission(
+        &self,
+        id: DatasetId,
+        sample: DatasetId,
+        target: Option<&std::path::Path>,
+    ) -> Result<SubmissionCheck, DomainError> {
+        let csv = |t: &std::path::Path| {
+            t.is_absolute() && t.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+        };
+        if target.is_some_and(|t| !csv(t)) {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Select a full file path that ends with .csv.",
+            ));
+        }
+        if id == sample {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "Select the sample file of the competition, not the same table.",
+            ));
+        }
+        let file = async |id| {
+            let (detail, version) = self.version(id, None).await?;
+            let root = self.storage.project_root(detail.dataset.project_id);
+            Ok::<_, DomainError>(root.join(version.storage_uri))
+        };
+        let (source, sample) = (file(id).await?, file(sample).await?);
+        self.reader.submission(&source, &sample, target).await
     }
 
     /// Returns the saved profile of a version, or `None` if no job made it. `None` reads the current version.

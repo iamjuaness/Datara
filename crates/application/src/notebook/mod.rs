@@ -8,7 +8,8 @@ use datara_domain::dataset::transform::Step;
 use datara_domain::dataset::{DatasetReader, DatasetRepository};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::notebook::{
-    CellResult, CellWork, MAX_CELL_CHARS, NotebookEngine, NotebookState, OnOutput,
+    CellResult, CellWork, MAX_CELL_CHARS, NotebookEngine, NotebookState, OnOutput, PYTHON_VERSIONS,
+    Packages,
 };
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
@@ -144,8 +145,31 @@ where
         self.engine.state(project_id).await
     }
 
-    pub async fn packages(&self) -> Vec<String> {
-        self.engine.packages().await
+    pub async fn packages(&self, project_id: ProjectId) -> Packages {
+        self.engine.packages(project_id).await
+    }
+
+    /// Gives a project its own Python, or goes back to the Python of all the projects with `None`.
+    /// The variables are lost.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` for another version, or `WORKER_UNAVAILABLE`.
+    pub async fn set_python(
+        &self,
+        project_id: ProjectId,
+        version: Option<&str>,
+    ) -> Result<(), DomainError> {
+        if version.is_some_and(|v| !PYTHON_VERSIONS.contains(&v)) {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                format!(
+                    "Select one of these versions: {}.",
+                    PYTHON_VERSIONS.join(", ")
+                ),
+            ));
+        }
+        self.engine.set_python(project_id, version).await
     }
 
     /// Installs a package of PyPI, for example `xgboost` or `xgboost==3.0`.
@@ -153,7 +177,7 @@ where
     /// # Errors
     ///
     /// `VALIDATION_FAILED` for another text or a package that does not fit, or `WORKER_UNAVAILABLE`.
-    pub async fn install(&self, package: &str) -> Result<(), DomainError> {
+    pub async fn install(&self, project_id: ProjectId, package: &str) -> Result<(), DomainError> {
         let package = package.trim();
         if !is_package(package) {
             return Err(DomainError::new(
@@ -161,7 +185,7 @@ where
                 "Enter the name of one package, for example xgboost or xgboost==3.0.",
             ));
         }
-        self.engine.install(package).await
+        self.engine.install(project_id, package).await
     }
 }
 

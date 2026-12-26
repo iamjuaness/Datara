@@ -75,7 +75,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `ai_ask` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "provider", "model", "question" }` | `{ "answer", "sql": string \| null }`. Sends the columns after the recipe, the row count and, without a recipe, the profile statistics. It never sends the rows. A provider that needs a key and has none gives `VALIDATION_FAILED`. A provider error gives `AI_PROVIDER_ERROR`. |
 | `ai_plan` | `{ "datasetIds": string[], "notes", "provider", "model", "goal" }` | `AiPlan`. Sends the goal, the notes and, for each table, the columns, the profile statistics and the issues. A maximum of 20 tables and 60 000 characters of notes. It never sends the rows. The frequent values are only values that occur two or more times. The errors are the same as for `ai_ask`. |
 | `ai_research` | `{ "datasetId", "notes", "provider", "model", "goal" }` | `AiResearch`: the `ideas`. Each idea has `hypothesis`, `reason`, `method`, `columns` and `code`. Sends the summary of the current version, never the rows. Datara runs no idea before the user selects it. |
-| `ai_conclude` | `{ "provider", "model", "goal", "results" }` | `AiConclusions`. Sends the goal and `results`: the groups and the values of the charts as text, with a maximum of 60 000 characters. Empty results give `VALIDATION_FAILED`. |
+| `ai_conclude` | `{ "projectId", "provider", "model", "goal", "results" }` | `AiConclusions`. Sends the goal and `results`: the groups and the values of the charts as text, with a maximum of 60 000 characters. Empty results give `VALIDATION_FAILED`. |
 | `plugin_list` | none | `Plugin[]`, in id order |
 | `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
 | `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
@@ -85,13 +85,25 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `notebook_state` | `{ "projectId" }` | `{ "started", "running", "variables", "folder" }`. `folder` is the working folder of the code. |
 | `notebook_interrupt` | `{ "projectId" }` | `null`. Stops the cell that runs. The variables stay. |
 | `notebook_stop` | `{ "projectId" }` | `null`. Stops the process. The variables are lost. |
-| `notebook_packages` | none | `string[]`: the packages that the user installed, with their versions. |
-| `notebook_install` | `{ "package" }` | `null`. Installs one package of PyPI for the notebooks. `package` is a name with an optional version. Another text, or a package that does not fit, gives `VALIDATION_FAILED`. |
+| `notebook_packages` | `{ "projectId" }` | `{ "python": string or null, "packages": string[] }`. `python` is the version, if the project has its own Python. `packages` has the packages that the user installed, with their versions and without their dependencies. |
+| `notebook_install` | `{ "projectId", "package" }` | `null`. Installs one package of PyPI for the notebooks. `package` is a name with an optional version. Another text, or a package that does not fit, gives `VALIDATION_FAILED`. |
+| `notebook_set_python` | `{ "projectId", "version": "3.12", "3.13", "3.14" or null }` | `null`. Gives the project its own Python with the included packages. `null` removes it, and the project uses the Python of all the projects again. The process stops, so the variables are lost. |
+| `kaggle_has_key` | none | `boolean`: the credential store has a Kaggle key. No command returns the key. |
+| `kaggle_set_key` | `{ "key" }` | `null`. `key` is a token, or the text of `kaggle.json`. Datara saves the key only if Kaggle accepts it. |
+| `kaggle_delete_key` | none | `null` |
+| `kaggle_download` | `{ "projectId", "address" }` | `string`: the path of the ZIP file for the import dialog. `address` is a page of Kaggle, `owner/name` for a dataset, or the short name of a competition. A public dataset needs no key. |
+| `kaggle_check` | `{ "datasetId", "sampleId", "path": string or null }` | `{ "rows", "columns", "ignored", "problems": string[] }`. Compares a table with the sample file of a competition. The first column of the sample is the identifier. With a `path`, it writes the CSV file if `problems` is empty. |
+| `kaggle_submit` | `{ "datasetId", "sampleId", "competition", "note" }` | `string`: the message of Kaggle. A table with a problem gives `VALIDATION_FAILED`, and nothing goes to Kaggle. |
+| `kaggle_submissions` | `{ "competition" }` | `[{ "date", "file", "note", "status", "public_score", "private_score", "error" }]`, the newest first. `status` is `pending`, `complete` or `error`. |
+| `kaggle_push_notebook` | `{ "notebook": { "title", "text", "source", "internet" } }` | `{ "name", "address", "version" }`. Saves a private notebook in the account of the user, and Kaggle runs it. |
+| `kaggle_notebook_run` | `{ "name" }` | `{ "status", "message" }`. `status` is `queued`, `running`, `complete`, `error` or `cancelled`. |
+| `kaggle_submit_notebook` | `{ "competition", "name", "version", "note" }` | `string`: the message of Kaggle. Sends the file `submission.csv` of a version of a notebook to a competition. |
 | `notebook_save_file` | `{ "path", "text" }` | `null`. Writes a notebook. `path` must be a full path that ends with `.ipynb` or `.py`. A maximum of 50 MB. A `.ipynb` file must be JSON. |
 | `model_predict_one` | `{ "modelId", "values": { [feature]: string } }` | `StatResult` for one row. `conclusion` is the prediction, the segment or `Unusual`. `metrics` has the chance of each class or the usual error. `table` has the part of each column in the prediction. Its first row is the mean of the training rows, and the parts add up to the prediction. It is `null` for a segment, an unusual row and a model of an earlier version. An empty text is a blank. A text that is not valid for its feature gives `VALIDATION_FAILED`. |
 
-`ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
-`Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
+`ProjectInput` is `{ "name": string, "description": string | null, "private": boolean }`. The backend trims and validates it. `private` is `false` if it is not there.
+`Project` is `{ "id", "name", "description", "private", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
+For a private project, the AI commands accept only the provider `ollama`. Another provider gives `VALIDATION_FAILED`.
 `Server` is `{ "kind": "postgres" | "mysql" | "sqlserver" | "oracle", "host", "port": number | null, "database", "user", "security": "verify" | "encrypt" | "off" }`. A `null` port is the usual port. For Oracle, `database` is the service name. For SQL Server, an empty `user` is the Windows account.
 `Connection` is a `Server` with `id` and `name`. It never has the password.
 `Incremental` is `{ "column", "key": string | null }`. A refresh reads the rows from the largest value of `column`. A new row replaces the old row with the same `key`. A `null` key is for a table that only gets new rows.

@@ -215,7 +215,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app").join("metadata.db");
         let add = |pool: SqlitePool, name: &'static str| async move {
-            let sql = "INSERT INTO projects VALUES (?1, ?1, NULL, 'x', 'x')";
+            let sql = "INSERT INTO projects VALUES (?1, ?1, NULL, 'x', 'x', 0)";
             sqlx::query(sql).bind(name).execute(&pool).await.unwrap();
             pool.close().await;
         };

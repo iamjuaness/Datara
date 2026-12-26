@@ -133,13 +133,13 @@ fn write_xlsx(df: &DataFrame, partial: &Path) -> Result<(), DomainError> {
 }
 
 /// `target` with `.partial` after its full name, for example `sales.csv.partial`.
-fn partial_path(target: &Path) -> PathBuf {
+pub(super) fn partial_path(target: &Path) -> PathBuf {
     let mut name = OsString::from(target.as_os_str());
     name.push(".partial");
     PathBuf::from(name)
 }
 
-fn save_error(path: &Path, detail: &str) -> DomainError {
+pub(super) fn save_error(path: &Path, detail: &str) -> DomainError {
     DomainError::new(
         ErrorCode::StorageError,
         "The export file could not be saved.",

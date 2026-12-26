@@ -36,7 +36,13 @@ impl Provider {
     /// Tells if the provider needs an API key.
     #[must_use]
     pub const fn needs_key(self) -> bool {
-        !matches!(self, Self::Ollama)
+        !self.is_local()
+    }
+
+    /// Tells if the model runs on this computer, so no data goes out.
+    #[must_use]
+    pub const fn is_local(self) -> bool {
+        matches!(self, Self::Ollama)
     }
 }
 

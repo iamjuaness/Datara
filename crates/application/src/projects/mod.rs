@@ -10,6 +10,7 @@ use datara_shared::ids::ProjectId;
 pub struct ProjectInput {
     pub name: String,
     pub description: Option<String>,
+    pub private: bool,
 }
 
 /// Runs the project use cases on a [`ProjectRepository`] and a [`StorageProvider`].
@@ -36,7 +37,8 @@ impl<R: ProjectRepository, S: StorageProvider> ProjectService<R, S> {
     /// `VALIDATION_FAILED` for invalid input, else a storage error code.
     pub async fn create(&self, input: ProjectInput) -> Result<Project, DomainError> {
         let (name, description) = parse(&input)?;
-        let project = Project::new(name, description, crate::now());
+        let mut project = Project::new(name, description, crate::now());
+        project.private = input.private;
         self.storage.create_project_directory(project.id)?;
         if let Err(err) = self.repository.create(&project).await {
             // Ignore a failed cleanup: the save error is the error to report.
@@ -66,7 +68,7 @@ impl<R: ProjectRepository, S: StorageProvider> ProjectService<R, S> {
         })
     }
 
-    /// Changes the name and the description (PR-004, PR-007).
+    /// Changes the name, the description (PR-004, PR-007) and the privacy (stage 26).
     ///
     /// # Errors
     ///
@@ -74,7 +76,7 @@ impl<R: ProjectRepository, S: StorageProvider> ProjectService<R, S> {
     pub async fn update(&self, id: ProjectId, input: ProjectInput) -> Result<Project, DomainError> {
         let (name, description) = parse(&input)?;
         let mut project = self.get(id).await?;
-        project.edit(name, description, crate::now());
+        project.edit(name, description, input.private, crate::now());
         self.repository.update(&project).await?;
         Ok(project)
     }
@@ -205,6 +207,7 @@ mod tests {
         ProjectInput {
             name: name.to_owned(),
             description: description.map(str::to_owned),
+            private: false,
         }
     }
 

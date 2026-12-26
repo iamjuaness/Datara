@@ -1,11 +1,12 @@
 import { save } from "@tauri-apps/plugin-dialog";
-import { BrainCircuit, ChevronDown, FileDown, FolderOpen, Package, Play, Plus, RotateCcw, Square, SquareTerminal, StepForward, TableProperties, Type } from "lucide-react";
+import { BrainCircuit, ChevronDown, CloudUpload, FileDown, FolderOpen, Package, Play, Plus, RotateCcw, Square, SquareTerminal, StepForward, TableProperties, Type } from "lucide-react";
 import { Activity, useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { quoted, type Insert, type Names } from "../../components/CodeEditor";
 import { Button, cn, Dialog, DialogContent, Menu, TextField } from "../../components/ui";
 import { EmptyProject } from "../data/EmptyProject";
 import { TableTree } from "../data/TableTree";
+import { PushDialog } from "../kaggle/PushDialog";
 import { newId } from "../report/doc";
 import { useSaveReport } from "../report/api";
 import { useWorkspace } from "../workspace/context";
@@ -48,7 +49,7 @@ export function NotebookView({ visible }: { visible: boolean }) {
 }
 
 function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) {
-  const { project, tables, tableId, notebook, notify } = useWorkspace();
+  const { project, datasets, tables, tableId, notebook, notify } = useWorkspace();
   const table = tables.find((t) => t.id === tableId);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const current = notebooks.find((n) => n.id === currentId) ?? notebooks[0];
@@ -56,7 +57,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = cells.find((c) => c.id === selectedId) ?? cells.at(0);
   const [editing, setEditing] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<"packages" | "rename" | "template" | { variable: string } | { explain: string } | null>(null);
+  const [dialog, setDialog] = useState<"packages" | "rename" | "template" | { variable: string } | { kaggle: string } | { explain: string } | null>(null);
   /** The function of each editor that puts a text in it. */
   const editors = useRef(new Map<string, Insert>());
   const insert = (text: string) => selected && editors.current.get(selected.id)?.(text);
@@ -115,13 +116,18 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
       const path = await save({ defaultPath: `${current.name}.${type}`, filters: [{ name: FILES[type].name, extensions: [type] }] });
       if (!path) return;
       const { toHtml, toJupyter, toScript } = await import("./files");
-      const tableNames = tables.map((t) => t.name);
       if (type === "html") await saveReport.mutateAsync({ path, html: toHtml(current, runs) });
-      else await saveFile(path, type === "ipynb" ? toJupyter(current, runs, tableNames) : toScript(current, tableNames));
+      else await saveFile(path, type === "ipynb" ? toJupyter(current, runs, datasets) : toScript(current, datasets));
       notify({ kind: "info", text: type === "html" ? "The notebook is saved." : "The notebook is saved. To run it out of Datara, export its tables to the same folder as Parquet files." });
     } catch (error) {
       notify({ kind: "error", text: (error as Error).message });
     }
+  }
+
+  /** Writes the notebook without its outputs, because an output can have rows of the data. */
+  async function sendToKaggle() {
+    const { toJupyter } = await import("./files");
+    setDialog({ kaggle: toJupyter(current, {}, datasets) });
   }
 
   const act = (work: Promise<unknown>) => work.catch((error: unknown) => notify({ kind: "error", text: (error as Error).message }));
@@ -172,6 +178,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
                     icon: FileDown,
                     menu: (Object.keys(FILES) as (keyof typeof FILES)[]).map((type) => ({ label: FILES[type].label, onSelect: () => void exportFile(type) })),
                   },
+                  { label: "Kaggle", icon: CloudUpload, onClick: () => void sendToKaggle(), hint: "Send this notebook to your Kaggle account" },
                   { label: "Packages", icon: Package, onClick: () => setDialog("packages") },
                 ],
               },
@@ -314,7 +321,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
       <StatusBar projectId={project.id}>
         {runner.error ? <span className="text-danger-text">The outputs are not saved: {runner.error.message}</span> : <span>{state?.started ? "Python is ready" : "Python starts with the first cell"}</span>}
       </StatusBar>
-      {dialog === "packages" && <PackagesDialog onClose={() => setDialog(null)} />}
+      {dialog === "packages" && <PackagesDialog projectId={project.id} onClose={() => setDialog(null)} />}
       {dialog === "rename" && (
         <NameDialog
           title="Rename the notebook"
@@ -330,6 +337,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
       )}
       {dialog === "template" && (
         <TemplateDialog
+          projectId={project.id}
           tables={tables}
           tableId={table.id}
           onClose={() => setDialog(null)}
@@ -348,6 +356,9 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
             setDialog(null);
           }}
         />
+      )}
+      {dialog !== null && typeof dialog === "object" && "kaggle" in dialog && (
+        <PushDialog projectId={project.id} name={`${project.name} ${current.name}`} text={dialog.kaggle} onClose={() => setDialog(null)} />
       )}
       {dialog !== null && typeof dialog === "object" && "variable" in dialog && (
         <NameDialog

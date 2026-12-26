@@ -9,6 +9,7 @@ use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{DatasetProfile, DatasetReader, ExportFormat, PageRequest, TablePage};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::ImportSummary;
+use datara_domain::kaggle::SubmissionCheck;
 use polars::prelude::*;
 
 use super::{columns, rows, run_blocking, schema_hash, transform, write_parquet};
@@ -94,6 +95,17 @@ impl DatasetReader for PolarsDatasetReader {
     ) -> Result<u64, DomainError> {
         let (source, target) = (source.to_owned(), target.to_owned());
         run_blocking(move || super::export::export(&source, format, &target)).await
+    }
+
+    async fn submission(
+        &self,
+        source: &Path,
+        sample: &Path,
+        target: Option<&Path>,
+    ) -> Result<SubmissionCheck, DomainError> {
+        let (source, sample) = (source.to_owned(), sample.to_owned());
+        let target = target.map(Path::to_owned);
+        run_blocking(move || super::submission::check(&source, &sample, target.as_deref())).await
     }
 
     async fn profile(

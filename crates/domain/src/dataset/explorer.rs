@@ -4,6 +4,7 @@ use crate::dataset::profile::DatasetProfile;
 use crate::dataset::transform::{Step, StepInputs};
 use crate::error::DomainError;
 use crate::import::{ColumnInfo, ImportSummary};
+use crate::kaggle::SubmissionCheck;
 use serde::{Deserialize, Serialize};
 
 /// The file format of an export (spec 11.11).
@@ -97,6 +98,15 @@ pub trait DatasetReader: Send + Sync {
         format: ExportFormat,
         target: &Path,
     ) -> impl Future<Output = Result<u64, DomainError>> + Send;
+
+    /// Compares a table with the sample file of a competition. With `target`, it writes the CSV file
+    /// if there is no problem.
+    fn submission(
+        &self,
+        source: &Path,
+        sample: &Path,
+        target: Option<&Path>,
+    ) -> impl Future<Output = Result<SubmissionCheck, DomainError>> + Send;
 
     /// Computes the statistics of the first `max_columns` columns of a Parquet file.
     fn profile(

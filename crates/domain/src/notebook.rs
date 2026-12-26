@@ -83,6 +83,18 @@ pub struct NotebookState {
     pub variables: Vec<Variable>,
 }
 
+/// The versions for a project with its own Python.
+pub const PYTHON_VERSIONS: [&str; 3] = ["3.12", "3.13", "3.14"];
+
+/// The packages of the notebooks of a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Packages {
+    /// The version, if the project has its own Python.
+    pub python: Option<String>,
+    /// The packages that the user installed, with their versions and without their dependencies.
+    pub packages: Vec<String>,
+}
+
 /// One output of a cell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -132,9 +144,21 @@ pub trait NotebookEngine: Send + Sync {
     /// `None` if the project has no process.
     fn state(&self, project_id: ProjectId) -> impl Future<Output = Option<NotebookState>> + Send;
 
-    /// The packages that the user installed, with their versions.
-    fn packages(&self) -> impl Future<Output = Vec<String>> + Send;
+    fn packages(&self, project_id: ProjectId) -> impl Future<Output = Packages> + Send;
 
-    /// Installs a package of PyPI for the notebooks only.
-    fn install(&self, package: &str) -> impl Future<Output = Result<(), DomainError>> + Send;
+    /// Installs a package of PyPI for the notebooks only. A project with its own Python gets the
+    /// package alone.
+    fn install(
+        &self,
+        project_id: ProjectId,
+        package: &str,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
+
+    /// Makes a Python of this version for one project, or goes back to the Python of all the
+    /// projects with `None`. It stops the process.
+    fn set_python(
+        &self,
+        project_id: ProjectId,
+        version: Option<&str>,
+    ) -> impl Future<Output = Result<(), DomainError>> + Send;
 }

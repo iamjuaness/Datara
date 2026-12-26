@@ -64,7 +64,7 @@ export function HomePage() {
       return;
     }
     create(
-      { name: fileStem(paths[0]) || "New project", description: null },
+      { name: fileStem(paths[0]) || "New project", description: null, private: false },
       {
         onSuccess: (project) => void navigate(`/projects/${project.id}`, { state: { files: paths } }),
         onError: () => (opened.current = false),
@@ -217,9 +217,9 @@ function EditProjectDialog({ project, onClose }: { project: Project; onClose: ()
   const update = useUpdateProject(project.id);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent title="Rename project">
+      <DialogContent title="Edit project">
         <ProjectForm
-          initial={{ name: project.name, description: project.description }}
+          initial={{ name: project.name, description: project.description, private: project.private }}
           submitLabel="Save"
           pending={update.isPending}
           error={update.error?.message ?? null}

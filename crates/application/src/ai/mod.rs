@@ -10,8 +10,9 @@ use datara_domain::dataset::quality;
 use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{DatasetReader, DatasetRepository};
 use datara_domain::error::{DomainError, ErrorCode};
+use datara_domain::project::ProjectRepository;
 use datara_domain::storage::StorageProvider;
-use datara_shared::ids::{DatasetId, DatasetVersionId};
+use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
 use serde_json::{Value, json};
 
 use crate::datasets::DatasetService;
@@ -33,14 +34,16 @@ fn check_length(text: &str) -> Result<(), DomainError> {
 
 /// Runs the AI use cases.
 #[derive(Debug, Clone)]
-pub struct AiService<D, S, R, A, K> {
+pub struct AiService<P, D, S, R, A, K> {
+    projects: P,
     datasets: DatasetService<D, S, R>,
     analyst: A,
     secrets: K,
 }
 
-impl<D, S, R, A, K> AiService<D, S, R, A, K>
+impl<P, D, S, R, A, K> AiService<P, D, S, R, A, K>
 where
+    P: ProjectRepository,
     D: DatasetRepository,
     S: StorageProvider,
     R: DatasetReader,
@@ -48,8 +51,9 @@ where
     K: SecretStore,
 {
     #[must_use]
-    pub fn new(datasets: DatasetService<D, S, R>, analyst: A, secrets: K) -> Self {
+    pub fn new(projects: P, datasets: DatasetService<D, S, R>, analyst: A, secrets: K) -> Self {
         Self {
+            projects,
             datasets,
             analyst,
             secrets,
@@ -108,7 +112,7 @@ where
         question: &str,
     ) -> Result<AiAnswer, DomainError> {
         let question = ai::parse_question(model, question)?;
-        let key = self.key(provider)?;
+        let key = self.key_for_table(dataset_id, provider).await?;
         let context = self.context(dataset_id, version, steps).await?;
         self.analyst
             .ask(provider, &key, model, &context, &question)
@@ -138,9 +142,10 @@ where
             ));
         }
         check_length(notes)?;
-        let key = self.key(provider)?;
+        let mut key = String::new();
         let mut tables = Vec::with_capacity(dataset_ids.len());
         for &id in dataset_ids {
+            key = self.key_for_table(id, provider).await?;
             tables.push(self.table_summary(id).await?);
         }
         let context = json!({ "tables": tables, "notes": notes }).to_string();
@@ -166,7 +171,7 @@ where
     ) -> Result<AiResearch, DomainError> {
         let question = ai::parse_question(model, question)?;
         check_length(notes)?;
-        let key = self.key(provider)?;
+        let key = self.key_for_table(dataset_id, provider).await?;
         let table = self.table_summary(dataset_id).await?;
         let context = json!({ "table": table, "notes": notes }).to_string();
         self.analyst
@@ -183,6 +188,7 @@ where
     /// `AI_PROVIDER_ERROR`.
     pub async fn conclude(
         &self,
+        project_id: ProjectId,
         provider: Provider,
         model: &str,
         goal: &str,
@@ -196,13 +202,32 @@ where
             ));
         }
         check_length(results)?;
-        let key = self.key(provider)?;
+        let key = self.key(project_id, provider).await?;
         self.analyst
             .conclude(provider, &key, model, results, &goal)
             .await
     }
 
-    fn key(&self, provider: Provider) -> Result<String, DomainError> {
+    async fn key_for_table(
+        &self,
+        id: DatasetId,
+        provider: Provider,
+    ) -> Result<String, DomainError> {
+        let project_id = self.datasets.get(id).await?.dataset.project_id;
+        self.key(project_id, provider).await
+    }
+
+    /// Gives the key of the provider, if the project can use that provider.
+    async fn key(&self, project_id: ProjectId, provider: Provider) -> Result<String, DomainError> {
+        let project = self.projects.get(project_id).await?.ok_or_else(|| {
+            DomainError::new(ErrorCode::ProjectNotFound, "The project does not exist.")
+        })?;
+        if project.private && !provider.is_local() {
+            return Err(DomainError::new(
+                ErrorCode::ValidationFailed,
+                "This project is private. Its data go only to a model on this computer, with Ollama.",
+            ));
+        }
         if !provider.needs_key() {
             return Ok(String::new());
         }

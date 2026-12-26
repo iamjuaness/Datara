@@ -3,11 +3,13 @@ import { Button, Dialog, DialogContent, TextField } from "../../components/ui";
 import { conclusionsOf } from "../ai/build";
 import { ErrorText, INFO, ModelError, ModelSelect, ProviderPicker, useAiChoice } from "../ai/ModelPicker";
 import { resultsText } from "../ai/verify";
+import { useWorkspace } from "../workspace/context";
 import type { Output } from "./doc";
 import { evidenceOf } from "./evidence";
 
 /** Asks a model to explain the output of a cell. Datara removes the texts with a number that is not in the output. */
 export function ExplainDialog({ outputs, onText, onClose }: { outputs: Output[]; onText: (markdown: string) => void; onClose: () => void }) {
+  const { project } = useWorkspace();
   const choice = useAiChoice();
   const [goal, setGoal] = useState("Explain what the results say, if I can trust them, and what to do next.");
   const [busy, setBusy] = useState(false);
@@ -18,7 +20,7 @@ export function ExplainDialog({ outputs, onText, onClose }: { outputs: Output[];
     setBusy(true);
     setError(null);
     try {
-      const { conclusions, nextSteps } = await conclusionsOf({ provider: choice.provider, model: choice.model, goal }, evidence);
+      const { conclusions, nextSteps } = await conclusionsOf({ projectId: project.id, provider: choice.provider, model: choice.model, goal }, evidence);
       const good = conclusions.filter((c) => !c.problem?.startsWith("Not found"));
       if (good.length === 0) throw new Error("The answer has numbers that are not in the output. Try again or select another model.");
       const left = conclusions.length - good.length;

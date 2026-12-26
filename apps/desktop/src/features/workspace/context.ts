@@ -41,6 +41,7 @@ export type Workspace = {
   getDatabase: () => void;
   /** Shows the dialog of the web addresses. */
   getWeb: () => void;
+  getKaggle: () => void;
   enterData: () => void;
   refreshAll: () => void;
   notify: (notice: Notice) => void;

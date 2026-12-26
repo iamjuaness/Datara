@@ -15,9 +15,11 @@ export function ProjectForm({ initial, submitLabel, pending, error, onSubmit }: 
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
 
+  const [isPrivate, setPrivate] = useState(initial?.private ?? false);
+
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    onSubmit({ name, description: description.trim() === "" ? null : description });
+    onSubmit({ name, description: description.trim() === "" ? null : description, private: isPrivate });
   }
 
   return (
@@ -37,6 +39,13 @@ export function ProjectForm({ initial, submitLabel, pending, error, onSubmit }: 
         onChange={(e) => setDescription(e.target.value)}
         maxLength={2000}
       />
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1 accent-accent" checked={isPrivate} onChange={(e) => setPrivate(e.target.checked)} />
+        <span>
+          <span className="font-medium">Private project</span>
+          <span className="block text-xs text-text-muted">Its data go only to an AI model on this computer. Use it for data that you must not give to other persons.</span>
+        </span>
+      </label>
       {error && (
         <p role="alert" className="text-xs text-danger-text">
           {error}
