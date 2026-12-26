@@ -24,12 +24,25 @@ pub enum ModelTask {
     Regression,
     /// A class, as text.
     Classification,
+    /// Groups of rows that are similar. The model has no target.
+    Segments,
+    /// The rows that differ the most from the others. The model has no target.
+    Anomalies,
+}
+
+impl ModelTask {
+    #[must_use]
+    pub fn has_target(self) -> bool {
+        matches!(self, Self::Regression | Self::Classification)
+    }
 }
 
 /// The scikit-learn algorithm of a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Algorithm {
+    /// Datara compares all algorithms and uses the best one.
+    Auto,
     /// Linear regression, or logistic regression for a classification.
     Linear,
     RandomForest,
@@ -42,19 +55,96 @@ pub enum Algorithm {
 pub struct ModelSpec {
     pub task: ModelTask,
     pub algorithm: Algorithm,
+    /// The column to predict. Empty for a task without a target.
+    #[serde(default)]
     pub target: String,
     pub features: Vec<String>,
+    /// The date column that puts the rows in order. The newest rows are then the test rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
 }
 
 impl ModelSpec {
-    /// The columns that the training reads: the target, then the features.
+    /// The columns that the training reads: the target, the features and the date.
     #[must_use]
     pub fn columns(&self) -> Vec<String> {
+        let date = self.date.iter().filter(|d| !self.features.contains(d));
         std::iter::once(&self.target)
+            .filter(|target| !target.is_empty())
             .chain(&self.features)
+            .chain(date)
             .cloned()
             .collect()
     }
+}
+
+/// How much a person can trust a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelLevel {
+    Good,
+    /// Better than the simple rule, but with many errors.
+    Fair,
+    /// Almost equal to the simple rule.
+    Weak,
+}
+
+/// One model of the comparison. The simple rule has the name `baseline`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub algorithm: String,
+    /// The mean score of the cross-validation.
+    pub score: f64,
+    /// The standard error of the score.
+    #[serde(default)]
+    pub spread: Option<f64>,
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    pub chosen: bool,
+}
+
+/// The number of test rows of each real class (a row) and each predicted class (a column).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Confusion {
+    pub labels: Vec<String>,
+    pub counts: Vec<Vec<u64>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputKind {
+    Number,
+    Category,
+    Date,
+}
+
+/// A value that a person writes to get one prediction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelInput {
+    pub name: String,
+    pub kind: InputKind,
+    /// A usual value.
+    pub value: String,
+    /// The known categories.
+    pub options: Vec<String>,
+}
+
+/// What a person must know about a trained model, in addition to its scores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelReport {
+    /// The algorithm that the model uses. `None` for a task without a target.
+    pub algorithm: Option<Algorithm>,
+    pub level: Option<ModelLevel>,
+    pub score_name: String,
+    pub candidates: Vec<Candidate>,
+    /// The warnings, and the features that the model does not use.
+    pub notes: Vec<String>,
+    pub confusion: Option<Confusion>,
+    /// The class of the effects in the table, for a target with two classes.
+    pub positive: Option<String>,
+    /// The real value and the prediction of some test rows.
+    pub points: Vec<(f64, f64)>,
+    pub inputs: Vec<ModelInput>,
 }
 
 /// A trained model. The model file is `models/<id>.joblib` in the project folder.
@@ -109,6 +199,7 @@ pub fn validate(spec: &ModelSpec, steps: &[Step]) -> Result<(), DomainError> {
         || spec.features.len() > MAX_MODEL_FEATURES
         || !unique
         || spec.features.contains(&spec.target)
+        || spec.target.is_empty() == spec.task.has_target()
     {
         return Err(DomainError::new(
             ErrorCode::ValidationFailed,
@@ -146,7 +237,24 @@ mod tests {
             algorithm: Algorithm::RandomForest,
             target: target.into(),
             features: features.iter().map(|f| (*f).to_owned()).collect(),
+            date: None,
         }
+    }
+
+    #[test]
+    fn a_model_without_a_target_reads_only_its_features() {
+        let mut groups = spec("", &["size", "day"]);
+        assert!(
+            validate(&groups, &[]).is_err(),
+            "a prediction needs a target"
+        );
+        groups.task = ModelTask::Segments;
+        groups.date = Some("day".into());
+        assert!(validate(&groups, &[]).is_ok());
+        assert_eq!(groups.columns(), ["size", "day"]);
+        let mut dated = spec("price", &["size"]);
+        dated.date = Some("day".into());
+        assert_eq!(dated.columns(), ["price", "size", "day"]);
     }
 
     #[test]

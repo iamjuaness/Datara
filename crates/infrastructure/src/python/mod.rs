@@ -1,18 +1,23 @@
 //! The Python Worker adapter (spec 7, 11.14).
 //!
-//! `uv sync` prepares the worker environment in the app data folder. Then the adapter
-//! starts the environment Python for one request: one NDJSON line in, one line out.
+//! `uv sync` prepares the worker environment in the app data folder, one time for each start of
+//! the app. Then the adapter starts the environment Python: one NDJSON line in, one line out for
+//! each request. The process stays for the next request, because the import of the packages takes
+//! some seconds. Two requests at the same time use two processes.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::model::ModelSpec;
 use datara_domain::statistics::{EngineStatus, StatResult, StatTest, StatisticsEngine};
 use serde::Deserialize;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::{Mutex, OnceCell};
 
 /// The version of the NDJSON protocol between the app and the worker.
 pub const PROTOCOL_VERSION: &str = "1.0";
@@ -28,13 +33,27 @@ const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 
 const INSTALL_MESSAGE: &str = "Install uv to use the statistics tests. See https://docs.astral.sh/uv/ and then restart Datara.";
 
-/// Runs the statistics tests in a separate Python process.
+/// Runs the statistics tests and the models in a separate Python process.
 #[derive(Debug, Clone)]
 pub struct PythonWorker {
     /// The folder with `worker.py`, `pyproject.toml` and `uv.lock`.
     worker_dir: PathBuf,
     /// The folder of the Python environment. The app can write to it.
     env_dir: PathBuf,
+    /// The `uv` program and its version, after the first check that finds it.
+    uv: Arc<OnceCell<(PathBuf, String)>>,
+    /// Set after the environment agrees with `uv.lock`.
+    synced: Arc<OnceCell<()>>,
+    /// The process that waits for a request.
+    idle: Arc<Mutex<Option<Process>>>,
+}
+
+/// A worker process. A drop stops it, so a cancelled request leaves no process.
+#[derive(Debug)]
+struct Process {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
 }
 
 impl PythonWorker {
@@ -43,11 +62,20 @@ impl PythonWorker {
         Self {
             worker_dir,
             env_dir,
+            uv: Arc::default(),
+            synced: Arc::default(),
+            idle: Arc::default(),
         }
     }
 
+    /// The `uv` program. A user can install it while the app runs, so only a success stays.
+    async fn uv(&self) -> Option<&(PathBuf, String)> {
+        let found = async { self.find_uv().await.ok_or(()) };
+        self.uv.get_or_try_init(|| found).await.ok()
+    }
+
     /// Finds the `uv` of the Datara installer, then in the `PATH` and in the folders of the uv installer.
-    async fn uv(&self) -> Option<(PathBuf, String)> {
+    async fn find_uv(&self) -> Option<(PathBuf, String)> {
         let name = if cfg!(windows) { "uv.exe" } else { "uv" };
         let home = std::env::home_dir();
         let candidates = [self.worker_dir.join(name), PathBuf::from("uv")]
@@ -104,25 +132,12 @@ impl PythonWorker {
         Ok(())
     }
 
-    /// Prepares the environment, then sends one request to a new worker process and reads its response.
-    async fn call(
-        &self,
-        operation: &str,
-        data: &Path,
-        parameters: serde_json::Value,
-    ) -> Result<StatResult, DomainError> {
+    async fn start(&self) -> Result<Process, DomainError> {
         let (uv, _) = self
             .uv()
             .await
             .ok_or_else(|| unavailable(INSTALL_MESSAGE))?;
-        self.sync(&uv).await?;
-        let request = serde_json::json!({
-            "protocol_version": PROTOCOL_VERSION,
-            "request_id": uuid_like(),
-            "operation": operation,
-            "input": { "dataset_path": data },
-            "parameters": parameters,
-        });
+        self.synced.get_or_try_init(|| self.sync(uv)).await?;
         let mut command = Command::new(self.python());
         quiet(&mut command)
             // `-I` ignores the user environment variables and the user site folder.
@@ -137,50 +152,84 @@ impl PythonWorker {
         let mut child = command.spawn().map_err(|e| {
             unavailable("The statistics worker did not start.").with_detail(e.to_string())
         })?;
-        let mut stdin = child.stdin.take().ok_or_else(internal)?;
-        let stdout = child.stdout.take().ok_or_else(internal)?;
-        let mut stderr = child.stderr.take().ok_or_else(internal)?;
-
-        let work = async {
-            stdin
-                .write_all(format!("{request}\n").as_bytes())
-                .await
-                .map_err(|e| internal().with_detail(e.to_string()))?;
-            drop(stdin);
-            // Read both pipes at the same time, so a full stderr pipe cannot block the worker.
-            let mut line = String::new();
-            let mut log = String::new();
-            let mut limited = stdout.take(MAX_RESPONSE_BYTES);
-            let (read, _) = tokio::join!(
-                limited.read_to_string(&mut line),
-                stderr.read_to_string(&mut log)
-            );
-            read.map_err(|e| internal().with_detail(e.to_string()))?;
-            let status = child
-                .wait()
-                .await
-                .map_err(|e| internal().with_detail(e.to_string()))?;
-            Ok::<_, DomainError>((line, log, status))
-        };
-        let (line, log, status) =
-            tokio::time::timeout(RUN_TIMEOUT, work)
-                .await
-                .map_err(|_| {
-                    DomainError::new(
-                        ErrorCode::ValidationFailed,
-                        "The work took more than 10 minutes. Use fewer rows.",
-                    )
-                })??;
-        if !log.trim().is_empty() {
-            tracing::warn!(log = %log.trim(), "the statistics worker wrote to stderr");
-        }
-        parse_response(&line).map_err(|err| {
-            if err.code() == ErrorCode::InternalError {
-                err.with_detail(format!("status {status}, stderr: {}", log.trim()))
-            } else {
-                err
+        let stdin = child.stdin.take().ok_or_else(internal)?;
+        let stdout = BufReader::new(child.stdout.take().ok_or_else(internal)?);
+        let mut log = BufReader::new(child.stderr.take().ok_or_else(internal)?).lines();
+        // A full stderr pipe stops the worker, so a task reads it until the process ends.
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = log.next_line().await {
+                tracing::warn!(log = %line.trim(), "the statistics worker wrote to stderr");
             }
+        });
+        Ok(Process {
+            child,
+            stdin,
+            stdout,
         })
+    }
+
+    /// Sends one request to the process that waits, or to a new one, and reads its response.
+    async fn call(
+        &self,
+        operation: &str,
+        data: &Path,
+        parameters: serde_json::Value,
+    ) -> Result<StatResult, DomainError> {
+        let request = serde_json::json!({
+            "protocol_version": PROTOCOL_VERSION,
+            "request_id": uuid_like(),
+            "operation": operation,
+            "input": { "dataset_path": data },
+            "parameters": parameters,
+        });
+        let request = format!("{request}\n");
+        // The process that waits stops after some minutes. If it stops now, a new one does the work.
+        let waiting = self.idle.lock().await.take();
+        if let Some(process) = waiting
+            && let Some(line) = self.answer(process, &request).await?
+        {
+            return parse_response(&line);
+        }
+        let process = self.start().await?;
+        match self.answer(process, &request).await? {
+            Some(line) => parse_response(&line),
+            None => Err(internal().with_detail("the worker stopped without a response")),
+        }
+    }
+
+    /// Reads the response of a process and keeps the process for the next request. `None` if the
+    /// process stopped.
+    async fn answer(
+        &self,
+        mut process: Process,
+        request: &str,
+    ) -> Result<Option<String>, DomainError> {
+        let work = async {
+            process.stdin.write_all(request.as_bytes()).await?;
+            process.stdin.flush().await?;
+            let mut line = String::new();
+            let mut limited = (&mut process.stdout).take(MAX_RESPONSE_BYTES);
+            limited.read_line(&mut line).await?;
+            Ok::<_, std::io::Error>(line)
+        };
+        let line = tokio::time::timeout(RUN_TIMEOUT, work).await.map_err(|_| {
+            DomainError::new(
+                ErrorCode::ValidationFailed,
+                "The work took more than 10 minutes. Use fewer rows.",
+            )
+        })?;
+        match line {
+            // A line without its end is not complete, and the next request would read the rest.
+            Ok(line) if line.ends_with('\n') => {
+                *self.idle.lock().await = Some(process);
+                Ok(Some(line))
+            }
+            result => {
+                let status = process.child.try_wait().ok().flatten();
+                tracing::warn!(?status, error = ?result.err(), "the statistics worker stopped");
+                Ok(None)
+            }
+        }
     }
 }
 
@@ -189,7 +238,7 @@ impl StatisticsEngine for PythonWorker {
         match self.uv().await {
             Some((_, version)) => EngineStatus {
                 available: true,
-                version: Some(version),
+                version: Some(version.clone()),
                 message: None,
             },
             None => EngineStatus {
@@ -216,6 +265,16 @@ impl StatisticsEngine for PythonWorker {
             serde_json::to_value(spec).map_err(|e| internal().with_detail(e.to_string()))?;
         parameters["model_path"] = serde_json::json!(model);
         self.call("models.train", data, parameters).await
+    }
+
+    async fn predict_one(
+        &self,
+        model: &Path,
+        values: &BTreeMap<String, String>,
+    ) -> Result<StatResult, DomainError> {
+        let parameters = serde_json::json!({ "model_path": model, "values": values });
+        self.call("models.predict_one", Path::new(""), parameters)
+            .await
     }
 
     async fn predict(&self, data: &Path, model: &Path, output: &Path) -> Result<(), DomainError> {
@@ -345,11 +404,21 @@ mod tests {
         let p = result.metrics.iter().find(|m| m.name == "p-value").unwrap();
         assert!(p.value.unwrap() < 0.05);
 
+        let first = worker.idle.lock().await.as_ref().and_then(|p| p.child.id());
+        assert!(first.is_some(), "the process waits for the next request");
         let bad = StatTest::TTest {
             column: "group".into(),
             group: "value".into(),
         };
         let err = worker.run(&data, &bad).await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::ValidationFailed);
+        let second = worker.idle.lock().await.as_ref().and_then(|p| p.child.id());
+        assert_eq!(first, second, "one process answers the two requests");
+
+        // The process can stop while it waits. The next request starts a new one.
+        if let Some(process) = worker.idle.lock().await.as_mut() {
+            process.child.kill().await.unwrap();
+        }
+        assert!(worker.run(&data, &test).await.is_ok());
     }
 }

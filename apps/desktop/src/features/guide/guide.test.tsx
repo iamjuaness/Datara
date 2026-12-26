@@ -9,7 +9,7 @@ import { emptyReport, newPage, reportSchema } from "../report/doc";
 import { addCharts, FINDINGS } from "../report/edit";
 import type { TableFacts } from "../report/quickReport";
 import { recommendCharts } from "./charts";
-import { corrections, stepsOf } from "./cleaning";
+import { corrections, health, stepsOf } from "./cleaning";
 import { respell } from "./ConnectStep";
 import { withFindings } from "./findings";
 
@@ -46,6 +46,8 @@ describe("the recommended corrections", () => {
           { ...issue, kind: "variants", column: "city" },
           { ...issue, kind: "whitespace", column: "city" },
           { ...issue, kind: "nulls", column: "empty", count: 10 },
+          // The day is not a date yet, so the advice for its blanks waits for the next profile.
+          { ...issue, kind: "nulls", column: "day" },
         ],
       }),
     );
@@ -66,6 +68,19 @@ describe("the recommended corrections", () => {
     const column = { name: "order_id", data_type: "Int64", null_count: 0, distinct_count: 9, whitespace_count: 0, outlier_count: 0, min: "1", max: "9", numeric: null, top_values: [], histogram: [] };
     expect(corrections(profile({ issues: [equal] }))[0].recommended).toBe(false);
     expect(corrections(profile({ issues: [equal], columns: [column] }))[0]).toMatchObject({ recommended: true, steps: [{ op: "dedupe", columns: [] }] });
+  });
+});
+
+describe("the health of a table", () => {
+  it("is the part of the cells without a problem", () => {
+    const issue = { severity: "high", message: "" } as const;
+    const column = { name: "a", data_type: "String", null_count: 0, distinct_count: 9, whitespace_count: 0, outlier_count: 0, min: "1", max: "9", numeric: null, top_values: [], histogram: [] };
+    const table = { row_count: 10, columns: [column, { ...column, name: "b" }] };
+    expect(health(profile(table))).toBe(1);
+    // Two cells of 20, and one row with two cells. An outlier can be correct.
+    expect(health(profile({ ...table, issues: [{ ...issue, kind: "nulls", column: "a", count: 2 }, { ...issue, kind: "duplicate_rows", column: null, count: 1 }, { ...issue, kind: "outliers", column: "b", count: 5 }] }))).toBeCloseTo(0.8);
+    // A column cannot have more problems than cells.
+    expect(health(profile({ ...table, issues: [{ ...issue, kind: "nulls", column: "a", count: 8 }, { ...issue, kind: "text_number", column: "a", count: 10 }] }))).toBe(0.5);
   });
 });
 

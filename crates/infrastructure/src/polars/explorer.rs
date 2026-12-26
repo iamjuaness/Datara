@@ -1,7 +1,9 @@
 //! Reads pages of a stored Parquet dataset with Polars lazy scans (spec 11.6).
 
+use std::collections::VecDeque;
 use std::fs::{self, File};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use datara_domain::dataset::transform::{Step, StepInputs};
 use datara_domain::dataset::{DatasetProfile, DatasetReader, ExportFormat, PageRequest, TablePage};
@@ -11,9 +13,44 @@ use polars::prelude::*;
 
 use super::{columns, rows, run_blocking, schema_hash, transform, write_parquet};
 
+/// The number of requests whose number of rows stays in memory.
+const KNOWN_TOTALS: usize = 32;
+
 /// Reads pages of Parquet files. The scan reads only the rows and columns that it needs.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PolarsDatasetReader;
+#[derive(Debug, Clone, Default)]
+pub struct PolarsDatasetReader {
+    totals: Totals,
+}
+
+/// The number of rows of the last requests. To count them, the engine must run all steps, so the
+/// next pages of a table do not count again. The file of a version never changes.
+#[derive(Debug, Clone, Default)]
+struct Totals(Arc<Mutex<VecDeque<(PathBuf, PageRequest, u64)>>>);
+
+impl Totals {
+    /// Gets the number of rows of all pages of `request`, or counts them.
+    fn get(
+        &self,
+        path: &Path,
+        request: &PageRequest,
+        count: impl FnOnce() -> PolarsResult<u64>,
+    ) -> PolarsResult<u64> {
+        let all = PageRequest {
+            offset: 0,
+            limit: 0,
+            ..request.clone()
+        };
+        let known = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((.., total)) = known().iter().find(|(p, r, _)| p == path && *r == all) {
+            return Ok(*total);
+        }
+        let total = count()?;
+        let mut known = known();
+        known.push_front((path.to_owned(), all, total));
+        known.truncate(KNOWN_TOTALS);
+        Ok(total)
+    }
+}
 
 impl DatasetReader for PolarsDatasetReader {
     async fn page(
@@ -24,7 +61,8 @@ impl DatasetReader for PolarsDatasetReader {
     ) -> Result<TablePage, DomainError> {
         let path = path.to_owned();
         let request = request.clone();
-        run_blocking(move || read_page(&path, &request, max_columns)).await
+        let totals = self.totals.clone();
+        run_blocking(move || read_page(&path, &request, max_columns, &totals)).await
     }
 
     async fn write_version(
@@ -119,36 +157,24 @@ fn read_page(
     path: &Path,
     request: &PageRequest,
     max_columns: usize,
+    totals: &Totals,
 ) -> Result<TablePage, DomainError> {
     let error = |detail: String| read_error(path, &detail);
     let mut frame = transform::apply(scan(path)?, &request.steps, &request.inputs)?;
     let schema = frame.collect_schema().map_err(|e| error(e.to_string()))?;
     let names: Vec<PlSmallStr> = schema.iter_names().cloned().collect();
 
-    // shortcut: each search scans the file and casts every cell to text. It takes seconds on
-    // millions of rows. Add an index or a cached text column if search speed becomes a problem.
     if let Some(search) = request
         .search
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        let needle = search.to_lowercase();
-        let matches = names
+        let matches = schema
             .iter()
-            .map(|name| {
-                col(name.clone())
-                    .cast(DataType::String)
-                    .str()
-                    .to_lowercase()
-                    .str()
-                    .contains_literal(lit(needle.clone()))
-                    .fill_null(lit(false))
-            })
+            .filter_map(|(name, dtype)| contains(name, dtype, search))
             .reduce(Expr::or);
-        if let Some(matches) = matches {
-            frame = frame.filter(matches);
-        }
+        frame = frame.filter(matches.unwrap_or_else(|| lit(false)));
     }
     if let Some(sort) = &request.sort {
         if !names.iter().any(|name| name.as_str() == sort.column) {
@@ -187,13 +213,47 @@ fn read_page(
     let total_rows = if last && shown_rows < u64::from(request.limit) {
         request.offset + shown_rows
     } else {
-        count(frame).map_err(|e| error(e.to_string()))?
+        totals
+            .get(path, request, || count(frame))
+            .map_err(|e| error(e.to_string()))?
     };
     Ok(TablePage {
         columns: columns(&page),
         rows: rows(&page).map_err(|e| error(e.to_string()))?,
         total_rows,
     })
+}
+
+/// The rows where a column contains the text, without case. `None` if no value of the type can
+/// contain it, so a word does not read the numbers and the dates.
+fn contains(name: &PlSmallStr, dtype: &DataType, search: &str) -> Option<Expr> {
+    let only = |letters: &str| {
+        search
+            .chars()
+            .all(|c| c.is_ascii_digit() || letters.contains(c))
+    };
+    let cell = col(name.clone());
+    let text = match dtype {
+        DataType::String => cell,
+        DataType::Boolean => {
+            let search = search.to_lowercase();
+            let (yes, no) = ("true".contains(&search), "false".contains(&search));
+            return (yes || no).then(|| {
+                cell.clone()
+                    .is_not_null()
+                    .and(cell.eq(lit(yes)).or(lit(yes && no)))
+            });
+        }
+        _ if dtype.is_primitive_numeric() && !only(".-") => return None,
+        _ if dtype.is_temporal() && !only(".-: ") => return None,
+        _ => cell.cast(DataType::String),
+    };
+    let pattern = format!("(?i){}", super::detect::escape(search));
+    Some(
+        text.str()
+            .contains(lit(pattern), true)
+            .fill_null(lit(false)),
+    )
 }
 
 fn count(frame: LazyFrame) -> PolarsResult<u64> {
@@ -239,7 +299,7 @@ mod tests {
     async fn pages_return_the_rows_and_the_total() {
         let dir = tempfile::tempdir().unwrap();
         let path = parquet(&dir);
-        let page = PolarsDatasetReader
+        let page = PolarsDatasetReader::default()
             .page(&path, &request(2, 2), 100)
             .await
             .unwrap();
@@ -252,12 +312,12 @@ mod tests {
                 [Some("Dario".into()), Some("5".into()), Some("false".into())],
             ]
         );
-        let last = PolarsDatasetReader
+        let last = PolarsDatasetReader::default()
             .page(&path, &request(4, 10), 100)
             .await
             .unwrap();
         assert_eq!(last.rows.len(), 1);
-        let past = PolarsDatasetReader
+        let past = PolarsDatasetReader::default()
             .page(&path, &request(50, 10), 100)
             .await
             .unwrap();
@@ -270,7 +330,10 @@ mod tests {
         let path = parquet(&dir);
         let mut req = request(0, 10);
         req.search = Some("ANA".into());
-        let page = PolarsDatasetReader.page(&path, &req, 100).await.unwrap();
+        let page = PolarsDatasetReader::default()
+            .page(&path, &req, 100)
+            .await
+            .unwrap();
         assert_eq!(page.total_rows, 2);
         assert_eq!(
             first_column(&page),
@@ -278,8 +341,36 @@ mod tests {
         );
 
         req.search = Some("5".into());
-        let page = PolarsDatasetReader.page(&path, &req, 100).await.unwrap();
+        let page = PolarsDatasetReader::default()
+            .page(&path, &req, 100)
+            .await
+            .unwrap();
         assert_eq!(first_column(&page), [Some("Dario".into())]);
+    }
+
+    #[tokio::test]
+    async fn search_reads_each_type_and_the_next_page_keeps_the_total() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = parquet(&dir);
+        let reader = PolarsDatasetReader::default();
+        for (search, total) in [
+            ("AL", 2),
+            ("rue", 3),
+            ("e", 5),
+            ("a.a", 0),
+            ("zz", 0),
+            ("2", 1),
+        ] {
+            for offset in [0, 1] {
+                let mut req = request(offset, 1);
+                req.search = Some(search.into());
+                // A page after the last row does not count the rows again.
+                let page = reader.page(&path, &req, 100).await.unwrap();
+                if offset < total {
+                    assert_eq!(page.total_rows, total, "{search} {offset}");
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -291,7 +382,10 @@ mod tests {
             column: "value".into(),
             descending: true,
         });
-        let page = PolarsDatasetReader.page(&path, &req, 100).await.unwrap();
+        let page = PolarsDatasetReader::default()
+            .page(&path, &req, 100)
+            .await
+            .unwrap();
         assert_eq!(
             page.rows.iter().map(|r| r[1].clone()).collect::<Vec<_>>(),
             [
@@ -307,7 +401,7 @@ mod tests {
             column: "missing".into(),
             descending: false,
         });
-        let err = PolarsDatasetReader
+        let err = PolarsDatasetReader::default()
             .page(&path, &req, 100)
             .await
             .unwrap_err();
@@ -318,7 +412,7 @@ mod tests {
     async fn max_columns_limits_the_page() {
         let dir = tempfile::tempdir().unwrap();
         let path = parquet(&dir);
-        let page = PolarsDatasetReader
+        let page = PolarsDatasetReader::default()
             .page(&path, &request(0, 1), 2)
             .await
             .unwrap();
@@ -342,13 +436,13 @@ mod tests {
                 columns: vec!["name".into()],
             },
         ];
-        let summary = PolarsDatasetReader
+        let summary = PolarsDatasetReader::default()
             .write_version(&source, &steps, &StepInputs::new(), &target)
             .await
             .unwrap();
         assert_eq!(summary.row_count, 3);
         assert_eq!(summary.columns.len(), 1);
-        let page = PolarsDatasetReader
+        let page = PolarsDatasetReader::default()
             .page(&target, &request(0, 10), 10)
             .await
             .unwrap();
@@ -360,7 +454,7 @@ mod tests {
                 Some("anabel".into())
             ]
         );
-        let source_page = PolarsDatasetReader
+        let source_page = PolarsDatasetReader::default()
             .page(&source, &request(0, 10), 10)
             .await
             .unwrap();
@@ -368,7 +462,7 @@ mod tests {
 
         // A bad step writes no file.
         let bad = dir.path().join("v3.parquet");
-        let err = PolarsDatasetReader
+        let err = PolarsDatasetReader::default()
             .write_version(
                 &source,
                 &[Step::Select {
@@ -389,7 +483,7 @@ mod tests {
     #[tokio::test]
     async fn a_missing_file_is_a_storage_error() {
         let dir = tempfile::tempdir().unwrap();
-        let err = PolarsDatasetReader
+        let err = PolarsDatasetReader::default()
             .page(&dir.path().join("none.parquet"), &request(0, 1), 10)
             .await
             .unwrap_err();

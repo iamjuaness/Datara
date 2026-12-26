@@ -33,6 +33,9 @@ Use only the corrections that the data need. The recommended corrections are a g
 - fill_blanks: `column`, and `value` is median, mean, mode or the new value. Do not fill the blanks of the value that the goal asks about.
 - remove_blank_rows: `column`. It removes the rows with a blank in that column.
 - keep_rows, remove_rows: `column`, and `value` is a condition: = Lima, != Lima, > 10, >= 10, < 10 or <= 10.
+- split_column: `column`, and `value` is the separator, or the text names for the full names of persons. The new columns get the names that the notes give, or `column`_1 and `column`_2.
+- split_rows: `column`, and `value` is the separator. It makes one row for each part of a list, for example of genres. The other values repeat, so do not sum them after it.
+- blank_values: `column`, and `value` is the texts that mean a blank, with | between them, for example N/A|?.
 - rename_column: `column`, and `value` is the new name.
 - add_column: `column` is the name of the new column, and `value` is a formula for each row, for example IF([Age] < 18, "Minor", "Adult").
 

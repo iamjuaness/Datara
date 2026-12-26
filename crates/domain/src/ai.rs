@@ -123,6 +123,9 @@ pub enum PlanAction {
     KeepRows,
     RemoveRows,
     RemoveOutliers,
+    SplitColumn,
+    SplitRows,
+    BlankValues,
 }
 
 /// A calculation with a name.

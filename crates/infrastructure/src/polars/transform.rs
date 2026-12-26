@@ -2,21 +2,26 @@
 //!
 //! Each step adds to the lazy plan. Polars reads and changes the data only when the caller collects.
 
+use std::borrow::Cow;
+
 use datara_domain::dataset::transform::{
     AggregateFunction, ColumnType, Condition, FillStrategy, JoinKind, Step, StepInputs, TextCase,
+    split_names,
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_shared::ids::DatasetVersionId;
 use polars::prelude::*;
 
-use super::detect;
 use super::formula::Related;
+use super::{detect, split};
 
 /// The temporary column with the position of each row.
 const ROW: &str = "__datara_row";
 /// The temporary columns of the step that gives one spelling to the values.
 const SPELLING: &str = "__datara_spelling";
 const COUNT: &str = "__datara_count";
+/// The temporary column of the step that makes rows from the parts of a text.
+const FILLED: &str = "__datara_filled";
 
 /// Adds the steps to the plan, in order. It checks each column name against the schema
 /// that the previous steps make.
@@ -90,10 +95,11 @@ pub(super) fn apply(
             Step::ParseNumber {
                 column,
                 decimal_comma,
+                unit,
             } => {
                 text(column)?;
                 frame.with_column(
-                    detect::parse_number(col(column.as_str()), *decimal_comma)
+                    detect::parse_number(col(column.as_str()), *decimal_comma, unit.as_deref())
                         .alias(column.as_str()),
                 )
             }
@@ -486,24 +492,89 @@ pub(super) fn apply(
                 column,
                 separator,
                 parts,
+                mode,
+                names,
+                remove,
             } => {
                 text(column)?;
-                let pieces = col(column.as_str())
-                    .str()
-                    .splitn(lit(separator.as_str()), *parts as usize);
-                let mut columns = Vec::new();
-                for part in 0..*parts {
-                    let name = format!("{column}_{}", part + 1);
-                    free(&name)?;
-                    columns.push(
-                        pieces
-                            .clone()
-                            .struct_()
-                            .field_by_index(i64::from(part))
-                            .alias(name),
-                    );
+                let names = split_names(column, *parts, names);
+                for (i, name) in names.iter().enumerate() {
+                    // The name of the removed column is free.
+                    if !*remove || name != column {
+                        free(name)?;
+                    }
+                    if names[..i].contains(name) {
+                        return Err(invalid(format!("two new columns have the name `{name}`.")));
+                    }
                 }
-                frame.with_columns(columns)
+                let columns = split::split(column, separator, *parts, *mode, &names);
+                if *remove {
+                    let at = schema.index_of(column).unwrap_or(0);
+                    let old = |n: PlSmallStr| col(n);
+                    let mut all: Vec<Expr> = schema.iter_names_cloned().map(old).collect();
+                    all.splice(at..=at, columns);
+                    frame.select(all)
+                } else {
+                    frame.with_columns(columns)
+                }
+            }
+            Step::SplitRows { column, separator } => {
+                text(column)?;
+                let cell = || col(column.as_str());
+                // A space is one or more spaces.
+                let whole = if separator.trim().is_empty() {
+                    cell().str().strip_chars(lit(NULL)).str().replace_all(
+                        lit(r"\s+"),
+                        lit(" "),
+                        false,
+                    )
+                } else {
+                    cell()
+                };
+                let separator = if separator.trim().is_empty() {
+                    " "
+                } else {
+                    separator
+                };
+                let filled =
+                    |text: Expr| text.str().contains(lit(r"\S"), true).fill_null(lit(false));
+                frame
+                    .with_column(filled(cell()).alias(FILLED))
+                    .with_column(whole.str().split(lit(separator)).alias(column.as_str()))
+                    .explode(
+                        by_name([column.as_str()], true, false),
+                        ExplodeOptions {
+                            empty_as_null: true,
+                            keep_nulls: true,
+                        },
+                    )
+                    .with_column(cell().str().strip_chars(lit(NULL)))
+                    // `a,,b` has two parts. A row without a text stays.
+                    .filter(filled(cell()).or(col(FILLED).not()))
+                    .drop(by_name([FILLED], true, false))
+            }
+            Step::BlankValues { column, values } => {
+                text(column)?;
+                let blanks: PlHashSet<String> =
+                    values.iter().map(|v| v.trim().to_lowercase()).collect();
+                frame.with_column(split::map_text(col(column.as_str()), move |text| {
+                    let blank = blanks.contains(text.trim().to_lowercase().as_str());
+                    (!blank).then_some(Cow::Borrowed(text))
+                }))
+            }
+            Step::MapValues { column, pairs } => {
+                text(column)?;
+                let pairs: PlHashMap<String, String> = pairs
+                    .iter()
+                    .map(|p| (p.from.clone(), p.to.clone()))
+                    .collect();
+                let pairs = Arc::new(pairs);
+                frame.with_column(split::map_text(col(column.as_str()), move |text| {
+                    Some(match pairs.get(text) {
+                        Some(new) => Cow::Owned(new.clone()),
+                        None => Cow::Borrowed(text),
+                    })
+                }))
             }
             Step::Unpivot {
                 columns,
@@ -739,7 +810,7 @@ fn data_type(column_type: ColumnType) -> DataType {
 
 #[cfg(test)]
 mod tests {
-    use datara_domain::dataset::transform::{Aggregation, Measure};
+    use datara_domain::dataset::transform::{Aggregation, Measure, SplitMode, ValuePair};
 
     use super::*;
 
@@ -1032,6 +1103,9 @@ mod tests {
                 column: "sold_on".into(),
                 separator: "-".into(),
                 parts: 2,
+                mode: SplitMode::First,
+                names: vec![],
+                remove: false,
             },
             Step::Drop {
                 columns: vec!["sold_on".into()],
@@ -1103,6 +1177,7 @@ mod tests {
             Step::ParseNumber {
                 column: "price".into(),
                 decimal_comma: false,
+                unit: None,
             },
             Step::FillNull {
                 column: "shop".into(),
@@ -1120,6 +1195,7 @@ mod tests {
         let err = error(&[Step::ParseNumber {
             column: "quantity".into(),
             decimal_comma: false,
+            unit: None,
         }]);
         assert_eq!(
             err.message(),
@@ -1555,5 +1631,86 @@ mod tests {
             err.message(),
             "Step 1: the column `product` is selected twice."
         );
+    }
+
+    #[test]
+    fn a_split_names_its_columns_and_takes_the_position_of_the_text() {
+        let frame = || {
+            df!(
+                "id" => [1, 2, 3, 4],
+                "Nombre" => [Some("Ana López"), Some(" Juan Esteban Cardona Ruiz "), Some("Shakira"), None],
+                "genres" => [Some("Action, Comedy"), Some("Drama,,  "), Some(""), None],
+            )
+            .unwrap()
+            .lazy()
+        };
+        let split = |remove| Step::Split {
+            column: "Nombre".into(),
+            separator: String::new(),
+            parts: 2,
+            mode: SplitMode::TwoSurnames,
+            names: vec!["Nombre".into(), "Apellido".into()],
+            remove,
+        };
+        let run = |steps: &[Step]| apply(frame(), steps, &StepInputs::new());
+        let df = run(&[split(true)]).unwrap().collect().unwrap();
+        assert_eq!(
+            df.get_column_names(),
+            ["id", "Nombre", "Apellido", "genres"]
+        );
+        let some = |t: &str| Some(t.to_owned());
+        assert_eq!(
+            texts(&df, "Nombre"),
+            [some("Ana"), some("Juan Esteban"), some("Shakira"), None]
+        );
+        assert_eq!(
+            texts(&df, "Apellido"),
+            [some("López"), some("Cardona Ruiz"), None, None]
+        );
+        let err = run(&[split(false)]).err().unwrap();
+        assert_eq!(err.message(), "Step 1: the column `Nombre` already exists.");
+
+        let rows = |separator: &str| Step::SplitRows {
+            column: "genres".into(),
+            separator: separator.into(),
+        };
+        let df = run(&[rows(",")]).unwrap().collect().unwrap();
+        assert_eq!(texts(&df, "id"), ["1", "1", "2", "3", "4"].map(some));
+        assert_eq!(
+            texts(&df, "genres")[..3],
+            [some("Action"), some("Comedy"), some("Drama")]
+        );
+        assert_eq!(df.width(), 3);
+        let df = run(&[rows(" ")]).unwrap().collect().unwrap();
+        assert_eq!(
+            texts(&df, "genres")[..3],
+            [some("Action,"), some("Comedy"), some("Drama,,")]
+        );
+    }
+
+    #[test]
+    fn blank_texts_become_null_and_mistakes_get_the_correct_text() {
+        let frame = df!("city" => [Some("Cali"), Some(" N/A "), Some("n/a"), Some("Calli"), None])
+            .unwrap()
+            .lazy();
+        let steps = [
+            Step::BlankValues {
+                column: "city".into(),
+                values: vec!["n/a".into()],
+            },
+            Step::MapValues {
+                column: "city".into(),
+                pairs: vec![ValuePair {
+                    from: "Calli".into(),
+                    to: "Cali".into(),
+                }],
+            },
+        ];
+        let df = apply(frame, &steps, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap();
+        let cali = Some("Cali".to_owned());
+        assert_eq!(texts(&df, "city"), [cali.clone(), None, None, cali, None]);
     }
 }

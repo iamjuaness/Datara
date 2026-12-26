@@ -43,7 +43,7 @@ pub(crate) fn read_sheet(
         None => (range, usize::from(options.has_header)),
     };
     to_dataframe(&range, header_rows, n_rows)
-        .and_then(|df| convert_text(df, false))
+        .and_then(|df| convert_text(&df, false))
         .map_err(|e| {
             DomainError::new(ErrorCode::ImportFailed, "The sheet could not be read.")
                 .with_detail(format!("{} [{}]: {e}", path.display(), options.sheet))

@@ -6,10 +6,12 @@ import { lineage } from "../datasets/lineage";
 import { DATE_FORMATS, describe } from "../datasets/steps";
 import { useRows } from "../report/engine";
 import { useWorkspace } from "../workspace/context";
-import { corrections, stepsOf, type Correction } from "./cleaning";
+import { corrections, health, stepsOf, type Correction } from "./cleaning";
 import type { TableProfile } from "./useProfiles";
 
 const count = (n: number, word: string) => `${n.toLocaleString("en")} ${word}${n === 1 ? "" : "s"}`;
+/** Rounds down, so 100% means that no cell has a problem. */
+const percent = (part: number) => `${(Math.floor(part * 1000) / 10).toLocaleString("en")}%`;
 const SEVERITY = { high: "bg-danger/20 text-danger-text", medium: "bg-accent/20", low: "bg-surface-raised text-text-muted" } as const;
 
 /** Shows what is wrong in each table, and corrects it with one click. */
@@ -45,7 +47,7 @@ function TableCleaning({ dataset, state }: { dataset: DatasetDetail; state: Tabl
   return (
     <Card
       title={dataset.name}
-      description={profile ? `${count(profile.row_count, "row")} · ${count(profile.columns.length, "column")} · ${list.length === 0 ? "no problems" : count(list.length, "possible problem")}` : undefined}
+      description={profile ? `${count(profile.row_count, "row")} · ${count(profile.columns.length, "column")} · ${percent(health(profile))} of the cells have no problem` : undefined}
     >
       {state?.error && (
         <p role="alert" className="text-danger-text">
@@ -83,6 +85,8 @@ function TableCleaning({ dataset, state }: { dataset: DatasetDetail; state: Tabl
 
 function CorrectionRow({ correction, choice, onChoose }: { correction: Correction; choice: number | null; onChoose: (next: number | null) => void }) {
   const { issue, steps, reason, recommended } = correction;
+  // Only the user knows the order of the day and the month, so Datara selects none.
+  const dates = steps[0].op === "parse_date";
   const name = `${issue.column ?? "All rows"}: ${describe(steps[0])}`;
   return (
     <li className="flex items-start gap-3 py-3">
@@ -95,12 +99,18 @@ function CorrectionRow({ correction, choice, onChoose }: { correction: Correctio
         <p className="mt-1">
           {describe(steps[choice ?? 0])}
           {recommended && <span className="ml-2 text-xs font-medium text-accent">Recommended</span>}
+          {!recommended && steps.length > 1 && !dates && (choice ?? 0) === 0 && <span className="ml-2 text-xs text-text-muted">Best option for these data</span>}
         </p>
         <p className="text-xs text-text-muted">{reason}</p>
       </div>
       {steps.length > 1 && (
-        <select aria-label={`Order of the dates of ${issue.column}`} className="h-8 rounded-md border border-border bg-surface px-2" value={choice ?? ""} onChange={(e) => onChoose(e.target.value === "" ? null : Number(e.target.value))}>
-          <option value="">Select the order</option>
+        <select
+          aria-label={dates ? `Order of the dates of ${issue.column}` : `Correction of ${issue.column}`}
+          className="h-8 max-w-56 rounded-md border border-border bg-surface px-2"
+          value={choice ?? ""}
+          onChange={(e) => onChoose(e.target.value === "" ? null : Number(e.target.value))}
+        >
+          <option value="">{dates ? "Select the order" : "Do not change it"}</option>
           {steps.map((s, i) => (
             <option key={i} value={i}>
               {s.op === "parse_date" ? (DATE_FORMATS[s.format] ?? s.format) : describe(s)}

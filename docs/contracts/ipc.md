@@ -61,7 +61,8 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `plugin_list` | none | `Plugin[]`, in id order |
 | `plugin_install` | `{ "path" }` | `Plugin`. Checks the WebAssembly file and copies it. A plugin with the same id is replaced. A file that is not a plugin, or that has imports, gives `INVALID_FILE_FORMAT`. A manifest that is not valid, or a file type that is in use, gives `VALIDATION_FAILED`. |
 | `plugin_remove` | `{ "pluginId" }` | `null`. The datasets stay. |
-| `model_predict` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[] }` | `Job` with the operation `model.predict`. The job adds the column `prediction` and saves the result as the new current version. On success, `result_ref` is the id of the new version. A dataset without the model features fails the job with `VALIDATION_FAILED`. |
+| `model_predict` | `{ "modelId", "datasetId", "versionId": string \| null, "steps": Step[] }` | `Job` with the operation `model.predict`. The job adds the columns of the model and saves the result as the new current version: `prediction` (and `prediction_confidence` for a class), `segment`, or `unusual` and `unusual_score`. On success, `result_ref` is the id of the new version. A dataset without the model features fails the job with `VALIDATION_FAILED`. |
+| `model_predict_one` | `{ "modelId", "values": { [feature]: string } }` | `StatResult` for one row. `conclusion` is the prediction, the segment or `Unusual`. `metrics` has the chance of each class or the usual error. An empty text is a blank. A text that is not valid for its feature gives `VALIDATION_FAILED`. |
 
 `ProjectInput` is `{ "name": string, "description": string | null }`. The backend trims and validates it.
 `Project` is `{ "id", "name", "description", "created_at", "updated_at" }`. Timestamps are RFC 3339 text in UTC.
@@ -93,7 +94,7 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `cast` | `column`, `to`: `String`, `Int64`, `Float64`, `Boolean`, `Date` or `Datetime` | Changes the type. A value that does not convert becomes null. |
 | `add_column` | `name`, `formula` | Calculates a column with a formula, one row at a time. A column with the same name gets the new values. |
 | `parse_date` | `column`, `format` | Reads text as dates with a strftime format, for example `%d/%m/%Y`. A format with hours makes a `Datetime` column. A value that does not fit becomes null. |
-| `parse_number` | `column`, `decimal_comma` | Reads text as numbers. It ignores currency symbols, spaces and thousands separators. `45%` becomes 0.45 and `(12)` becomes -12. Other text becomes null. |
+| `parse_number` | `column`, `decimal_comma`, `unit` | Reads text as numbers. It ignores currency symbols, spaces, thousands separators and the optional `unit`, for example `kg`. `45%` becomes 0.45 and `(12)` becomes -12. Other text becomes null. |
 | `filter` | `column`, `condition`, `value`, `values` | Keeps the rows that meet the condition. `condition` is `equals`, `not_equals`, `greater`, `greater_or_equal`, `less`, `less_or_equal`, `contains`, `not_contains`, `starts_with`, `ends_with`, `in`, `not_in`, `is_null` or `is_not_null`. `in` and `not_in` use the list `values`, with a maximum of 5 000 values. A `null` in the list matches the null cells. The other conditions use `value`, except `is_null` and `is_not_null`. A null cell does not meet a comparison. The text conditions ignore case. |
 | `sort` | `column`, `descending` | Sorts the rows. Nulls go last. Equal rows keep their order. |
 | `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
@@ -105,7 +106,10 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `change_case` | `column`, `case`: `lower` or `upper` | Changes each text value to lowercase or uppercase. A text column only. |
 | `replace` | `column`, `from`, `to` | Replaces the cells equal to `from` with `to`. A `null` `to` makes the cells null. The values must convert to the column type. |
 | `remove_outliers` | `column` | Removes the rows with a finite value below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Rows with null, NaN or infinity stay. A number column only. |
-| `split` | `column`, `separator`, `parts` | Splits the text at the separator into the new columns `<column>_1` to `<column>_<parts>`. `parts` is from 2 to 20. The last column holds the rest of the text. |
+| `split` | `column`, `separator`, `parts`, `mode`, `names`, `remove` | Splits the text into `parts` new columns, from 2 to 20. An empty `names` gives the names `<column>_1` to `<column>_<parts>`. With `remove`, the new columns take the position of the old column. `mode` is `first` (default: the last column holds the rest of the text), `last` (the first column holds the rest), `one_surname` or `two_surnames`. The two last modes read the names of persons and do not use `separator`. With 2 parts, they give the first names and the surnames. With 3 parts, the title comes first. |
+| `split_rows` | `column`, `separator` | Makes one row for each part of the text. The other values repeat. Empty parts give no row. A row without a text stays. |
+| `blank_values` | `column`, `values: string[]` | Makes the cells with one of these texts null. The comparison ignores case and the white space at the two ends. |
+| `map_values` | `column`, `pairs: [{ from, to }]` | Gives new texts to the cells that are equal to `from`. Maximum 1 000 pairs. |
 | `unpivot` | `columns`, `name`, `value` | Makes one row for each cell of `columns`, with the column name in `name` and the cell in `value`. The other columns repeat. |
 | `add_index` | `name` | Adds the row number, from 1, as the first column. |
 | `limit` | `rows` | Keeps the first rows. |
@@ -126,7 +130,7 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 
 `Version` is `{ "id", "version_number", "row_count", "parent_version_id", "steps", "opaque", "content_hash", "created_at" }`. An imported version has no parent and no steps. An `opaque` version has columns that its steps cannot make again, for example predictions. A recipe version keeps the recipe that made it from its parent.
 
-`Profile` is `{ "row_count", "duplicate_rows", "columns": ColumnProfile[], "correlations": Correlation[], "issues": Issue[] }`. `duplicate_rows` counts the rows that are equal to an earlier row in all columns. `columns` has the first 200 columns in file order. `Correlation` is `{ "left", "right", "value" }`: the Pearson correlation of two of the first 20 number columns. It uses the rows where both values are finite. `value` is `null` for a column with no variance. `ColumnProfile` has these fields:
+`Profile` is `{ "version", "row_count", "duplicate_rows", "columns": ColumnProfile[], "correlations": Correlation[], "issues": Issue[] }`. `version` changes when a profile gets new facts, and Datara then makes an older profile again. `duplicate_rows` counts the rows that are equal to an earlier row in all columns. `columns` has the first 200 columns in file order. `Correlation` is `{ "left", "right", "value" }`: the Pearson correlation of two of the first 20 number columns. It uses the rows where both values are finite. `value` is `null` for a column with no variance. `ColumnProfile` has these fields:
 
 - `name`, `data_type`.
 - `null_count`, and `distinct_count`: the number of different values that are not null.
@@ -138,7 +142,10 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 - `numeric`: `{ "mean", "std", "q1", "median", "q3" }` for a number column, else `null`. NaN and infinity are not in these values. A field is `null` if there are no finite values. `std` is the sample standard deviation.
 - `top_values`: `[{ "value", "count" }]`, the 10 most frequent values that are not null. Equal counts are in value order.
 - `histogram`: `[{ "start", "end", "count" }]`, 20 bins of equal width for a number column. A column with one value has one bin. Other columns have none.
-- `hint`: how to read the values of a text column that holds dates or numbers, or no field. `{ "type": "date", "format", "other" }` or `{ "type": "number", "decimal_comma" }`. `other` is the format with the day and the month in the other order, if that format also fits.
+- `hint`: how to read the values of a text column that holds dates or numbers, or no field. `{ "type": "date", "format", "other" }` or `{ "type": "number", "decimal_comma", "unit", "misfits", "examples" }`. `other` is the format with the day and the month in the other order, if that format also fits. `unit` is the text after the numbers, or `null`. `misfits` counts the values that are not numbers, with a maximum of 10 % of the values. `examples` has a maximum of 3 of them.
+- `placeholders`: `[{ "value", "count" }]`, the texts that mean a blank, for example `N/A`.
+- `typos`: `[{ "from", "to", "count" }]`, the texts that are probably spelling mistakes. A mistake differs in one letter from a text with 10 times more rows. Maximum 50 pairs, and only for a column with a maximum of 1 000 different values.
+- `split`: how to divide a text column, or `null`. `{ "type": "columns", "separator", "mode", "names", "example", "example_parts" }` or `{ "type": "rows", "separator", "example" }`.
 
 `Issue` is `{ "kind", "severity", "column", "count", "message", "hint" }`. `hint` is the hint of the column for the kinds `text_date` and `text_number`. The backend finds the issues in the saved profile when it reads the profile. High severity is first.
 
@@ -146,7 +153,10 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 | --- | --- | --- |
 | `nulls` | The column has null values. | `high` from 50 %, `medium` from 5 %, else `low` |
 | `text_date` | The text values are dates. | `high` |
-| `text_number` | The text values are numbers. | `high` |
+| `text_number` | The text values are numbers. | `high`, or `medium` if some values are not numbers |
+| `placeholders` | Some text values mean a blank. | `high`, or `low` if the text can also be a category, for example `None` |
+| `typos` | Some text values are probably spelling mistakes. | `medium` |
+| `split` | Each text value holds more than one fact: a full name, equal parts or a list. | `low` |
 | `variants` | Some text values differ only in case, accents and white space. | `high` |
 | `totals` | Some rows start with a word for a total, for example `Total`. | `high` |
 | `duplicate_rows` | Some rows are equal to an earlier row. `column` is `null`. | `medium` |
@@ -156,7 +166,7 @@ A recipe has a maximum of 200 steps. A bad step gives `VALIDATION_FAILED` with t
 
 `AiPlan` is `{ "summary", "cleaning": PlanStep[], "measures": PlanMeasure[], "pages": PlanPage[] }`. All fields are necessary, and an empty text means no value. The model writes the plan, so the frontend checks each item with the data before it uses it (spec 11.21).
 
-- `PlanStep` is `{ "table", "action", "column", "value", "reason" }`. `action` is `trim`, `unify`, `remove_totals`, `parse_date`, `parse_number`, `remove_duplicates`, `remove_column`, `rename_column`, `add_column`, `fill_blanks`, `remove_blank_rows`, `keep_rows`, `remove_rows` or `remove_outliers`.
+- `PlanStep` is `{ "table", "action", "column", "value", "reason" }`. `action` is `trim`, `unify`, `remove_totals`, `parse_date`, `parse_number`, `remove_duplicates`, `remove_column`, `rename_column`, `add_column`, `fill_blanks`, `remove_blank_rows`, `keep_rows`, `remove_rows`, `remove_outliers`, `split_column`, `split_rows` or `blank_values`.
 - `PlanMeasure` is `{ "name", "table", "formula", "percent": boolean, "reason" }`.
 - `PlanPage` is `{ "name", "filters": string[], "charts": PlanChart[] }`.
 - `PlanChart` is `{ "kind", "title", "table", "group", "period", "second_group", "value", "summary", "goal", "reason" }`.
@@ -187,8 +197,15 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 `Analysis` is `{ "id", "dataset_id", "version_id", "title", "test", "steps", "result", "created_at" }`.
 `result` is `{ "metrics": [{ "name", "value": number | null }], "table": { "columns", "rows": string[][] } | null, "conclusion" }`. The conclusion uses the level 0.05.
 
-`ModelSpec` is `{ "task": "regression" | "classification", "algorithm": "linear" | "random_forest" | "gradient_boosting", "target", "features": string[] }`, with 1 to 50 features (spec 11.15).
-`Model` is `{ "id", "project_id", "dataset_id", "version_id", "name", "spec", "steps", "result", "created_at" }`. `result` has the scores on 20% of the rows and the permutation importance of each feature.
+`ModelSpec` is `{ "task": "regression" | "classification" | "segments" | "anomalies", "algorithm": "auto" | "linear" | "random_forest" | "gradient_boosting", "target", "features": string[], "date"?: string }`, with 1 to 50 features (spec 11.15 and 11.22). `segments` and `anomalies` have an empty `target`. With `auto`, the worker compares all algorithms. With `date`, the newest 20% of the rows are the test rows.
+`Model` is `{ "id", "project_id", "dataset_id", "version_id", "name", "spec", "steps", "result", "created_at" }`. `result` is a `StatResult` with the scores on 20% of the rows, the permutation importance of each feature and a `report`. A model of an older version of Datara has no `report`.
+
+`ModelReport` is `{ "algorithm": string | null, "level": "good" | "fair" | "weak" | null, "score_name", "candidates": Candidate[], "notes": string[], "confusion": { "labels", "counts" } | null, "positive": string | null, "points": [number, number][], "inputs": ModelInput[] }`:
+
+- `candidates` has `{ "algorithm", "score", "spread": number | null, "seconds": number | null, "chosen" }` for the simple rule (`baseline`) and for each algorithm of the comparison.
+- `confusion` counts the test rows. A row is a real class and a column is a predicted class.
+- `points` has the real value and the prediction of some test rows.
+- `inputs` has `{ "name", "kind": "number" | "category" | "date", "value", "options" }` for the form of `model_predict_one`.
 
 ## Events
 

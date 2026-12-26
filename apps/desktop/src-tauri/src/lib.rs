@@ -28,6 +28,11 @@ use crate::commands::projects::Projects;
 use crate::commands::statistics::Statistics;
 use crate::commands::visuals::Visuals;
 
+/// The engine makes and frees many blocks from some threads. On Windows, this allocator makes the
+/// charts and the profile about 20% faster, see `docs/development/performance.md`.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[expect(
     clippy::expect_used,
@@ -79,7 +84,7 @@ pub fn run() {
             let datasets = Datasets::new(
                 SqliteDatasetRepository::new(pool.clone()),
                 storage.clone(),
-                PolarsDatasetReader,
+                PolarsDatasetReader::default(),
             );
             app.manage(commands::imports::Refresh::new(imports, datasets.clone()));
             // The worker files are read-only resources. The environment goes to the data folder.
@@ -146,6 +151,7 @@ pub fn run() {
             commands::models::model_list,
             commands::models::model_delete,
             commands::models::model_predict,
+            commands::models::model_predict_one,
             commands::ai::ai_status,
             commands::ai::ai_models,
             commands::ai::ai_set_key,

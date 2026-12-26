@@ -1,3 +1,5 @@
+// The app loads this code with the first project. The first load is slow in a test, so it comes first here.
+import "../features/workspace/Workspace";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import App from "../App";

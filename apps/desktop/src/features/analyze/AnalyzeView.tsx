@@ -1,6 +1,6 @@
 import { Bot, ChartScatter, ClipboardCheck, FlaskConical, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { cn, Select } from "../../components/ui";
 import { AiAnalystCard } from "../ai/AiAnalystCard";
 import { EmptyProject } from "../data/EmptyProject";
@@ -19,7 +19,7 @@ import { rolesOf, type Roles } from "./roles";
 const TOOLS: { id: string; label: string; text: string; icon: LucideIcon }[] = [
   { id: "profile", label: "Profile and quality", text: "Columns, blanks, duplicates, outliers", icon: ClipboardCheck },
   { id: "statistics", label: "Statistics", text: "Tests, regression, forecast", icon: ChartScatter },
-  { id: "models", label: "Prediction models", text: "Train a model and predict", icon: FlaskConical },
+  { id: "models", label: "Machine learning", text: "Predict, find segments and unusual rows", icon: FlaskConical },
   { id: "ai", label: "Ask AI", text: "Questions in your words, optional", icon: Bot },
 ];
 
@@ -35,7 +35,8 @@ function useAppliedSteps(datasetId: string): Step[] {
 export function AnalyzeView() {
   const { project, datasets, tables, tableId, selectTable, drafts, setDraft, notify, model, report } = useWorkspace();
   const navigate = useNavigate();
-  const [toolId, setToolId] = useState("profile");
+  const [search] = useSearchParams();
+  const [toolId, setToolId] = useState(search.get("tool") ?? "profile");
   const dataset = datasets.find((d) => d.id === tableId);
   const table = tables.find((t) => t.id === tableId);
   const facts = useFacts(table);

@@ -1,10 +1,12 @@
 //! Model use cases (spec 11.15): train a model in a job, keep it, and predict with it.
 
+use std::collections::BTreeMap;
+
 use datara_domain::dataset::transform::Step;
 use datara_domain::dataset::{DatasetReader, DatasetRepository, DatasetVersion};
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::model::{self, Model, ModelRepository, ModelSpec};
-use datara_domain::statistics::StatisticsEngine;
+use datara_domain::model::{self, Algorithm, Model, ModelRepository, ModelSpec};
+use datara_domain::statistics::{StatResult, StatisticsEngine};
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ModelId, ProjectId};
 
@@ -137,7 +139,13 @@ where
             .write_extract(&request.extract, &[select], &id.to_string())
             .await?;
         let result = async {
-            job.report(0.2, "Training the model");
+            job.report(
+                0.2,
+                match request.spec.algorithm {
+                    Algorithm::Auto if request.spec.task.has_target() => "Comparing the models",
+                    _ => "Training the model",
+                },
+            );
             let result = tokio::select! {
                 result = self.engine.train(&data, &request.spec, &file) => result?,
                 () = job.cancelled() => return Err(cancelled_error()),
@@ -188,6 +196,30 @@ where
         Ok(())
     }
 
+    /// Uses a model with one row that the user wrote. A feature without a value is blank.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED`, `WORKER_UNAVAILABLE`, or `STORAGE_ERROR`.
+    pub async fn predict_one(
+        &self,
+        id: ModelId,
+        values: &BTreeMap<String, String>,
+    ) -> Result<StatResult, DomainError> {
+        let model = self.model(id).await?;
+        let file = self
+            .datasets
+            .project_root(model.project_id)
+            .join(Model::file(id));
+        self.engine.predict_one(&file, values).await
+    }
+
+    async fn model(&self, id: ModelId) -> Result<Model, DomainError> {
+        self.models.get(id).await?.ok_or_else(|| {
+            DomainError::new(ErrorCode::ValidationFailed, "The model does not exist.")
+        })
+    }
+
     /// Checks a prediction before its job starts. The model and the dataset must be in the
     /// same project. `None` uses the current version.
     ///
@@ -201,9 +233,7 @@ where
         version: Option<DatasetVersionId>,
         steps: &[Step],
     ) -> Result<PreparedPrediction, DomainError> {
-        let model = self.models.get(model_id).await?.ok_or_else(|| {
-            DomainError::new(ErrorCode::ValidationFailed, "The model does not exist.")
-        })?;
+        let model = self.model(model_id).await?;
         let extract = self
             .datasets
             .prepare_extract(dataset_id, version, steps)
@@ -225,7 +255,7 @@ where
         })
     }
 
-    /// Adds the `prediction` column and saves the result as the new current version.
+    /// Adds the columns of the model and saves the result as the new current version.
     /// Runs in a job. The temporary files are always removed.
     ///
     /// # Errors

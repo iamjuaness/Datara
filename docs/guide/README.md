@@ -36,13 +36,26 @@ A project opens in the **Guide** view. It has the steps of a data analyst, and i
 
 You can go to any step at any time. Each step also has its own view with all the tools.
 
+### What Datara recommends when it cleans
+
+- A text such as `N/A` or `?` becomes a blank, because Datara counts it as a value.
+- A column of numbers with a unit, for example `12 kg`, becomes a number column.
+- For blanks, the first option is the best for the data: the mean, the median, the most frequent value, the text **Unknown**, or no column.
+- A full name can become the columns **Nombre** and **Apellido**. Select one or two surnames.
+- A list, for example `Action, Comedy`, can become one row for each part.
+
+Datara marks a correction as **Recommended** only if it is safe. Read the reason of the other corrections before you select them.
+
 ### Organize a file by hand
 
 Open the **Data** view and select a table.
 
 - To remove rows, select them by their numbers. Hold Ctrl or Shift to select more rows. Then select **Remove rows**.
 - To use the values of the first row as names, select **First row as names**.
-- To remove, rename or split a column, open the menu of the column.
+- To remove or rename a column, open the menu of the column.
+- To divide a column, select **Split column…** in its menu. Datara suggests how, and it shows the first rows.
+- To join two columns, select **Merge with** in the menu of the first one.
+- To correct some values, select **Correct values…** and write one correction in each line, for example `Calli → Cali`.
 - To go back, remove the step from **Applied steps**. The source file never changes.
 
 ## Let the AI do the work (optional)
@@ -120,8 +133,33 @@ Open **Analyze** and select a table.
 
 - **Profile and quality** shows the blanks, the duplicates and the outliers of each column.
 - **Statistics** finds patterns, makes a forecast and runs tests. The first run downloads Python and its packages.
-- **Prediction models** trains a model for one column and scores it.
+- **Machine learning** recommends what to predict, compares the models and tells you if you can use the best one.
 - **Add to report** puts a result on the page **Findings**.
+
+### Machine learning
+
+You do not need to know the models. Datara reads the table and gives you a list of goals.
+
+1. Open **Analyze > Machine learning**.
+2. Select a goal. The first one is the recommendation for your table.
+3. Select **Find the best model**. The first run downloads Python and its packages.
+4. Read the result. It starts with **Good model**, **Use it with care** or **Weak model**.
+
+| Goal | What you get |
+| --- | --- |
+| Predict a number | The usual error of the prediction, compared with the simple rule that always gives the mean |
+| Predict a class | The part of correct predictions, compared with the simple rule that always gives the most frequent class |
+| Find segments | Groups of similar rows, and what is different in each group |
+| Find unusual rows | The rows that differ the most from the others, and why |
+
+Datara tests a model with rows that the model did not see. It uses the simplest model with a score near the best one.
+
+- **Details of the model** shows the comparison, the columns that help and the wrong predictions.
+- **Try it with your values** gives the prediction for one row that you write.
+- **Add predictions to the table** makes a new version with the prediction of each row. You can use it in a chart.
+- **Options** changes the columns, the algorithm and the test rows. For data with dates, use the newest rows for the test.
+
+**Caution:** a model finds relations, not causes. Do not use a weak model to decide.
 
 ## Connect an AI model (optional)
 

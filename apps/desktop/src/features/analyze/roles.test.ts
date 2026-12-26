@@ -36,6 +36,25 @@ describe("the columns that the tools suggest", () => {
     expect(taskOf(roles, "Sex")).toBe("classification");
   });
 
+  it("does not learn from the answers of an old model, and puts the names of persons last", () => {
+    const facts = {
+      rows: 900,
+      columns: [
+        column("Nombre", "String", 12),
+        column("Plan", "String", 3),
+        column("Edad", "Float64", 60),
+        column("Gasto mensual", "Float64", 700),
+        column("prediction", "String", 2),
+        column("prediction_confidence", "Float64", 800),
+      ],
+    };
+    const roles = rolesOf(table(facts), facts);
+    expect(roles.features).toEqual(["Nombre", "Plan", "Edad", "Gasto mensual"]);
+    expect(roles.numbers).toEqual(["Gasto mensual", "Edad"]);
+    expect(roles.target).toEqual({ column: "Gasto mensual", task: "regression" });
+    expect(roles.groups[0]).toBe("Plan");
+  });
+
   it("suggests no columns without facts", () => {
     const facts = { rows: 0, columns: [column("a", "String", 0)] };
     expect(rolesOf(table(facts), null)).toMatchObject({ all: ["a"], numbers: [], target: null });

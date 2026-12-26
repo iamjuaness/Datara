@@ -7,6 +7,7 @@ mod explorer;
 mod export;
 mod formula;
 mod profile;
+mod split;
 mod transform;
 
 pub(crate) use detect::convert_text;
@@ -16,6 +17,7 @@ use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{Cursor, Read};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::{
@@ -198,6 +200,42 @@ fn read_parquet(path: &Path, n_rows: Option<usize>) -> Result<DataFrame, DomainE
     Ok(df)
 }
 
+/// The number of columns in memory at the same time.
+const WORKERS: usize = 4;
+
+/// Runs `work` on each item with some threads. The results keep the order of the items.
+fn in_parallel<I: Sync, T: Send>(
+    items: &[I],
+    work: impl Fn(&I) -> PolarsResult<T> + Sync,
+) -> PolarsResult<Vec<T>> {
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        let mut done = Vec::new();
+        while let Some((index, item)) = {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            items.get(index).map(|item| (index, item))
+        } {
+            done.push((index, work(item)));
+        }
+        done
+    };
+    let mut done: Vec<(usize, PolarsResult<T>)> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (1..WORKERS.min(items.len()))
+            .map(|_| scope.spawn(worker))
+            .collect();
+        let mut done = worker();
+        for thread in threads {
+            match thread.join() {
+                Ok(part) => done.extend(part),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        done
+    });
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
 pub(crate) async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, DomainError> + Send + 'static,
 ) -> Result<T, DomainError> {
@@ -243,15 +281,15 @@ fn read_csv(
     });
     let parse_options = CsvParseOptions::default()
         .with_separator(options.delimiter)
-        .with_decimal_comma(options.decimal_comma)
         .with_null_values(null_values)
         // The user sees the cells of an area. The cells after its last column are not data.
         .with_truncate_ragged_lines(options.area.is_some());
     CsvReadOptions::default()
         .with_has_header(options.has_header || options.area.is_some())
         .with_n_rows(n_rows)
-        // All rows decide the type: a column can have its first decimal or text after many rows.
-        .with_infer_schema_length(n_rows)
+        // All columns are text here, because Polars changes a code such as `05001` to 5001.
+        // `read_types` then uses all rows to find the types.
+        .with_infer_schema_length(Some(0))
         .with_parse_options(parse_options)
         .into_reader_with_file_handle(Cursor::new(bytes))
         .finish()
@@ -266,7 +304,7 @@ fn read_csv(
             _ => clean_names(df),
         })
         .and_then(without_blank_rows)
-        .and_then(|df| detect::convert_text(df, options.decimal_comma))
+        .and_then(|df| detect::read_types(&df, options.decimal_comma))
         .map_err(|e| read_error(path, &e))
 }
 
@@ -740,6 +778,41 @@ mod tests {
             .unwrap();
         let types: Vec<_> = summary.columns.iter().map(|c| &c.data_type).collect();
         assert_eq!(types, ["Float64", "String"]);
+    }
+
+    #[tokio::test]
+    async fn a_code_keeps_its_zeros_and_its_digits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write(
+            &dir,
+            "a.csv",
+            "town,card,n,big,flag,x\n05001,12345678901234567890, 7 ,1e3,TRUE,nan\n76001,2,-8,,False,2\n",
+        );
+        let preview = PolarsTabularReader::default()
+            .preview(&path, &csv(CsvOptions::default()), 10)
+            .await
+            .unwrap();
+        let types: Vec<_> = preview
+            .columns
+            .iter()
+            .map(|c| c.data_type.as_str())
+            .collect();
+        assert_eq!(
+            types,
+            ["String", "String", "Int64", "Float64", "Boolean", "Float64"]
+        );
+        let row: Vec<_> = preview.rows[0].iter().map(Option::as_deref).collect();
+        assert_eq!(
+            row,
+            [
+                Some("05001"),
+                Some("12345678901234567890"),
+                Some("7"),
+                Some("1000.0"),
+                Some("true"),
+                None
+            ]
+        );
     }
 
     #[tokio::test]

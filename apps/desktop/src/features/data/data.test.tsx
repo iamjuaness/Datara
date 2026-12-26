@@ -98,6 +98,24 @@ describe("the Data view", () => {
     await waitFor(() => expect(lastPage()?.steps?.pop()).toEqual({ op: "promote_header" }));
   });
 
+  it("splits a column with a preview and joins two columns", async () => {
+    const { calls, lastPage } = setup();
+    await command("producto", "Split column…");
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(await dialog.findByLabelText("What it holds"), { target: { value: "names" } });
+    // The table has no other column with these names, and the step removes the old column.
+    expect(dialog.getByLabelText("Name of column 1")).toHaveValue("First name");
+    fireEvent.change(dialog.getByLabelText("Name of column 2"), { target: { value: "precio" } });
+    expect(dialog.getByRole("alert")).toHaveTextContent("The table already has a column with the name precio.");
+    fireEvent.change(dialog.getByLabelText("Name of column 2"), { target: { value: "Surname" } });
+    const split = { op: "split", column: "producto", separator: "", parts: 2, mode: "two_surnames", names: ["First name", "Surname"], remove: true };
+    // The preview runs the same step on the engine.
+    expect(await dialog.findByRole("table", { name: "Preview of the split" })).toBeInTheDocument();
+    expect(calls.filter((c) => c.cmd === "dataset_preview").pop()?.args.page?.steps).toContainEqual(split);
+    fireEvent.click(dialog.getByRole("button", { name: "Split column" }));
+    await waitFor(() => expect(lastPage()?.steps).toEqual([...saved, split]));
+  });
+
   it("adds a column with a formula", async () => {
     const { lastPage } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "New column" }));

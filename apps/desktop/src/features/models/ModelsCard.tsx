@@ -1,30 +1,29 @@
-import { X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Button, Card, cn, Select, TextField } from "../../components/ui";
 import { ColumnChecks, ColumnSelect } from "../analyze/columns";
 import { taskOf, type Roles } from "../analyze/roles";
 import type { Step } from "../datasets/api";
 import { StartedJob, useStartedJob } from "../jobs/StartedJob";
-import { formatMetric } from "../report/format";
+import { formatMetric, plain } from "../report/format";
 import { useStatisticsStatus } from "../statistics/api";
 import { useDeleteModel, useModels, usePredict, useTrainModel, type Model, type ModelSpec } from "./api";
+import { ALGORITHMS, featuresOf, goalsOf, hasTarget, type ModelTask } from "./goals";
+import { ModelItem } from "./ModelItem";
 
-const TASKS: Record<ModelSpec["task"], string> = {
-  regression: "Regression: predict a number",
-  classification: "Classification: predict a class",
+const TASKS: Record<ModelTask, string> = {
+  regression: "Predict a number",
+  classification: "Predict a class",
+  segments: "Find segments",
+  anomalies: "Find unusual rows",
 };
 
-const ALGORITHMS: Record<ModelSpec["algorithm"], string> = {
-  linear: "Linear",
-  random_forest: "Random forest",
-  gradient_boosting: "Gradient boosting",
-};
+const NAMES: Partial<Record<ModelTask, string>> = { segments: "Segments", anomalies: "Unusual rows" };
 
 const MAX_FEATURES = 50;
 
 /**
- * Trains models on a version and its recipe, and predicts with the models of the project (spec 11.15).
- * A prediction adds the column `prediction` and saves a new version. A `null` version is the current version.
+ * Recommends what a model can do with the table, trains it and uses it (spec 11.15 and 11.22).
+ * A prediction saves a new version. A `null` version is the current version.
  */
 export function ModelsCard({
   projectId,
@@ -51,22 +50,27 @@ export function ModelsCard({
   const { running, job } = useStartedJob(projectId, predict.data ?? train.data);
   // `null` is the suggestion of Datara.
   const [name, setName] = useState<string | null>(null);
-  const [task, setTask] = useState<ModelSpec["task"] | null>(null);
-  const [algorithm, setAlgorithm] = useState<ModelSpec["algorithm"]>("random_forest");
+  const [task, setTask] = useState<ModelTask | null>(null);
+  const [algorithm, setAlgorithm] = useState<ModelSpec["algorithm"]>("auto");
   const [target, setTarget] = useState<string | null>(null);
+  const [date, setDate] = useState("");
   const [checked, setChecked] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const chosenTarget = target ?? roles.target?.column ?? columns[0] ?? "";
-  const chosenTask = task ?? taskOf(roles, chosenTarget);
-  const chosenName = name ?? `Predict ${chosenTarget}`;
-  const features = checked ?? roles.features.filter((c) => c !== chosenTarget).slice(0, MAX_FEATURES);
+  const goals = goalsOf(roles);
+  const chosenTask = task ?? goals[0]?.task ?? "regression";
+  const predicts = hasTarget(chosenTask);
+  const chosenTarget = predicts ? (target ?? goals[0]?.target ?? "") : "";
+  const chosenName = name ?? NAMES[chosenTask] ?? `Predict ${chosenTarget}`;
+  // A segment can come from the target, so a model that learns from it has a false score.
+  const segmented = models.some((m) => m.dataset_id === datasetId && m.spec.task === "segments");
+  const features = checked ?? featuresOf(roles, chosenTask, chosenTarget, MAX_FEATURES).filter((c) => !segmented || c !== "segment");
 
   function submit(event: FormEvent) {
     event.preventDefault();
     const chosen = columns.filter((c) => features.includes(c) && c !== chosenTarget);
     if (!chosenName.trim()) return setError("Enter a name.");
     if (chosen.length === 0 || chosen.length > MAX_FEATURES)
-      return setError(`Select from 1 to ${MAX_FEATURES} features.`);
+      return setError(`Select from 1 to ${MAX_FEATURES} columns to learn from.`);
     setError(null);
     predict.reset();
     train.mutate({
@@ -74,13 +78,13 @@ export function ModelsCard({
       versionId,
       steps,
       name: chosenName.trim(),
-      spec: { task: chosenTask, algorithm, target: chosenTarget, features: chosen },
+      spec: { task: chosenTask, algorithm: predicts ? algorithm : "auto", target: chosenTarget, features: chosen, ...(predicts && date ? { date } : {}) },
     });
   }
 
   if (status.data && !status.data.available) {
     return (
-      <Card title="Prediction models" description="Train models that predict a column.">
+      <Card title="Machine learning" description="Predict a column, or find segments and unusual rows.">
         <p role="status" className="text-text-muted">
           {status.data.message}
         </p>
@@ -90,33 +94,77 @@ export function ModelsCard({
 
   return (
     <Card
-      title="Prediction models"
-      description="Train a model that predicts a column from the other columns. Datara trains it on this computer with 80% of the rows and scores it on the other 20%."
+      title="Machine learning"
+      description="Select what you want to know. Datara compares the models on this computer, selects the best one and tells you if you can use it."
     >
       <div className="flex flex-col gap-4">
         <form onSubmit={submit} aria-label="Train a model" className="flex flex-col gap-3">
+          <ul aria-label="Goals" className="grid gap-2 sm:grid-cols-2">
+            {goals.map((goal, i) => {
+              const selected = goal.task === chosenTask && goal.target === chosenTarget;
+              return (
+                <li key={`${goal.task} ${goal.target}`}>
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      setTask(goal.task);
+                      setTarget(goal.target || null);
+                      setChecked(null);
+                    }}
+                    className={cn("flex h-full w-full flex-col gap-0.5 rounded-md border px-3 py-2 text-left", selected ? "border-accent bg-accent-soft" : "border-border hover:bg-surface-raised")}
+                  >
+                    <span className="font-medium">
+                      {goal.title}
+                      {i === 0 && <span className="ml-2 text-xs font-normal text-text-muted">Recommended</span>}
+                    </span>
+                    <span className="text-xs text-text-muted">{goal.reason}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
           <div className="flex flex-wrap items-end gap-3">
-            <ColumnSelect
-              label="Target"
-              value={chosenTarget}
-              onChange={(value) => {
-                setTarget(value);
-                setTask(null);
-              }}
-              best={[...new Set([...(roles.target ? [roles.target.column] : []), ...roles.numbers, ...roles.groups])]}
-              all={columns}
-            />
-            <Select label="Task" value={chosenTask} onChange={setTask} options={TASKS} />
-            <Select label="Algorithm" value={algorithm} onChange={setAlgorithm} options={ALGORITHMS} />
-            <TextField label="Name" value={chosenName} onChange={(e) => setName(e.target.value)} className="w-52" />
+            {predicts && (
+              <ColumnSelect
+                label="Column to predict"
+                value={chosenTarget}
+                onChange={(value) => {
+                  setTarget(value);
+                  setTask(taskOf(roles, value));
+                }}
+                best={[...new Set([...(roles.target ? [roles.target.column] : []), ...roles.numbers, ...roles.groups])]}
+                all={columns}
+              />
+            )}
             <Button type="submit" variant="primary" disabled={columns.length === 0 || train.isPending || running}>
-              Train model
+              {!predicts ? TASKS[chosenTask] : algorithm === "auto" ? "Find the best model" : "Train the model"}
             </Button>
           </div>
-          <ColumnChecks legend="Features" columns={columns.filter((c) => c !== chosenTarget)} checked={features} onChange={setChecked} />
+          <details>
+            <summary className="cursor-pointer">
+              Options <span className="text-text-muted">({features.length} columns to learn from)</span>
+            </summary>
+            <div className="mt-3 flex flex-col gap-3">
+              <div className="flex flex-wrap items-end gap-3">
+                <Select label="Task" value={chosenTask} onChange={setTask} options={TASKS} />
+                {predicts && <Select label="Algorithm" value={algorithm} onChange={setAlgorithm} options={ALGORITHMS} />}
+                {predicts && roles.dates.length > 0 && (
+                  <Select
+                    label="Rows for the test"
+                    value={date}
+                    onChange={setDate}
+                    options={{ "": "20% of the rows, at random", ...Object.fromEntries(roles.dates.map((d) => [d, `The newest 20%, by ${d}`])) }}
+                  />
+                )}
+                <TextField label="Name" value={chosenName} onChange={(e) => setName(e.target.value)} className="w-52" />
+              </div>
+              <ColumnChecks legend="Columns to learn from" columns={columns.filter((c) => c !== chosenTarget)} checked={features} onChange={setChecked} />
+            </div>
+          </details>
           {(error ?? train.error ?? predict.error) && (
             <p role="alert" className="text-danger-text">
-              {error ?? train.error?.message ?? predict.error?.message}
+              {error ?? plain(train.error?.message ?? predict.error?.message ?? "")}
             </p>
           )}
           <StartedJob job={job} />
@@ -124,10 +172,11 @@ export function ModelsCard({
 
         {models.length > 0 && (
           <ul aria-label="Models" className="flex flex-col gap-3">
-            {models.map((model) => (
+            {models.map((model, i) => (
               <ModelItem
                 key={model.id}
                 model={model}
+                open={i === 0}
                 onPredict={() => predict.mutate({ modelId: model.id, datasetId, versionId, steps })}
                 onDelete={() => remove.mutate(model.id)}
                 onFinding={() => onFinding(model.name, findingText(model))}
@@ -140,70 +189,16 @@ export function ModelsCard({
   );
 }
 
-/** The text of a model in the report: its score and the features that help the most. */
+/** The text of a model in the report: its quality and the most important rows of its table. */
 function findingText({ spec, result }: Model): string {
   const [score] = result.metrics;
-  const top = (result.table?.rows ?? []).filter((row) => Number(row[1]) > 0).slice(0, 3);
+  const rows = result.table?.rows ?? [];
+  if (!hasTarget(spec.task)) {
+    return [`• ${plain(result.conclusion)}`, ...rows.slice(0, 5).map((row) => plain(spec.task === "segments" ? `• ${row[0]} (${row[2]} of the rows): ${row[3]}.` : `• Row ${row[0]}: ${row[1]}.`))].join("\n");
+  }
+  const top = rows.filter((row) => Number(row[1]) > 0).slice(0, 3);
   return [
-    `• ${ALGORITHMS[spec.algorithm]} model of ${spec.target}. ${score?.name}: ${score?.value == null ? "n/a" : formatMetric(score.value)}.`,
+    result.report ? `• ${plain(result.conclusion)}` : `• Model of ${spec.target}. ${score?.name}: ${score?.value == null ? "n/a" : formatMetric(score.value)}.`,
     ...(top.length > 0 ? [`• The columns that help the most: ${top.map(([name]) => name).join(", ")}.`] : []),
   ].join("\n");
-}
-
-function ModelItem({ model, onPredict, onDelete, onFinding }: { model: Model; onPredict: () => void; onDelete: () => void; onFinding: () => void }) {
-  const { result, spec } = model;
-  return (
-    <li className="flex flex-col gap-2 rounded-md border border-border p-3">
-      <div className="flex items-center gap-2">
-        <h3 className="flex-1 font-medium">
-          {model.name}{" "}
-          <span className="text-text-muted">
-            ({ALGORITHMS[spec.algorithm]}, {spec.task} of {spec.target})
-          </span>
-        </h3>
-        <Button variant="secondary" size="sm" title="Adds the column prediction to this table" onClick={onPredict}>
-          Add predictions to the table
-        </Button>
-        <Button variant="secondary" size="sm" onClick={onFinding}>
-          Add to report
-        </Button>
-        <Button variant="ghost" size="sm" aria-label={`Delete ${model.name}`} onClick={onDelete}>
-          <X size={14} aria-hidden />
-        </Button>
-      </div>
-      <dl className="flex flex-wrap gap-x-6 gap-y-1">
-        {result.metrics.map((metric) => (
-          <div key={metric.name} className="flex gap-1.5">
-            <dt className="text-text-muted">{metric.name}</dt>
-            <dd className="font-mono">{metric.value === null ? "n/a" : formatMetric(metric.value)}</dd>
-          </div>
-        ))}
-      </dl>
-      {result.table && (
-        <table aria-label={`Feature importance of ${model.name}`} className="text-sm">
-          <thead>
-            <tr>
-              {result.table.columns.map((column) => (
-                <th key={column} className="px-2 py-1 text-left font-medium">
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {result.table.rows.map((row, i) => (
-              <tr key={i} className="border-t border-border">
-                {row.map((cell, j) => (
-                  <td key={j} className={cn("px-2 py-1", j > 0 && "font-mono")}>
-                    {cell}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <p className="text-xs text-text-muted">{result.conclusion}</p>
-    </li>
-  );
 }

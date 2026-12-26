@@ -1,4 +1,5 @@
-import type { Profile, QualityIssue, Step } from "./api";
+import { isKey } from "../report/fields";
+import type { ColumnProfile, Profile, QualityIssue, Step } from "./api";
 
 // Keep in sync with crates/domain/src/dataset/transform.rs.
 export type Condition = Extract<Step, { op: "filter" }>["condition"];
@@ -8,6 +9,10 @@ export type AggregateFunction = Aggregation["function"];
 export type JoinKind = Extract<Step, { op: "join" }>["how"];
 export type FillStrategy = Extract<Step, { op: "fill_null" }>["strategy"];
 export type TextCase = Extract<Step, { op: "change_case" }>["case"];
+export type SplitMode = NonNullable<Extract<Step, { op: "split" }>["mode"]>;
+
+/** Tells if a split reads the names of persons. */
+export const isNameMode = (mode: SplitMode | undefined) => mode === "one_surname" || mode === "two_surnames";
 
 /** The text of each fill strategy. */
 export const FILL_STRATEGIES: Record<FillStrategy, string> = {
@@ -152,6 +157,9 @@ export function parseRowsText(text: string): number[] | null {
 
 const countRows = (n: number) => (n === 1 ? "row" : `${n.toLocaleString("en")} rows`);
 
+/** The first items of a list in a sentence. */
+const listText = (items: string[]) => (items.length > 3 ? `${items.slice(0, 3).join(", ")} and ${items.length - 3} more` : items.join(", "));
+
 /** One line of text for a step. `names` gives the name of each dataset of the project by id. */
 export function describe(step: Step, names?: Map<string, string>): string {
   const other = (id: string) => names?.get(id) ?? "another dataset";
@@ -159,7 +167,7 @@ export function describe(step: Step, names?: Map<string, string>): string {
     case "select":
       return `Keep the columns ${step.columns.join(", ")}`;
     case "drop":
-      return `Remove the columns ${step.columns.join(", ")}`;
+      return `Remove the ${step.columns.length === 1 ? "column" : "columns"} ${step.columns.join(", ")}`;
     case "rename":
       return `Rename ${step.from} to ${step.to}`;
     case "cast":
@@ -169,7 +177,7 @@ export function describe(step: Step, names?: Map<string, string>): string {
     case "parse_date":
       return `Read ${step.column} as dates (${DATE_FORMATS[step.format] ?? step.format})`;
     case "parse_number":
-      return `Read ${step.column} as numbers${step.decimal_comma ? " with a decimal comma" : ""}`;
+      return `Read ${step.column} as numbers${step.unit ? ` in ${step.unit}` : ""}${step.decimal_comma ? " with a decimal comma" : ""}`;
     case "filter":
       if (needsList(step.condition)) {
         const values = (step.values ?? []).map((v) => v ?? "blank");
@@ -209,7 +217,16 @@ export function describe(step: Step, names?: Map<string, string>): string {
     case "remove_outliers":
       return `Remove the rows with outliers in ${step.column}`;
     case "split":
-      return `Split ${step.column} at "${step.separator}" into ${step.parts} columns`;
+      if (isNameMode(step.mode)) {
+        return `Split the names of ${step.column} into ${(step.names ?? []).join(", ")} with ${step.mode === "two_surnames" ? "two surnames" : "one surname"}`;
+      }
+      return `Split ${step.column} at ${step.mode === "last" ? "the last " : ""}${separatorName(step.separator)} into ${step.names?.join(", ") || `${step.parts} columns`}`;
+    case "split_rows":
+      return `Make one row for each part of ${step.column} at ${separatorName(step.separator)}`;
+    case "blank_values":
+      return `Make ${listText(step.values.map((v) => (v.trim() === "" ? "empty text" : `"${v}"`)))} blank in ${step.column}`;
+    case "map_values":
+      return `Change ${listText(step.pairs.map((p) => `"${p.from}" to "${p.to}"`))} in ${step.column}`;
     case "unpivot":
       return `Turn the columns ${step.columns.join(", ")} into rows`;
     case "add_index":
@@ -235,18 +252,67 @@ export function describe(step: Step, names?: Map<string, string>): string {
   }
 }
 
+/** The text of a separator in a sentence. */
+export const separatorName = (separator: string) => (separator.trim() === "" ? "a space" : `"${separator}"`);
+
+/** Two columns of a table cannot have the same name, so a new name gets a number. `removed` is free. */
+export function freeNames(names: string[], columns: string[], removed: string | null): string[] {
+  const used = new Set(columns.filter((c) => c !== removed));
+  return names.map((name) => {
+    let free = name;
+    for (let n = 2; used.has(free); n++) free = `${name} ${n}`;
+    used.add(free);
+    return free;
+  });
+}
+
+/** The step that a split hint describes. */
+export function splitStep(column: string, hint: NonNullable<ColumnProfile["split"]>, columns: string[]): Step {
+  if (hint.type === "rows") return { op: "split_rows", column, separator: hint.separator };
+  const { separator, mode } = hint;
+  return { op: "split", column, separator, mode, parts: hint.names.length, names: freeNames(hint.names, columns, column), remove: true };
+}
+
+/** The share of blanks from which a column has too little data to fill. */
+const MOST_BLANKS = 0.6;
+
+/** The steps for the blanks of a column, the best for its data first. */
+function blankSteps(column: ColumnProfile | undefined, name: string, blanks: number, rows: number): Step[] {
+  const fill = (strategy: FillStrategy, value: string | null = null): Step => ({ op: "fill_null", column: name, strategy, value });
+  const remove: Step = { op: "drop_nulls", columns: [name] };
+  const drop: Step = { op: "drop", columns: [name] };
+  if (blanks === rows) return [drop];
+  const filled = rows - blanks;
+  let best: Step[] = [remove, fill("forward")];
+  if (column?.numeric) {
+    const { mean, median, std } = column.numeric;
+    // A few very large values move the mean, but not the median.
+    const symmetric = mean !== null && median !== null && std !== null && Math.abs(mean - median) <= std / 5;
+    best = isKey(name) ? [remove] : !symmetric ? [fill("median"), fill("mean"), remove] : [fill("mean"), fill("median"), remove];
+  } else if (!column || column.data_type === "Boolean") {
+    best = [fill("mode"), remove];
+  } else if (column.data_type === "String") {
+    const frequent = (column.top_values[0]?.count ?? 0) >= filled / 2;
+    best = isKey(name) ? [remove] : frequent ? [fill("mode"), fill("value", UNKNOWN), remove] : [fill("value", UNKNOWN), fill("mode"), remove];
+  }
+  return blanks >= rows * MOST_BLANKS ? [drop, ...best] : [...best, drop];
+}
+
+/** The text for a blank in a column of categories. */
+export const UNKNOWN = "Unknown";
+
 /**
- * The recipe steps that fix a quality issue (spec 11.12). Two steps are two alternatives: the user selects one.
- * The list is empty when no step fixes the issue.
+ * The recipe steps that fix a quality issue (spec 11.12). More than one step are alternatives: the user
+ * selects one, and the first is the best for the data. The list is empty when no step fixes the issue.
  */
 export function suggestSteps(issue: QualityIssue, profile: Pick<Profile, "row_count" | "columns">): Step[] {
   if (issue.kind === "duplicate_rows") return [{ op: "dedupe", columns: [] }];
   const column = issue.column;
   if (column === null) return [];
+  const found = profile.columns.find((c) => c.name === column);
   switch (issue.kind) {
     case "nulls":
-      if (issue.count === profile.row_count) return [{ op: "drop", columns: [column] }];
-      return [{ op: "fill_null", column, strategy: profile.columns.some((c) => c.name === column && c.numeric) ? "median" : "mode" }];
+      return blankSteps(found, column, issue.count, profile.row_count);
     case "variants":
       return [{ op: "unify", column }];
     case "totals":
@@ -257,6 +323,16 @@ export function suggestSteps(issue: QualityIssue, profile: Pick<Profile, "row_co
       return [{ op: "drop", columns: [column] }];
     case "outliers":
       return [{ op: "remove_outliers", column }];
+    case "placeholders":
+      return found?.placeholders?.length ? [{ op: "blank_values", column, values: found.placeholders.map((p) => p.value) }] : [];
+    case "typos":
+      return found?.typos?.length ? [{ op: "map_values", column, pairs: found.typos.map(({ from, to }) => ({ from, to })) }] : [];
+    case "split": {
+      if (!found?.split) return [];
+      const step = splitStep(column, found.split, profile.columns.map((c) => c.name));
+      if (step.op !== "split" || !isNameMode(step.mode)) return [step];
+      return [step, { ...step, mode: step.mode === "one_surname" ? "two_surnames" : "one_surname" }];
+    }
     case "text_date":
       if (issue.hint?.type !== "date") return [];
       return [issue.hint.format, issue.hint.other].flatMap((format) =>
@@ -264,7 +340,7 @@ export function suggestSteps(issue: QualityIssue, profile: Pick<Profile, "row_co
       );
     case "text_number":
       return issue.hint?.type === "number"
-        ? [{ op: "parse_number", column, decimal_comma: issue.hint.decimal_comma }]
+        ? [{ op: "parse_number", column, decimal_comma: issue.hint.decimal_comma, unit: issue.hint.unit ?? null }]
         : [];
   }
 }

@@ -1,45 +1,47 @@
-//! Computes the profile of a stored Parquet dataset with Polars lazy scans (spec 11.12).
+//! Computes the profile of a stored Parquet dataset (spec 11.12).
 
 use std::path::Path;
 
 use datara_domain::dataset::DatasetProfile;
 use datara_domain::dataset::profile::{
     ColumnProfile, Correlation, HISTOGRAM_BINS, HistogramBin, MAX_CATEGORIES,
-    MAX_CORRELATION_COLUMNS, NumericStats, TOP_VALUES, ValueCount,
+    MAX_CORRELATION_COLUMNS, NumericStats, PROFILE_VERSION, TOP_VALUES, Typo, ValueCount,
 };
 use datara_domain::error::DomainError;
 use polars::prelude::*;
 
 use super::explorer::{read_error, scan};
-use super::{cell, detect, type_name};
+use super::{cell, detect, in_parallel, split, type_name};
 
-/// The number of different values that the check for dates and numbers in text reads.
-const HINT_VALUES: IdxSize = 20_000;
+/// The number of different values that the checks for the meaning of a text read.
+const HINT_VALUES: usize = 20_000;
 
-/// Computes the statistics of the first `max_columns` columns. Each column uses its own scans,
-/// and a scan reads only that column.
+/// Computes the statistics of the first `max_columns` columns. Datara reads one column at a time
+/// for each worker, so a wide file does not need its full size in memory.
 pub(super) fn profile(path: &Path, max_columns: usize) -> Result<DatasetProfile, DomainError> {
     let error = |e: PolarsError| read_error(path, &e.to_string());
     let mut frame = scan(path)?;
     let schema = frame.collect_schema().map_err(error)?;
-    let rows = frame
-        .clone()
-        .select([len().alias("rows")])
-        .collect()
-        .map_err(error)?;
-    let unique = frame
-        .clone()
-        .unique_generic(None, UniqueKeepStrategy::Any)
-        .select([len().alias("rows")])
-        .collect()
-        .map_err(error)?;
-    let columns = schema
+    let rows = frame.clone().select([len().alias("rows")]).collect();
+    let row_count = count(&rows.map_err(error)?, "rows").map_err(error)?;
+    let fields: Vec<(&PlSmallStr, &DataType)> = schema.iter().take(max_columns).collect();
+    let columns =
+        in_parallel(&fields, |(name, dtype)| column(&frame, name, dtype)).map_err(error)?;
+    // A column with a different value in each row makes each row different.
+    let unique = columns
         .iter()
-        .take(max_columns)
-        .map(|(name, dtype)| column(&frame, name, dtype))
-        .collect::<PolarsResult<_>>()
-        .map_err(error)?;
-    let row_count = count(&rows, "rows").map_err(error)?;
+        .any(|c| c.distinct_count + c.null_count.min(1) == row_count);
+    let duplicate_rows = if unique {
+        0
+    } else {
+        let rows = frame
+            .clone()
+            .unique_generic(None, UniqueKeepStrategy::Any)
+            .select([len().alias("rows")])
+            .collect()
+            .map_err(error)?;
+        row_count.saturating_sub(count(&rows, "rows").map_err(error)?)
+    };
     let numbers: Vec<&PlSmallStr> = schema
         .iter()
         .filter(|(_, dtype)| dtype.is_primitive_numeric())
@@ -47,8 +49,9 @@ pub(super) fn profile(path: &Path, max_columns: usize) -> Result<DatasetProfile,
         .take(MAX_CORRELATION_COLUMNS)
         .collect();
     Ok(DatasetProfile {
+        version: PROFILE_VERSION,
         row_count,
-        duplicate_rows: row_count.saturating_sub(count(&unique, "rows").map_err(error)?),
+        duplicate_rows,
         columns,
         correlations: correlations(&frame, &numbers).map_err(error)?,
     })
@@ -86,141 +89,200 @@ fn correlations(frame: &LazyFrame, names: &[&PlSmallStr]) -> PolarsResult<Vec<Co
 }
 
 fn column(frame: &LazyFrame, name: &PlSmallStr, dtype: &DataType) -> PolarsResult<ColumnProfile> {
-    let value = || col(name.clone());
-    let numeric = dtype.is_primitive_numeric();
-    let ordered =
-        numeric || dtype.is_temporal() || matches!(dtype, DataType::String | DataType::Boolean);
-    // NaN and infinity have no place in a mean or a histogram.
-    let finite = || {
-        let x = value().cast(DataType::Float64);
-        x.clone().filter(x.is_finite())
-    };
-    let mut exprs = vec![
-        value().null_count().alias("nulls"),
-        value().drop_nulls().n_unique().alias("distinct"),
-    ];
-    if ordered {
-        exprs.extend([value().min().alias("min"), value().max().alias("max")]);
-    }
-    if matches!(dtype, DataType::String) {
-        let padded = value().str().contains(lit(r"^\s|\s$"), true);
-        exprs.push(value().filter(padded).count().alias("whitespace"));
-        exprs.push(detect::is_total(value()).sum().alias("totals"));
-    }
-    if numeric {
-        let quartile = |q: f64| finite().quantile(lit(q), QuantileMethod::Linear);
-        let iqr = quartile(0.75) - quartile(0.25);
-        let low = quartile(0.25) - lit(1.5) * iqr.clone();
-        let high = quartile(0.75) + lit(1.5) * iqr;
-        let x = finite();
-        exprs.push(
-            x.clone()
-                .filter(x.clone().lt(low).or(x.gt(high)))
-                .count()
-                .alias("outliers"),
-        );
-        exprs.extend([
-            finite().count().alias("finite"),
-            finite().min().alias("low"),
-            finite().max().alias("high"),
-            finite().mean().alias("mean"),
-            finite().std(1).alias("std"),
-            finite()
-                .quantile(lit(0.25), QuantileMethod::Linear)
-                .alias("q1"),
-            finite().median().alias("median"),
-            finite()
-                .quantile(lit(0.75), QuantileMethod::Linear)
-                .alias("q3"),
-        ]);
-    }
-    let stats = frame.clone().select(exprs).collect()?;
-    let text = |field: &str| -> PolarsResult<Option<String>> {
-        Ok(if ordered {
-            cell(&stats.column(field)?.get(0)?)
-        } else {
-            None
-        })
-    };
-
-    let (numeric_stats, histogram) = if numeric {
-        let range = float(&stats, "low")?.zip(float(&stats, "high")?);
-        let histogram = match range {
-            Some((low, high)) => histogram(frame, name, low, high, count(&stats, "finite")?)?,
-            None => vec![],
-        };
-        let stats = NumericStats {
-            mean: float(&stats, "mean")?,
-            std: float(&stats, "std")?,
-            q1: float(&stats, "q1")?,
-            median: float(&stats, "median")?,
-            q3: float(&stats, "q3")?,
-        };
-        (Some(stats), histogram)
-    } else {
-        (None, vec![])
-    };
-
-    let distinct_count = count(&stats, "distinct")?;
-    let categories = matches!(dtype, DataType::String) && distinct_count <= MAX_CATEGORIES;
-    let variant_count = if categories {
-        let spellings = detect::spelling(value()).drop_nulls().n_unique();
-        let df = frame
-            .clone()
-            .select([spellings.alias("spellings")])
-            .collect()?;
-        distinct_count.saturating_sub(count(&df, "spellings")?)
-    } else {
-        0
-    };
-
-    Ok(ColumnProfile {
-        name: name.to_string(),
-        data_type: type_name(dtype),
-        null_count: count(&stats, "nulls")?,
-        whitespace_count: optional_count(&stats, "whitespace")?,
-        outlier_count: optional_count(&stats, "outliers")?,
-        variant_count,
-        total_count: optional_count(&stats, "totals")?,
-        distinct_count,
-        min: text("min")?,
-        max: text("max")?,
-        numeric: numeric_stats,
-        top_values: if dtype.is_nested() {
-            vec![]
-        } else {
-            top_values(frame, name)?
-        },
-        histogram,
-        hint: if matches!(dtype, DataType::String) {
-            let values = frame
-                .clone()
-                .select([value().unique()])
-                .limit(HINT_VALUES)
-                .collect()?;
-            detect::hint(values.column(name)?.as_materialized_series())?
-        } else {
-            None
-        },
-    })
-}
-
-/// The most frequent values that are not null. Equal counts are in value order.
-fn top_values(frame: &LazyFrame, name: &PlSmallStr) -> PolarsResult<Vec<ValueCount>> {
-    let df = frame
+    let data = frame
         .clone()
         .select([col(name.clone()).alias("value")])
+        .collect()?;
+    let series = data.column("value")?.as_materialized_series();
+    let null_count = series.null_count() as u64;
+    let mut found = ColumnProfile {
+        name: name.to_string(),
+        data_type: type_name(dtype),
+        null_count,
+        distinct_count: 0,
+        min: None,
+        max: None,
+        whitespace_count: 0,
+        variant_count: 0,
+        total_count: 0,
+        outlier_count: 0,
+        numeric: None,
+        top_values: vec![],
+        histogram: vec![],
+        hint: None,
+        placeholders: vec![],
+        typos: vec![],
+        split: None,
+    };
+    if dtype.is_nested() {
+        found.distinct_count = series.drop_nulls().n_unique()? as u64;
+        return Ok(found);
+    }
+    // All facts of a text come from its different values, so a check runs one time for each.
+    let counts = data
+        .clone()
+        .lazy()
         .filter(col("value").is_not_null())
         .group_by([col("value")])
-        .agg([len().alias("count")])
+        .agg([len().cast(DataType::UInt64).alias("count")])
+        .collect()?;
+    found.distinct_count = counts.height() as u64;
+    if dtype.is_primitive_numeric()
+        || dtype.is_temporal()
+        || matches!(dtype, DataType::String | DataType::Boolean)
+    {
+        let range = counts
+            .clone()
+            .lazy()
+            .select([
+                col("value").min().alias("min"),
+                col("value").max().alias("max"),
+            ])
+            .collect()?;
+        found.min = cell(&range.column("min")?.get(0)?);
+        found.max = cell(&range.column("max")?.get(0)?);
+    }
+    found.top_values = top_values(&counts)?;
+    if dtype.is_primitive_numeric() {
+        numbers(series, &mut found)?;
+    } else if matches!(dtype, DataType::String) {
+        texts(&counts, &mut found)?;
+    }
+    Ok(found)
+}
+
+/// Adds the statistics, the outliers and the histogram of the finite values.
+fn numbers(series: &Series, found: &mut ColumnProfile) -> PolarsResult<()> {
+    let x = series.cast(&DataType::Float64)?;
+    let x = x.f64()?;
+    // NaN and infinity have no place in a mean or a histogram.
+    let finite = x.filter(&x.is_finite())?;
+    let sorted = finite.sort(false);
+    let sorted = sorted.rechunk();
+    let values = sorted.cont_slice()?;
+    let quantile = |q: f64| -> Option<f64> {
+        let last = values.len().checked_sub(1)?;
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a position in a list fits"
+        )]
+        let (at, part) = {
+            let position = q * last as f64;
+            (position as usize, position.fract())
+        };
+        let low = values[at];
+        Some(low + (values[(at + 1).min(last)] - low) * part)
+    };
+    let (q1, median, q3) = (quantile(0.25), quantile(0.5), quantile(0.75));
+    if let (Some(q1), Some(q3)) = (q1, q3) {
+        let (low, high) = (q1 - 1.5 * (q3 - q1), q3 + 1.5 * (q3 - q1));
+        let inside = values.partition_point(|v| *v <= high) - values.partition_point(|v| *v < low);
+        found.outlier_count = (values.len() - inside) as u64;
+        found.histogram = histogram(values);
+    }
+    let known = |value: Option<f64>| value.filter(|v| v.is_finite());
+    found.numeric = Some(NumericStats {
+        mean: known(finite.mean()),
+        std: known(finite.std(1)),
+        q1: known(q1),
+        median: known(median),
+        q3: known(q3),
+    });
+    Ok(())
+}
+
+/// Adds the faults and the meaning of the texts. `counts` has each different text one time.
+fn texts(counts: &DataFrame, found: &mut ColumnProfile) -> PolarsResult<()> {
+    let value = || col("value");
+    let rows = |fits: Expr| col("count").filter(fits).sum();
+    let faults = counts
+        .clone()
+        .lazy()
+        .select([
+            rows(value().str().contains(lit(r"^\s|\s$"), true)).alias("whitespace"),
+            rows(detect::is_total(value())).alias("totals"),
+        ])
+        .collect()?;
+    found.whitespace_count = count(&faults, "whitespace")?;
+    found.total_count = count(&faults, "totals")?;
+
+    let values = counts.column("value")?.as_materialized_series();
+    let sizes: Vec<u64> = counts
+        .column("count")?
+        .u64()?
+        .iter()
+        .map(Option::unwrap_or_default)
+        .collect();
+    let texts: Vec<(&str, u64)> = values
+        .str()?
+        .iter()
+        .zip(&sizes)
+        .filter_map(|(text, size)| text.map(|t| (t, *size)))
+        .collect();
+    found.placeholders = detect::placeholders(&texts);
+
+    if found.distinct_count <= MAX_CATEGORIES {
+        let groups = spellings(counts)?;
+        found.variant_count = found.distinct_count - groups.len() as u64;
+        found.typos = typos(&groups, found);
+    }
+    let real: Vec<(&str, u64)> = texts
+        .into_iter()
+        .filter(|(text, _)| found.placeholders.iter().all(|p| p.value != *text))
+        .take(HINT_VALUES)
+        .collect();
+    let (texts, sizes): (Vec<&str>, Vec<u64>) = real.into_iter().unzip();
+    found.hint = detect::hint(&Series::new("value".into(), &texts), &sizes)?;
+    if found.hint.is_none() {
+        found.split = split::hint(&found.name, &texts);
+    }
+    Ok(())
+}
+
+/// The most frequent spelling of each text, and the number of rows of all its spellings.
+fn spellings(counts: &DataFrame) -> PolarsResult<Vec<(String, u64)>> {
+    let largest = SortMultipleOptions::default().with_order_descending_multi([true, false]);
+    let groups = counts
+        .clone()
+        .lazy()
+        .sort(["count", "value"], largest)
+        .group_by_stable([detect::spelling(col("value")).alias("spelling")])
+        .agg([col("value").first(), col("count").sum()])
+        .collect()?;
+    Ok(groups
+        .column("value")?
+        .str()?
+        .iter()
+        .zip(groups.column("count")?.u64()?.iter())
+        .filter_map(|(text, count)| Some((text?.trim().to_owned(), count?)))
+        .collect())
+}
+
+/// The spelling mistakes, but not in a column with dates or numbers.
+fn typos(groups: &[(String, u64)], found: &ColumnProfile) -> Vec<Typo> {
+    let real: Vec<(String, u64)> = groups
+        .iter()
+        .filter(|(text, _)| found.placeholders.iter().all(|p| p.value.trim() != text))
+        .cloned()
+        .collect();
+    detect::typos(&real)
+}
+
+/// The most frequent values. Equal counts are in value order.
+fn top_values(counts: &DataFrame) -> PolarsResult<Vec<ValueCount>> {
+    let top = counts
+        .clone()
+        .lazy()
         .sort(
             ["count", "value"],
             SortMultipleOptions::default().with_order_descending_multi([true, false]),
         )
         .limit(IdxSize::try_from(TOP_VALUES).unwrap_or(IdxSize::MAX))
         .collect()?;
-    let (values, counts) = (df.column("value")?, df.column("count")?);
-    (0..df.height())
+    let (values, counts) = (top.column("value")?, top.column("count")?);
+    (0..top.height())
         .map(|row| {
             Ok(ValueCount {
                 value: cell(&values.get(row)?).unwrap_or_default(),
@@ -230,48 +292,34 @@ fn top_values(frame: &LazyFrame, name: &PlSmallStr) -> PolarsResult<Vec<ValueCou
         .collect()
 }
 
-/// Puts the finite values from `low` to `high` into [`HISTOGRAM_BINS`] bins of equal width.
-fn histogram(
-    frame: &LazyFrame,
-    name: &PlSmallStr,
-    low: f64,
-    high: f64,
-    finite: u64,
-) -> PolarsResult<Vec<HistogramBin>> {
+/// Puts sorted values into [`HISTOGRAM_BINS`] bins of equal width.
+fn histogram(sorted: &[f64]) -> Vec<HistogramBin> {
+    let (Some(&low), Some(&high)) = (sorted.first(), sorted.last()) else {
+        return vec![];
+    };
     if low >= high {
-        return Ok(vec![HistogramBin {
+        return vec![HistogramBin {
             start: low,
             end: high,
-            count: finite,
-        }]);
+            count: sorted.len() as u64,
+        }];
     }
     #[expect(clippy::cast_precision_loss, reason = "the bin count is small")]
     let width = (high - low) / HISTOGRAM_BINS as f64;
-    let last = i64::try_from(HISTOGRAM_BINS - 1).unwrap_or(0);
-    let bin = ((col("x") - lit(low)) / lit(width)).cast(DataType::Int64);
-    // The largest value is at the end of the last bin.
-    let bin = when(bin.clone().gt_eq(lit(last)))
-        .then(lit(last))
-        .otherwise(bin);
-    let df = frame
-        .clone()
-        .select([col(name.clone()).cast(DataType::Float64).alias("x")])
-        .filter(col("x").is_finite())
-        .group_by([bin.alias("bin")])
-        .agg([len().alias("count")])
-        .collect()?;
     let mut counts = [0_u64; HISTOGRAM_BINS];
-    let (bins, sizes) = (df.column("bin")?, df.column("count")?);
-    for row in 0..df.height() {
-        let index = bins.get(row)?.extract::<usize>();
-        let size = sizes.get(row)?.extract::<u64>();
-        if let (Some(slot), Some(size)) = (index.and_then(|i| counts.get_mut(i)), size) {
-            *slot += size;
-        }
+    for value in sorted {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the bin index is small and positive"
+        )]
+        let bin = ((value - low) / width) as usize;
+        // The largest value is at the end of the last bin.
+        counts[bin.min(HISTOGRAM_BINS - 1)] += 1;
     }
     #[expect(clippy::cast_precision_loss, reason = "the bin index is small")]
     let edge = |i: usize| low + width * i as f64;
-    Ok(counts
+    counts
         .iter()
         .enumerate()
         .map(|(i, &count)| HistogramBin {
@@ -283,16 +331,7 @@ fn histogram(
             },
             count,
         })
-        .collect())
-}
-
-/// A count that only some column types have. 0 if the column type has no such count.
-fn optional_count(df: &DataFrame, field: &str) -> PolarsResult<u64> {
-    if df.schema().contains(field) {
-        count(df, field)
-    } else {
-        Ok(0)
-    }
+        .collect()
 }
 
 fn count(df: &DataFrame, field: &str) -> PolarsResult<u64> {
@@ -311,6 +350,8 @@ fn float(df: &DataFrame, field: &str) -> PolarsResult<Option<f64>> {
 #[cfg(test)]
 mod tests {
     use std::fs::File;
+
+    use datara_domain::dataset::profile::{SplitHint, TextHint};
 
     use super::*;
 
@@ -471,5 +512,30 @@ mod tests {
 
     fn profile_of(dir: &tempfile::TempDir, df: DataFrame) -> Vec<ColumnProfile> {
         profile(&write(dir, df), 10).unwrap().columns
+    }
+
+    #[test]
+    fn a_text_column_shows_its_blanks_its_mistakes_and_its_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ages: Vec<Option<String>> = (20..60).map(|n| Some(n.to_string())).collect();
+        ages.extend([Some("?".into()), Some(" ? ".into())]);
+        let mut cities = vec!["Medellín"; 41];
+        cities.push("Medelín");
+        let names: Vec<String> = (0..42)
+            .map(|n| format!("Ana{} López", "a".repeat(n)))
+            .collect();
+        let df = df!("age" => ages, "city" => cities, "Nombre" => names).unwrap();
+        let columns = profile_of(&dir, df);
+        let [age, city, name] = columns.as_slice() else {
+            panic!("three columns");
+        };
+        assert_eq!(age.placeholders.iter().map(|p| p.count).sum::<u64>(), 2);
+        assert!(
+            matches!(age.hint, Some(TextHint::Number { misfits: 0, .. })),
+            "a blank text does not hide the numbers"
+        );
+        assert_eq!(city.typos[0].to, "Medellín");
+        assert!(matches!(name.split, Some(SplitHint::Columns { .. })));
+        assert_eq!((city.split.clone(), name.typos.len()), (None, 0));
     }
 }

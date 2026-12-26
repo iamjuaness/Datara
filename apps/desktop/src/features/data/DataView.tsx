@@ -34,6 +34,7 @@ import { Button, cn, Dialog, DialogContent, Popover, type MenuItem } from "../..
 import { useApplyRecipe, useDatasetPage, useVersions, type DatasetDetail, type Step, type Version } from "../datasets/api";
 import { lineage, type Lineage } from "../datasets/lineage";
 import { OPS, StepForm, type Op } from "../datasets/StepForm";
+import { SplitForm } from "./SplitForm";
 import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_REMOVED_ROWS, MAX_STEPS, TEXT_CASES, TYPE_NAMES, type TextCase } from "../datasets/steps";
 import { FormulaInput } from "../formulas/FormulaInput";
 import { columnRef } from "../model/doc";
@@ -137,8 +138,16 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       index,
     );
   }
+  function saveStep(step: Step) {
+    if (dialog?.index === undefined) add(step);
+    else replaceStep(dialog.index, step);
+    setDialog(null);
+  }
   const ask = (op: Op, name?: string) => setDialog({ op, column: name ?? chosen ?? undefined });
   const newColumn = () => setFormula({ name: "New column", formula: "" });
+
+  /** Opens the formula that joins two columns, so the user can change the text between them. */
+  const merge = (a: string, b: string) => setFormula({ name: `${a} ${b}`, formula: `TRIM(${columnRef(a)} & " " & ${columnRef(b)})` });
 
   function saveFormula() {
     if (!formula?.name.trim() || !formula.formula.trim()) return;
@@ -165,8 +174,11 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
               { label: "Trim spaces", icon: Scissors, onSelect: () => add({ op: "trim", column: name }) },
               { label: "Change case", icon: CaseSensitive, items: caseItems(name) },
               { label: "Unify the spelling", icon: CaseSensitive, onSelect: () => add({ op: "unify", column: name }) },
+              { label: "Correct values…", icon: Pencil, onSelect: () => ask("map_values", name) },
+              { label: "Make values blank…", icon: Eraser, onSelect: () => ask("blank_values", name) },
               { label: "Remove rows with totals", icon: Eraser, onSelect: () => add({ op: "remove_totals", column: name }) },
               { label: "Split column…", icon: Columns3, onSelect: () => ask("split", name) },
+              { label: "Merge with", icon: Merge, items: names.filter((n) => n !== name).map((n) => ({ label: n, onSelect: () => merge(name, n) })) },
               { label: "Read as dates…", icon: CalendarDays, onSelect: () => ask("parse_date", name) },
               { label: "Read as numbers…", icon: Hash, onSelect: () => ask("parse_number", name) },
             ]
@@ -317,7 +329,8 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
             { label: "Trim", icon: Scissors, disabled: full, onClick: () => ask("trim") },
             { label: "Change case", icon: CaseSensitive, disabled: full, onClick: () => ask("change_case") },
             { label: "Unify spelling", icon: CaseSensitive, disabled: full, onClick: () => ask("unify"), hint: "Give one spelling to the values that differ only in case, accents and spaces" },
-            { label: "Split column", icon: Columns3, disabled: full, onClick: () => ask("split") },
+            { label: "Split column", icon: Columns3, disabled: full, onClick: () => ask("split"), hint: "Divide names, codes or lists into columns or rows" },
+            { label: "Correct values", icon: Pencil, disabled: full, onClick: () => ask("map_values"), hint: "Give the correct text to some values" },
           ],
         },
         {
@@ -558,6 +571,17 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       {dialog && (
         <Dialog open onOpenChange={(open) => !open && setDialog(null)}>
           <DialogContent title={dialog.index === undefined ? OPS[dialog.op] : `Edit step ${dialog.index + 1}`} size="lg">
+            {dialog.op === "split" || dialog.op === "split_rows" ? (
+              <SplitForm
+                datasetId={dataset.id}
+                versionId={versionId}
+                steps={shown}
+                columns={{ texts: columns.filter((c) => c.data_type === "String").map((c) => c.name), all: names }}
+                column={dialog.column}
+                initial={dialog.index === undefined ? undefined : steps[dialog.index]}
+                onSubmit={saveStep}
+              />
+            ) : (
             <StepForm
               columns={names}
               numbers={columns.filter((c) => isNumberType(c.data_type)).map((c) => c.name)}
@@ -566,12 +590,9 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
               column={dialog.column}
               initial={dialog.index === undefined ? undefined : steps[dialog.index]}
               submitLabel={dialog.index === undefined ? "Add step" : "Save step"}
-              onAdd={(step) => {
-                if (dialog.index === undefined) add(step);
-                else replaceStep(dialog.index, step);
-                setDialog(null);
-              }}
+              onAdd={saveStep}
             />
+            )}
           </DialogContent>
         </Dialog>
       )}

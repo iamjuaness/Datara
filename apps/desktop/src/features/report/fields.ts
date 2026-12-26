@@ -125,6 +125,11 @@ export function isKey(name: string): boolean {
   return /(^|[\s_-])(id|code|key|zip|codigo|código)$/i.test(name) || /[a-z](Id|ID|Code|Key)$/.test(name);
 }
 
+/** `true` for a column that a model of Datara made. A new model must not learn from the answers of an old one. */
+export function isPrediction(name: string): boolean {
+  return /^(prediction|prediction_confidence|unusual|unusual_score)$/.test(name);
+}
+
 /** A column or a measure in the form that a well needs: with a summary, with a date part, or as it is. */
 export function fieldFor(spec: WellSpec, kind: VisualKind, field: Field, tables: Table[]): Field {
   const base: Field = { dataset: field.dataset, column: field.column };

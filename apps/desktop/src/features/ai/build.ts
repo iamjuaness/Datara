@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { versionsQuery, type Step } from "../datasets/api";
 import { lineage } from "../datasets/lineage";
+import { isNameMode } from "../datasets/steps";
 import { corrections, stepsOf } from "../guide/cleaning";
 import { recommendCharts } from "../guide/charts";
 import type { ModelDoc, Table } from "../model/doc";
@@ -53,6 +54,12 @@ function inPlanWords(step: Step): string {
       return "remove_duplicates";
     case "drop":
       return `remove_column, column "${step.columns[0]}"`;
+    case "split":
+      return `split_column, column "${step.column}", value "${isNameMode(step.mode) ? "names" : step.separator}"${step.names?.length ? `. The new columns are ${step.names.join(", ")}` : ""}`;
+    case "split_rows":
+      return `split_rows, column "${step.column}", value "${step.separator}"`;
+    case "blank_values":
+      return `blank_values, column "${step.column}", value "${step.values.join("|")}"`;
     default:
       return "column" in step ? `${step.op}, column "${step.column}"` : step.op;
   }
@@ -67,6 +74,8 @@ export async function notesOf(client: QueryClient, { tables, model, profiles }: 
     const profile = profiles[table.id] ?? null;
     const list = profile ? corrections(profile) : [];
     lines.push(...stepsOf(list, (i) => (list[i].recommended ? 0 : null)).map((s) => `Recommended correction of ${table.name}: ${inPlanWords(s)}`));
+    // A split is a decision of the goal, so the model only knows that it is possible.
+    lines.push(...list.filter((c) => c.issue.kind === "split").map((c) => `Possible step of ${table.name}, only if the goal needs it: ${inPlanWords(c.steps[0])}`));
     const facts = await readFacts(client, table, tables, model);
     for (const { visual, question } of recommendCharts(table, facts, profile, model)) {
       const [group, value] = [visual.wells.axis?.[0] ?? visual.wells.x?.[0], visual.wells.values?.[0] ?? visual.wells.y?.[0] ?? visual.wells.field?.[0]];

@@ -1,8 +1,11 @@
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { dataset, mockBackend, model, project } from "../../test/backend";
 import { renderApp } from "../../test/render-app";
+
+// jsdom has no canvas.
+vi.mock("../report/EChart", () => ({ EChart: ({ label }: { label: string }) => <p>Chart of {label}</p>, chartImage: () => null }));
 
 async function openTool(name: string) {
   renderApp(`/projects/${project.id}/analyze`);
@@ -108,31 +111,43 @@ describe("the Analyze view", () => {
     );
   });
 
-  it("trains a model, predicts with it and deletes it", async () => {
+  it("recommends a goal, trains the best model, uses it and deletes it", async () => {
     const calls = mockBackend(undefined, [dataset]);
-    await openTool("Prediction models");
+    await openTool("Machine learning");
     const form = within(await screen.findByRole("form", { name: "Train a model" }));
-    expect(form.getByLabelText("Target")).toHaveValue("precio");
+    expect(form.getByRole("button", { name: /Predict the number precio/ })).toHaveAttribute("aria-pressed", "true");
+    expect(form.getByLabelText("Column to predict")).toHaveValue("precio");
     expect(form.getByLabelText("Task")).toHaveValue("regression");
     expect(form.getByLabelText("Name")).toHaveValue("Predict precio");
     fireEvent.change(form.getByLabelText("Name"), { target: { value: " " } });
-    fireEvent.click(form.getByRole("button", { name: "Train model" }));
+    fireEvent.click(form.getByRole("button", { name: "Find the best model" }));
     expect(await form.findByRole("alert")).toHaveTextContent("Enter a name.");
 
     fireEvent.change(form.getByLabelText("Name"), { target: { value: " Price model " } });
     expect(form.getByLabelText("producto")).toBeChecked();
-    fireEvent.click(form.getByRole("button", { name: "Train model" }));
+    fireEvent.click(form.getByRole("button", { name: "Find the best model" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "model_train")).toBe(true));
     expect(calls.find((c) => c.cmd === "model_train")?.args).toEqual({
       datasetId: dataset.id,
       versionId: null,
       steps: [],
       name: "Price model",
-      spec: { task: "regression", algorithm: "random_forest", target: "precio", features: ["producto"] },
+      spec: { task: "regression", algorithm: "auto", target: "precio", features: ["producto"] },
     });
     const list = within(await screen.findByRole("list", { name: "Models" }));
     expect(list.getByText("0.9123")).toBeInTheDocument();
-    expect(list.getByRole("table", { name: "Feature importance of Price model" })).toBeInTheDocument();
+    expect(list.getByRole("table", { name: "Feature importance of Price model" })).toHaveTextContent("Highest with pan, lowest with leche");
+    expect(list.getByText("Good model")).toBeInTheDocument();
+    expect(list.getByRole("table", { name: "Comparison of Price model" })).toHaveTextContent("Linear (selected)");
+    expect(list.getByText("The model does not use id, because it is the number of the row.")).toBeInTheDocument();
+
+    expect(list.getByText("Chart of Real values and predictions of Price model")).toBeInTheDocument();
+
+    const attempt = within(list.getByRole("form", { name: "Try Price model" }));
+    fireEvent.change(attempt.getByLabelText("producto"), { target: { value: "leche" } });
+    fireEvent.click(attempt.getByRole("button", { name: "Calculate" }));
+    expect(await attempt.findByRole("status")).toHaveTextContent("precio: 12.5 The usual error is 2.");
+    expect(calls.find((c) => c.cmd === "model_predict_one")?.args).toEqual({ modelId: model.id, values: { producto: "leche" } });
 
     fireEvent.click(list.getByRole("button", { name: "Add predictions to the table" }));
     await waitFor(() =>

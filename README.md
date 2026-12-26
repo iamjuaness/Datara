@@ -10,9 +10,11 @@ Status: beta of version 1.0. All stages of `docs/specifications/functional-techn
 
 - Import CSV, TSV, Excel, Parquet and SQLite files. Plugins add more file types.
 - Clean and transform data with buttons, formulas or SQL. Each result is a new version.
+- Get the best correction for each problem, with the reason. Split a column of names, parts or lists with a preview.
 - Connect tables in a model. Write measures with DAX or Excel formulas.
 - Make a quick report with goals, or drag fields to a page. Export HTML, PDF or images.
-- Run statistics tests, forecasts, models and opportunity discovery.
+- Run statistics tests, forecasts and opportunity discovery.
+- Let Datara recommend what to predict, compare the models and tell you if you can use the best one. It also finds segments and unusual rows.
 - Follow the guide from a question to a verified report. Datara finds the tables in a disordered file, and it recommends the corrections and the charts.
 - Let an AI model propose the complete analysis. Datara runs each item on your data, and you approve it.
 - Ask the AI Analyst. Use a free OpenRouter model, a local Ollama model, or your own Anthropic API key. The AI Analyst is optional.

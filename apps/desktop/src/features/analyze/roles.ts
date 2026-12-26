@@ -1,4 +1,4 @@
-import { isKey } from "../report/fields";
+import { isKey, isPrediction } from "../report/fields";
 import { datesOf, groupsOf, periodOf, valuesOf, type TableFacts } from "../report/quickReport";
 import { isDateType, isNumberType } from "../report/query";
 import type { Table } from "../model/doc";
@@ -41,7 +41,7 @@ export function rolesOf(table: Table, facts: TableFacts | null): Roles {
     dates,
     period: dates.length > 0 && periodOf(facts, table.id, dates[0]) !== "day" ? "month" : "day",
     features: own.columns
-      .filter((c) => !isKey(c.name) && !isDateType(c.type) && c.distinct > 1 && (isNumberType(c.type) ? c.distinct < facts.rows || !/^U?Int/.test(c.type) : c.distinct <= MAX_CATEGORIES))
+      .filter((c) => !isKey(c.name) && !isPrediction(c.name) && !isDateType(c.type) && c.distinct > 1 && (isNumberType(c.type) ? c.distinct < facts.rows || !/^U?Int/.test(c.type) : c.distinct <= MAX_CATEGORIES))
       .map((c) => c.name),
     target: best.column === null ? null : { column: best.column, task: best.fn === "share" ? "classification" : "regression" },
   };

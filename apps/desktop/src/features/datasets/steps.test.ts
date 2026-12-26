@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ColumnProfile } from "./api";
 import { describe as describeStep, parseRowsText, rowsText, suggestSteps } from "./steps";
 
 describe("suggestSteps", () => {
@@ -26,6 +27,49 @@ describe("suggestSteps", () => {
 
   it("removes a column without values and fills other blanks", () => {
     expect(suggestSteps({ ...issue, kind: "nulls", count: 10 }, profile)).toEqual([{ op: "drop", columns: ["day"] }]);
-    expect(suggestSteps({ ...issue, kind: "nulls" }, profile)).toEqual([{ op: "fill_null", column: "day", strategy: "mode" }]);
+    expect(suggestSteps({ ...issue, kind: "nulls" }, profile)[0]).toMatchObject({ op: "fill_null", column: "day", strategy: "mode" });
+  });
+
+  const column = (parts: Partial<ColumnProfile>): ColumnProfile => ({
+    name: "day",
+    data_type: "String",
+    null_count: 3,
+    distinct_count: 5,
+    whitespace_count: 0,
+    outlier_count: 0,
+    min: null,
+    max: null,
+    numeric: null,
+    top_values: [],
+    histogram: [],
+    ...parts,
+  });
+  const best = (parts: Partial<ColumnProfile>, count = 3) => suggestSteps({ ...issue, kind: "nulls", count }, { row_count: 10, columns: [column(parts)] })[0];
+
+  it("selects the correction of the blanks from the data", () => {
+    const numeric = { q1: 1, q3: 9, std: 10, mean: 5, median: 5 };
+    expect(best({ numeric })).toMatchObject({ strategy: "mean" });
+    // A few large values move the mean.
+    expect(best({ numeric: { ...numeric, median: 1 } })).toMatchObject({ strategy: "median" });
+    expect(best({ top_values: [{ value: "a", count: 6 }] })).toMatchObject({ strategy: "mode" });
+    expect(best({ top_values: [{ value: "a", count: 2 }] })).toMatchObject({ strategy: "value", value: "Unknown" });
+    expect(best({ data_type: "Date" })).toEqual({ op: "drop_nulls", columns: ["day"] });
+    expect(best({ numeric }, 7)).toEqual({ op: "drop", columns: ["day"] });
+  });
+
+  it("splits a full name into columns with free names", () => {
+    const split = { type: "columns", separator: "", mode: "two_surnames", names: ["Nombre", "Apellido"] } satisfies ColumnProfile["split"];
+    const columns = [column({ name: "Nombre", split }), column({ name: "Apellido" })];
+    const [step, other] = suggestSteps({ ...issue, kind: "split", column: "Nombre" }, { row_count: 10, columns });
+    // The step removes the column, so the name `Nombre` is free. `Apellido` is not.
+    expect(step).toEqual({ op: "split", column: "Nombre", separator: "", mode: "two_surnames", parts: 2, names: ["Nombre", "Apellido 2"], remove: true });
+    expect(other).toMatchObject({ mode: "one_surname" });
+    expect(describeStep(step)).toBe("Split the names of Nombre into Nombre, Apellido 2 with two surnames");
+  });
+
+  it("makes the texts for a blank empty and corrects the spelling mistakes", () => {
+    const columns = [column({ placeholders: [{ value: "N/A", count: 2 }], typos: [{ from: "Calli", to: "Cali", count: 1 }] })];
+    const steps = (["placeholders", "typos"] as const).flatMap((kind) => suggestSteps({ ...issue, kind }, { row_count: 10, columns }));
+    expect(steps.map((s) => describeStep(s))).toEqual(['Make "N/A" blank in day', 'Change "Calli" to "Cali" in day']);
   });
 });

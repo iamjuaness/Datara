@@ -38,6 +38,7 @@ polars = { version = "0.55", default-features = false, features = ["abs", "conca
 tempfile = "3"
 thiserror = "2"
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform"] }
+mimalloc = "3.7.3"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 tauri = "~2.13.1"

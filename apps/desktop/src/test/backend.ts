@@ -188,8 +188,23 @@ export const model = {
   steps: [],
   result: {
     metrics: [{ name: "R² on the test rows", value: 0.91234 }],
-    table: { columns: ["Feature", "Importance", "Standard deviation"], rows: [["producto", "0.5", "0.01"]] },
-    conclusion: "The importance is the loss of the score.",
+    table: { columns: ["Column", "Importance", "Effect on the prediction"], rows: [["producto", "0.5", "Highest with `pan`, lowest with `leche`"]] },
+    conclusion: "The prediction of `precio` differs by 2 on average. You can use the model.",
+    report: {
+      algorithm: "linear",
+      level: "good",
+      score_name: "R²",
+      candidates: [
+        { algorithm: "baseline", score: -0.01, spread: 0.01, seconds: 0.02, chosen: false },
+        { algorithm: "linear", score: 0.91, spread: 0.02, seconds: 0.1, chosen: true },
+        { algorithm: "random_forest", score: 0.92, spread: 0.02, seconds: 1.4, chosen: false },
+      ],
+      notes: ["The model does not use `id`, because it is the number of the row."],
+      confusion: null,
+      positive: null,
+      points: [[10, 11]],
+      inputs: [{ name: "producto", kind: "category", value: "pan", options: ["pan", "leche"] }],
+    },
   },
   created_at: "2026-12-20T10:00:00Z",
 };
@@ -355,6 +370,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return { answer: "North sells most.", sql: 'SELECT "producto", SUM("precio") AS total FROM data GROUP BY 1' };
       case "model_list":
         return models;
+      case "model_predict_one":
+        return { metrics: [{ name: "Usual error", value: 2 }], table: null, conclusion: "12.5" };
       case "model_delete":
         models = [];
         return null;

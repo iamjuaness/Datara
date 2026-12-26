@@ -1,5 +1,6 @@
 //! Statistics tests and their saved results (spec 11.14). The Python Worker computes them.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
 
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dataset::transform::{self, Step};
 use crate::error::{DomainError, ErrorCode};
+use crate::model::ModelReport;
 
 /// The maximum number of features of a regression.
 pub const MAX_FEATURES: usize = 10;
@@ -173,8 +175,11 @@ pub struct StatResult {
     pub metrics: Vec<Metric>,
     #[serde(default)]
     pub table: Option<StatTable>,
-    /// One sentence that explains the p-value at the level 0.05.
+    /// The meaning of the result for a person.
     pub conclusion: String,
+    /// The details of a trained model. A test has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<ModelReport>,
 }
 
 /// A saved analysis: a test on a dataset version, with its recipe and its result.
@@ -231,7 +236,15 @@ pub trait StatisticsEngine: Send + Sync {
         model: &Path,
     ) -> impl Future<Output = Result<StatResult, DomainError>> + Send;
 
-    /// Writes `data` with a new `prediction` column to `output`.
+    /// Uses a model with one row. A feature without a value is blank. The conclusion is the
+    /// prediction.
+    fn predict_one(
+        &self,
+        model: &Path,
+        values: &BTreeMap<String, String>,
+    ) -> impl Future<Output = Result<StatResult, DomainError>> + Send;
+
+    /// Writes `data` with the new columns of the model to `output`.
     fn predict(
         &self,
         data: &Path,
