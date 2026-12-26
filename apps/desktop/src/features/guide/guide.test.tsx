@@ -46,6 +46,8 @@ describe("the recommended corrections", () => {
           { ...issue, kind: "variants", column: "city" },
           { ...issue, kind: "whitespace", column: "city" },
           { ...issue, kind: "nulls", column: "empty", count: 10 },
+          // The day is not a date yet, so the advice for its blanks waits for the next profile.
+          { ...issue, kind: "nulls", column: "day" },
         ],
       }),
     );

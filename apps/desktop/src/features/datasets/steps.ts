@@ -167,7 +167,7 @@ export function describe(step: Step, names?: Map<string, string>): string {
     case "select":
       return `Keep the columns ${step.columns.join(", ")}`;
     case "drop":
-      return `Remove the columns ${step.columns.join(", ")}`;
+      return `Remove the ${step.columns.length === 1 ? "column" : "columns"} ${step.columns.join(", ")}`;
     case "rename":
       return `Rename ${step.from} to ${step.to}`;
     case "cast":

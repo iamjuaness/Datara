@@ -329,7 +329,25 @@ fn one_mistake(a: &[Vec<char>], b: &[Vec<char>]) -> bool {
     let shortest = a.len().min(b.len());
     let letters = a.iter().chain(b).all(|c| c.is_alphabetic());
     let most = if shortest >= 9 { 2 } else { 1 };
-    letters && shortest >= 5 && a.len().abs_diff(b.len()) <= most && distance(a, b) <= most
+    letters
+        && shortest >= 5
+        && a.len().abs_diff(b.len()) <= most
+        // A person who writes fast forgets the accents too, so they are not one more mistake.
+        && distance(&without_accents(a), &without_accents(b)) <= most
+}
+
+fn without_accents(word: &[char]) -> Vec<char> {
+    word.iter()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => *other,
+        })
+        .collect()
 }
 
 /// The number of letters to add, remove, change or swap to make `b` from `a`.
@@ -723,6 +741,8 @@ mod tests {
             ("Bogtoá", 2),
             ("Medellín", 300),
             ("Medelín", 20),
+            ("Medelin", 8),
+            ("Bogota", 5),
             ("Type 1", 400),
             ("Type 2", 3),
             ("Iran", 100),
@@ -736,7 +756,15 @@ mod tests {
             .iter()
             .map(|t| (t.from.as_str(), t.to.as_str()))
             .collect();
-        assert_eq!(pairs, [("Medelín", "Medellín"), ("Bogtoá", "Bogotá")]);
+        assert_eq!(
+            pairs,
+            [
+                ("Medelín", "Medellín"),
+                ("Medelin", "Medellín"),
+                ("Bogota", "Bogotá"),
+                ("Bogtoá", "Bogotá")
+            ]
+        );
         // The two texts are frequent, so they are two categories.
         assert!(typos(&texts(&[("Marina", 50), ("Marino", 40)])).is_empty());
     }

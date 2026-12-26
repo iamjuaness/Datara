@@ -29,7 +29,10 @@ const ORDER: QualityIssue["kind"][] = [
 
 /** The corrections of a table with their reasons, in the order in which the steps must run (spec 11.21). */
 export function corrections(profile: Profile): Correction[] {
+  const changes = new Set(profile.issues.filter((i) => i.kind === "text_number" || i.kind === "text_date").map((i) => i.column));
   return profile.issues
+    // The best value for a blank depends on the type, so the type changes first. The next profile has the blanks.
+    .filter((issue) => issue.kind !== "nulls" || issue.count === profile.row_count || !changes.has(issue.column))
     .map((issue) => ({ issue, steps: suggestSteps(issue, profile), ...advice(issue, profile) }))
     .filter((c) => c.steps.length > 0)
     .sort((a, b) => ORDER.indexOf(a.issue.kind) - ORDER.indexOf(b.issue.kind));

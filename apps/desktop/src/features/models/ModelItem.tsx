@@ -25,13 +25,6 @@ const APPLY: Record<ModelSpec["task"], { label: string; title: string }> = {
   anomalies: { label: "Mark the unusual rows", title: "Adds the columns unusual and unusual_score, and saves a new version" },
 };
 
-const WHAT: Record<ModelSpec["task"], string> = {
-  regression: "Predicts",
-  classification: "Predicts",
-  segments: "Segments",
-  anomalies: "Unusual rows",
-};
-
 /** A trained model: its quality, the reasons, the comparison and a form to use it with one row. */
 export function ModelItem({ model, open, onPredict, onDelete, onFinding }: { model: Model; open: boolean; onPredict: () => void; onDelete: () => void; onFinding: () => void }) {
   const { result, spec } = model;
@@ -44,7 +37,8 @@ export function ModelItem({ model, open, onPredict, onDelete, onFinding }: { mod
         <h3 className="min-w-48 flex-1 font-medium">
           {model.name}{" "}
           <span className="font-normal text-text-muted">
-            ({[hasTarget(spec.task) ? `${WHAT[spec.task]} ${spec.target}` : WHAT[spec.task], algorithm && ALGORITHMS[algorithm]].filter(Boolean).join(", ")})
+            {hasTarget(spec.task) && !model.name.includes(spec.target) && `Predicts ${spec.target}. `}
+            {algorithm && ALGORITHMS[algorithm]}
           </span>
         </h3>
         <Button variant="secondary" size="sm" title={APPLY[spec.task].title} onClick={onPredict}>
@@ -117,7 +111,7 @@ const HEAD = "px-2 py-1 text-left font-medium";
 function Bar({ value, most, text }: { value: number; most: number; text: string }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="w-14 shrink-0 text-right font-mono">{text}</span>
+      <span className="w-20 shrink-0 text-right font-mono">{text}</span>
       <span aria-hidden className="h-2.5 w-24 shrink-0">
         <span className="block h-full rounded-r-sm bg-accent" style={{ width: `${most > 0 ? Math.max(0, value / most) * 100 : 0}%` }} />
       </span>

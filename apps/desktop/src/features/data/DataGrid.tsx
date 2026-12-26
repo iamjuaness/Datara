@@ -11,9 +11,10 @@ export function TypeIcon({ type, size = 13 }: { type: string; size?: number }) {
   return <Icon size={size} aria-hidden className="shrink-0 text-text-muted" />;
 }
 
-/** Writes a long decimal number with fewer digits and without a power of 10. The title of the cell has all digits. */
+/** Writes a long decimal number with fewer digits and without a power of 10, and `39.0` as `39`. The title has all digits. */
 function shorten(cell: string, type: string): string {
-  if (!type.startsWith("Float") || !/\.\d{7}|e/.test(cell)) return cell;
+  if (!type.startsWith("Float")) return cell;
+  if (!/\.\d{7}|e/.test(cell)) return cell.replace(/\.0$/, "");
   const number = Number(cell);
   const digits = Math.abs(number) < 0.001 ? { maximumSignificantDigits: 6 } : { maximumFractionDigits: 6 };
   return number.toLocaleString("en-US", { ...digits, useGrouping: false });

@@ -19,6 +19,66 @@ const PARTICLES: [&str; 19] = [
 /// The words after a surname that belong to it, for example `King Jr.`.
 const SUFFIXES: [&str; 6] = ["jr", "sr", "ii", "iii", "iv", "phd"];
 
+/// Frequent second given names. A name that is also a frequent surname, such as `Martín`, is not here.
+const SECOND_NAMES: [&str; 56] = [
+    "alberto",
+    "alejandra",
+    "alejandro",
+    "andrea",
+    "andrés",
+    "andres",
+    "ángel",
+    "angel",
+    "antonio",
+    "beatriz",
+    "camila",
+    "carlos",
+    "carolina",
+    "cristina",
+    "daniel",
+    "daniela",
+    "david",
+    "eduardo",
+    "elena",
+    "enrique",
+    "esteban",
+    "felipe",
+    "fernanda",
+    "fernando",
+    "francisco",
+    "gabriela",
+    "guillermo",
+    "isabel",
+    "javier",
+    "jesús",
+    "jesus",
+    "jorge",
+    "josé",
+    "jose",
+    "juan",
+    "julián",
+    "julian",
+    "lucía",
+    "lucia",
+    "luis",
+    "manuel",
+    "maría",
+    "maria",
+    "mario",
+    "miguel",
+    "pablo",
+    "paola",
+    "patricia",
+    "ricardo",
+    "roberto",
+    "sebastián",
+    "sebastian",
+    "sofía",
+    "sofia",
+    "valentina",
+    "victoria",
+];
+
 /// The titles before a name.
 const TITLES: [&str; 26] = [
     "mr", "mrs", "ms", "miss", "master", "dr", "dra", "sr", "sra", "srta", "don", "doña", "prof",
@@ -124,6 +184,12 @@ fn person(text: &str, mode: SplitMode) -> (&str, &str, &str) {
     let units = units(name);
     let surnames = match (mode, units.len()) {
         (_, 0 | 1) => return (title, name, ""),
+        // `Juan Carlos García` has two given names, and `Ana López Pérez` has two surnames.
+        (SplitMode::TwoSurnames, 3)
+            if SECOND_NAMES.contains(&plain(&name[units[1]..units[2]]).as_str()) =>
+        {
+            1
+        }
         (SplitMode::TwoSurnames, 3..) => 2,
         _ => 1,
     };
@@ -490,6 +556,9 @@ mod tests {
         );
         assert_eq!(two("José Ortega y Gasset"), ["José", "Ortega y Gasset"]);
         assert_eq!(two("Shakira"), ["Shakira", "-"]);
+        assert_eq!(two("Juan Carlos García"), ["Juan Carlos", "García"]);
+        assert_eq!(two("María José de la Cruz"), ["María José", "de la Cruz"]);
+        assert_eq!(two("Ana Martín López"), ["Ana", "Martín López"]);
         assert_eq!(two(" "), ["-", "-"]);
         let one = |text| name(text, SplitMode::OneSurname);
         assert_eq!(one("Mary Ann Smith"), ["Mary Ann", "Smith"]);
