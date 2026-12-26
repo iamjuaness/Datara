@@ -43,6 +43,7 @@ The data were a made ZIP file with two CSV files.
 
 ## Limits
 
-- The test did not use the program of a release, and it did not use Claude. The protocol is the one of the specification.
+- The program of a release answered the MCP client while no window was open. The test did not use that program with a window.
+- The test did not use Claude. The protocol is the one of the specification.
 - A cell of Python has no job. If the assistant stops waiting, the cell continues, and its output is in the notebook.
 - If the project is not open in the window, a cell is only in the list of actions.
