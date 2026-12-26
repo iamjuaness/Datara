@@ -108,7 +108,7 @@ export function CellCard({
           </label>
         )}
         <span role="status" className={cn("ml-auto", run && !run.ok && !live && "text-danger-text", old && "text-warning")}>
-          {live ? (started ? "Running…" : "Starting Python. The first time, Datara downloads its packages.") : waiting ? "Waiting" : old ? "The code changed after this output" : run ? `Run ${run.number} · ${seconds(run.milliseconds)}` : ""}
+          {live ? (started ? "Running…" : "Starting Python. The first time, Datara downloads its packages.") : waiting ? "Waiting" : old ? "The code changed after this output" : run ? `${run.number ? `Run ${run.number}` : "The assistant ran this cell"} · ${seconds(run.milliseconds)}` : ""}
         </span>
         {!code && !editing && (
           <button type="button" aria-label={`Edit ${label}`} title="Edit" className={button} onClick={() => onEdit(true)}>

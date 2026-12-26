@@ -1,9 +1,11 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { save } from "@tauri-apps/plugin-dialog";
 import { BrainCircuit, ChevronDown, CloudUpload, FileDown, FolderOpen, Package, Play, Plus, RotateCcw, Square, SquareTerminal, StepForward, TableProperties, Type } from "lucide-react";
-import { Activity, useMemo, useRef, useState } from "react";
+import { Activity, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { quoted, type Insert, type Names } from "../../components/CodeEditor";
 import { Button, cn, Dialog, DialogContent, Menu, TextField } from "../../components/ui";
+import type { AssistantCell } from "../assistant/api";
 import { EmptyProject } from "../data/EmptyProject";
 import { TableTree } from "../data/TableTree";
 import { PushDialog } from "../kaggle/PushDialog";
@@ -12,15 +14,18 @@ import { useSaveReport } from "../report/api";
 import { useWorkspace } from "../workspace/context";
 import { Ribbon } from "../workspace/Ribbon";
 import { StatusBar } from "../workspace/StatusBar";
-import { saveFile, useNotebookState } from "./api";
+import { saveFile, stateKey, useNotebookState } from "./api";
 import { CellCard, KIND } from "./CellCard";
-import { cellKinds, pythonText, starter, variableName, type Cell, type CellKind, type Notebook } from "./doc";
+import { addOutput, cellKinds, pythonText, starter, variableName, type Cell, type CellKind, type Notebook, type Output } from "./doc";
 import { ExplainDialog } from "./ExplainDialog";
 import { PackagesDialog } from "./PackagesDialog";
 import { TemplateDialog } from "./TemplateDialog";
 import { useRunner, type Runner } from "./useRunner";
 
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
+
+/** The notebook with the cells of the assistant. */
+const ASSISTANT = "Assistant";
 
 const FILES = {
   ipynb: { name: "Jupyter notebook", label: "Jupyter notebook (.ipynb)" },
@@ -32,13 +37,39 @@ const FILES = {
  * Python and SQL cells on the tables of the project (stage 17). A cell can run for minutes, so the view
  * continues its work while the user is in another view.
  */
-export function NotebookView({ visible }: { visible: boolean }) {
-  const { tables, tableId, notebook } = useWorkspace();
+export function NotebookView({ visible, added, onAdded }: { visible: boolean; added: AssistantCell[]; onAdded: () => void }) {
+  const { project, tables, tableId, notebook } = useWorkspace();
+  const client = useQueryClient();
   // A project without notebooks shows this one. The first change saves it.
   const [first] = useState<Notebook>(() => ({ id: newId(), name: "Notebook 1", cells: starter(tables.find((t) => t.id === tableId)?.name, newId) }));
   const saved = notebook.doc.notebooks;
   const notebooks = useMemo(() => (saved.length ? saved : [first]), [saved, first]);
   const runner = useRunner(useMemo(() => notebooks.flatMap((n) => n.cells), [notebooks]));
+  const { change } = notebook;
+  const { record, runs } = runner;
+  // The cells of the assistant go to a notebook of their own, so they do not change the work of the user.
+  useEffect(() => {
+    if (added.length === 0 || !runs) return;
+    const cells = added.map((a): Cell => ({ id: a.id, kind: "python", source: a.source, variable: "result" }));
+    change((doc) => {
+      const all = doc.notebooks.length ? doc.notebooks : [first];
+      // React can run an effect two times.
+      if (all.some((n) => n.cells.some((c) => c.id === cells[0].id))) return doc;
+      return all.some((n) => n.name === ASSISTANT)
+        ? { ...doc, notebooks: all.map((n) => (n.name === ASSISTANT ? { ...n, cells: [...n.cells, ...cells] } : n)) }
+        : { ...doc, notebooks: [...all, { id: newId(), name: ASSISTANT, cells }] };
+    });
+    record(
+      Object.fromEntries(
+        added.map((a) => [
+          a.id,
+          { ok: a.ok, number: 0, milliseconds: a.milliseconds, source: a.source, outputs: a.outputs.reduce<Output[]>(addOutput, []) },
+        ]),
+      ),
+    );
+    void client.invalidateQueries({ queryKey: stateKey(project.id) });
+    onAdded();
+  }, [added, onAdded, runs, change, record, first, client, project.id]);
   return (
     <Activity mode={visible ? "visible" : "hidden"}>
       <ErrorBoundary>

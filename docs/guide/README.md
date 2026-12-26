@@ -649,7 +649,49 @@ The rules of some data do not let you give them to other persons. Many competiti
 2. Select **Private project**. Then select **Save**.
 
 The AI tools of a private project use only a model on this computer, with Ollama. Datara refuses the other providers, also for a summary.
+An assistant with MCP gets only the names and the types of the columns.
 This option does not stop your own code in a notebook, and it does not stop an export.
+
+## Let an assistant work in Datara (optional)
+
+An assistant with MCP can use Datara for you. For example, ask Claude: "Import this file in Datara, clean it and train a model".
+You see each change in the window. MCP is the protocol that connects an assistant with an application.
+
+**Caution:** the assistant reads rows of your projects, and the company of the assistant receives them. For data that you must not give, make the project private first.
+
+### Connect the assistant
+
+1. On the start page, find **Assistant** and select **Let an assistant use Datara**.
+2. For Claude Code, copy the command and run it in a terminal.
+3. For Claude Desktop, copy the text to its file of MCP servers. Then start Claude Desktop again.
+4. Keep Datara open while the assistant works.
+
+You connect the assistant one time. Datara keeps the option after a restart.
+
+### What the assistant can do
+
+| Work | Tools |
+| ---- | ----- |
+| Projects and files | `list_projects`, `create_project`, `import_file`, `export_table` |
+| Tables | `list_tables`, `describe_table`, `read_rows`, `run_sql`, `apply_steps` |
+| Analysis | `run_test`, `train_model`, `list_models`, `predict_table` |
+| Notebook | `run_python` |
+| Long work | `get_job` |
+
+- Each change of a table is a new version. To go back, open **Version history** in the **Data** view and select **Restore**.
+- The assistant cannot delete a project, a table or a model. An export does not replace a file.
+- **What the assistant did** shows each call since you opened Datara, with its query or its code.
+- The assistant does not make reports. Make them in the **Report** view, or ask the AI of Datara.
+
+### Python code
+
+**Caution:** Python code runs with your permissions. It can read all your files, private projects too, change them, and use the internet.
+
+To permit it, select **Let it run Python code**. If you open the project, its cells go to the notebook **Assistant**.
+
+### Private projects
+
+For a private project, the assistant gets only the names and the types of the columns. It can import a file, but it gets no rows and no results.
 
 ## Connect an AI model (optional)
 

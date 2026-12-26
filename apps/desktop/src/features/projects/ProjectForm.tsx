@@ -43,7 +43,7 @@ export function ProjectForm({ initial, submitLabel, pending, error, onSubmit }: 
         <input type="checkbox" className="mt-1 accent-accent" checked={isPrivate} onChange={(e) => setPrivate(e.target.checked)} />
         <span>
           <span className="font-medium">Private project</span>
-          <span className="block text-xs text-text-muted">Its data go only to an AI model on this computer. Use it for data that you must not give to other persons.</span>
+          <span className="block text-xs text-text-muted">Its data go only to an AI model on this computer. An assistant gets only the names and the types of its columns. Use it for data that you must not give to other persons.</span>
         </span>
       </label>
       {error && (

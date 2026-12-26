@@ -324,6 +324,8 @@ mod tests {
             ))
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
+                crate::commands::assistant::assistant_get,
+                crate::commands::assistant::assistant_set,
                 projects::project_create,
                 projects::project_list,
                 projects::project_update,
@@ -405,6 +407,7 @@ mod tests {
             EventNotifier::new(app.handle().clone()),
             2,
         ));
+        app.manage(crate::assistant::Assistant::new(data.path()));
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
@@ -2312,6 +2315,288 @@ mod tests {
         let path = invoke(&app, "kaggle_download", args).unwrap();
         let text = fs::read_to_string(path.as_str().unwrap()).unwrap();
         assert!(text.contains("iris"), "{text}");
+    }
+
+    /// Calls a tool like an assistant, through the pipe. A text that is JSON becomes a value.
+    fn tool(app: &TestApp, name: &str, arguments: Value) -> Result<Value, String> {
+        let file = fs::read(app.data.path().join("app").join("assistant.json")).unwrap();
+        let settings: Value = serde_json::from_slice(&file).unwrap();
+        let result = crate::assistant::mcp::tests::request(
+            settings["pipe"].as_str().unwrap(),
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        );
+        let text = result["content"][0]["text"].as_str().unwrap();
+        if result["isError"] == true {
+            return Err(text.to_owned());
+        }
+        Ok(serde_json::from_str(text).unwrap_or_else(|_| json!(text)))
+    }
+
+    fn app_with_assistant() -> TestApp {
+        let app = app();
+        tauri::async_runtime::spawn(crate::assistant::serve(app.app.handle().clone()));
+        for _ in 0..100 {
+            // The first call can come before the pipe.
+            match tool(&app, "list_projects", json!({})) {
+                Err(message) if message.contains("not open") => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                answer => {
+                    // The option is off at the start, and the message tells how to turn it on.
+                    let message = answer.unwrap_err();
+                    assert!(message.contains("Let an assistant use Datara"), "{message}");
+                    return app;
+                }
+            }
+        }
+        panic!("the pipe did not open");
+    }
+
+    #[test]
+    fn an_assistant_imports_cleans_asks_and_exports() {
+        let app = app_with_assistant();
+        let permit = |python: bool| {
+            let args = json!({ "enabled": true, "python": python });
+            invoke(&app, "assistant_set", args).unwrap();
+        };
+        permit(false);
+        let actions = Arc::new(Mutex::new(Vec::new()));
+        let events = actions.clone();
+        app.app.listen_any("assistant:action", move |event| {
+            events.lock().unwrap().push(event.payload().to_owned());
+        });
+        let project = tool(&app, "create_project", json!({ "name": "Houses" })).unwrap();
+        let project_id = &project["id"];
+
+        let zip_path = app.data.path().join("houses.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&zip_path).unwrap());
+        for (name, text) in [
+            (
+                "houses.csv",
+                "city,price\n bogota,10\nBogota,20\nBogota,30\nCali,NA\n",
+            ),
+            ("cities.csv", "city,country\nBogota,Colombia\n"),
+        ] {
+            use std::io::Write as _;
+            let options: zip::write::SimpleFileOptions = Default::default();
+            zip.start_file(name, options).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let mut args = json!({ "project_id": project_id, "path": zip_path });
+        let found = tool(&app, "import_file", args.clone()).unwrap();
+        assert_eq!(found["parts"], json!(["houses.csv", "cities.csv"]));
+        args["parts"] = found["parts"].clone();
+        let found = tool(&app, "import_file", args).unwrap();
+        let table_id = &found["tables"][0]["table_id"];
+        assert_eq!(found["tables"][0]["name"], "houses");
+        assert_eq!(found["tables"][0]["rows"], 4);
+
+        let args = json!({ "table_id": table_id });
+        let found = tool(&app, "describe_table", args.clone()).unwrap();
+        // The text NA is a blank, like in the import dialog.
+        assert_eq!(found["columns"][1]["null_count"], 1, "{found}");
+        assert!(!found["problems"].as_array().unwrap().is_empty());
+
+        let steps = json!([
+            { "op": "unify", "column": "city" },
+            { "op": "drop_nulls", "columns": ["price"] },
+        ]);
+        let args = json!({ "table_id": table_id, "steps": steps });
+        let found = tool(&app, "apply_steps", args).unwrap();
+        assert_eq!((&found["rows"], &found["version"]), (&json!(3), &json!(2)));
+        let args = json!({ "table_id": table_id, "steps": [{ "op": "limit", "rows": 1 }], "new_table": "first" });
+        assert_eq!(tool(&app, "apply_steps", args).unwrap()["name"], "first");
+
+        let query = "SELECT h.city, c.country, SUM(h.price) AS total FROM houses h JOIN cities c ON h.city = c.city GROUP BY h.city, c.country";
+        let args = json!({ "project_id": project_id, "query": query });
+        let found = tool(&app, "run_sql", args).unwrap();
+        assert_eq!(found["rows"], json!([["Bogota", "Colombia", "60"]]));
+        let args = json!({ "table_id": table_id, "limit": 1 });
+        let found = tool(&app, "read_rows", args).unwrap();
+        assert_eq!(found["rows"].as_array().unwrap().len(), 1);
+
+        let path = app.data.path().join("clean.csv");
+        let args = json!({ "table_id": table_id, "path": path });
+        tool(&app, "export_table", args.clone()).unwrap();
+        assert!(path.exists());
+        // An assistant does not replace a file.
+        let message = tool(&app, "export_table", args).unwrap_err();
+        assert!(message.contains("exists"), "{message}");
+
+        let args = json!({ "project_id": project_id, "code": "1 + 1" });
+        let message = tool(&app, "run_python", args).unwrap_err();
+        assert!(message.contains("Let it run Python code"), "{message}");
+        let message = tool(&app, "read_rows", json!({ "table": 1 })).unwrap_err();
+        assert!(message.contains("arguments are not correct"), "{message}");
+
+        // The user sees each action, and the window gets an event for it.
+        let state = invoke(&app, "assistant_get", json!({})).unwrap();
+        assert_eq!(state["actions"][0]["text"], "Run Python code");
+        assert_eq!(state["actions"][0]["project"], "Houses");
+        assert_eq!(state["actions"][0]["detail"], "1 + 1");
+        assert!(state["actions"][0]["error"].is_string());
+        let count = state["actions"].as_array().unwrap().len();
+        assert_eq!(actions.lock().unwrap().len(), count);
+    }
+
+    #[test]
+    fn an_assistant_gets_only_the_structure_of_a_private_project() {
+        let app = app_with_assistant();
+        invoke(
+            &app,
+            "assistant_set",
+            json!({ "enabled": true, "python": true }),
+        )
+        .unwrap();
+        let input = json!({ "input": { "name": "Patients", "description": null, "private": true }});
+        let project = invoke(&app, "project_create", input).unwrap();
+        let project_id = &project["id"];
+        let path = app.data.path().join("patients.csv");
+        fs::write(&path, "name,age\nSECRETNAME,40\n").unwrap();
+        let args = json!({ "project_id": project_id, "path": path });
+        let found = tool(&app, "import_file", args).unwrap();
+        let table = found["tables"][0].clone();
+        let table_id = &table["table_id"];
+        let args = json!({ "table_id": table_id });
+        assert_eq!(tool(&app, "describe_table", args).unwrap(), table);
+        let args = json!({ "project_id": project_id });
+        assert_eq!(tool(&app, "list_tables", args).unwrap(), json!([table]));
+        assert_eq!(
+            table["columns"],
+            json!([
+                { "name": "name", "data_type": "String" },
+                { "name": "age", "data_type": "Int64" },
+            ])
+        );
+        assert_eq!(table.get("rows"), None);
+        assert!(!table.to_string().contains("SECRETNAME"));
+
+        let spec = json!({ "task": "segments", "algorithm": "auto", "features": ["age"] });
+        let output = app.data.path().join("out.csv");
+        // The user made this job, so its result is not for the assistant.
+        let args = json!({ "datasetId": table_id, "versionId": null });
+        let job = invoke(&app, "dataset_profile_run", args).unwrap();
+        finished(&app, &job);
+        for (name, args) in [
+            ("read_rows", json!({ "table_id": table_id })),
+            (
+                "run_sql",
+                json!({ "project_id": project_id, "query": "SELECT * FROM patients" }),
+            ),
+            (
+                "apply_steps",
+                json!({ "table_id": table_id, "steps": [{ "op": "promote_header" }] }),
+            ),
+            (
+                "run_test",
+                json!({ "table_id": table_id, "test": { "test": "normality", "column": "age" } }),
+            ),
+            (
+                "train_model",
+                json!({ "table_id": table_id, "name": "m", "spec": spec }),
+            ),
+            ("list_models", json!({ "project_id": project_id })),
+            (
+                "run_python",
+                json!({ "project_id": project_id, "code": "1" }),
+            ),
+            (
+                "export_table",
+                json!({ "table_id": table_id, "path": output }),
+            ),
+            ("get_job", json!({ "job_id": job["id"] })),
+        ] {
+            let message = tool(&app, name, args).unwrap_err();
+            assert!(
+                message.starts_with("This project is private"),
+                "{name}: {message}"
+            );
+        }
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn an_assistant_tests_an_idea_trains_a_model_and_runs_python() {
+        use std::fmt::Write as _;
+
+        let app = app_with_assistant();
+        if invoke(&app, "statistics_status", json!({})).unwrap()["available"] != true {
+            eprintln!("skipped: uv is not installed");
+            return;
+        }
+        invoke(
+            &app,
+            "assistant_set",
+            json!({ "enabled": true, "python": true }),
+        )
+        .unwrap();
+        let project_id = create_project(&app);
+        let path = app.data.path().join("houses.csv");
+        let mut text = String::from("size,region,price\n");
+        for i in 0..60_u32 {
+            let region = if i % 2 == 0 { "north" } else { "south" };
+            writeln!(text, "{i},{region},{}", 10 * i + 50 * (i % 2) + i % 3).unwrap();
+        }
+        fs::write(&path, text).unwrap();
+        // A slow computer can need more than one call for a job.
+        let ask = |name: &str, args: Value| {
+            let mut answer = tool(&app, name, args).unwrap();
+            while answer["status"] == "running" {
+                answer = tool(&app, "get_job", json!({ "job_id": answer["job_id"] })).unwrap();
+            }
+            answer
+        };
+        let args = json!({ "project_id": project_id, "path": path });
+        let table_id = ask("import_file", args)["tables"][0]["table_id"].clone();
+        let test = json!({ "test": "compare", "column": "price", "group": "region" });
+        let found = ask("run_test", json!({ "table_id": table_id, "test": test }));
+        assert!(found["result"]["conclusion"].is_string(), "{found}");
+
+        let spec = json!({ "task": "regression", "algorithm": "linear", "target": "price", "features": ["size", "region"] });
+        let args = json!({ "table_id": table_id, "name": "Price", "spec": spec });
+        let model = ask("train_model", args);
+        assert_eq!(model["result"]["report"]["level"], "good", "{model}");
+        assert_eq!(model["result"]["report"].get("points"), None);
+        let args = json!({ "project_id": project_id });
+        assert_eq!(ask("list_models", args)[0], model);
+        let args = json!({ "model_id": model["model_id"], "table_id": table_id });
+        let found = ask("predict_table", args);
+        assert_eq!(found["version"], 2);
+        assert_eq!(found["columns"].as_array().unwrap().len(), 4);
+
+        let cells = Arc::new(Mutex::new(Vec::new()));
+        let events = cells.clone();
+        app.app.listen_any("assistant:cell", move |event| {
+            events.lock().unwrap().push(event.payload().to_owned());
+        });
+        let code = "data = table('houses')\nsave(data.head(5), 'first five')\nprint(len(data))";
+        let run = |code: &str| {
+            tool(
+                &app,
+                "run_python",
+                json!({ "project_id": project_id, "code": code }),
+            )
+        };
+        let found = run(code).unwrap();
+        assert_eq!(
+            found, "60\nThe table first five is in the project.\n",
+            "{found}"
+        );
+        // The same name changes the table, and does not make another one.
+        run("save(data.head(3), 'first five')").unwrap();
+        let args = json!({ "project_id": project_id });
+        let tables = tool(&app, "list_tables", args).unwrap();
+        let saved = tables.as_array().unwrap().iter();
+        let rows: Vec<&Value> = saved
+            .filter(|t| t["name"] == "first five")
+            .map(|t| &t["rows"])
+            .collect();
+        assert_eq!(rows, [&json!(3)], "{tables}");
+        let message = run("data['nothing']").unwrap_err();
+        assert!(message.contains("KeyError"), "{message}");
+        assert_eq!(cells.lock().unwrap().len(), 3);
     }
 
     #[test]

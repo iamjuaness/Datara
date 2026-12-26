@@ -29,7 +29,8 @@ serde_json.workspace = true
 tauri.workspace = true
 # Keep the major.minor in step with @tauri-apps/plugin-dialog.
 tauri-plugin-dialog = "~2.9.0"
-tokio = { workspace = true, features = ["time"] }
+# `net` has the named pipe of the assistant.
+tokio = { workspace = true, features = ["io-util", "net", "time"] }
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true

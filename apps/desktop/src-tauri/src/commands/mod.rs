@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod app;
+pub mod assistant;
 pub mod connections;
 pub mod datasets;
 pub mod flow;

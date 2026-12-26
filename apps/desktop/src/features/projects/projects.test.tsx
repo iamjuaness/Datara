@@ -22,6 +22,8 @@ function mockProjects(initial: Project[] = [], chosen?: string) {
     switch (cmd) {
       case "app_get_info":
         return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1", restored: null };
+      case "assistant_get":
+        return { enabled: false, python: false, program: "", actions: [] };
       case "project_list":
         return projects;
       case "project_get": {

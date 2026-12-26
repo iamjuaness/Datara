@@ -26,6 +26,7 @@ Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-t
 - Ask a question, and get the statistics method, the size of the effect and its limits. Datara also makes forecasts, simulations and A/B tests.
 - Write Python and SQL in a notebook with all the tables of the project. Save a result as a table, and open or export Jupyter files.
 - Work in a Kaggle competition: download the data, check the submission, send it or the notebook, and see the scores.
+- Let an assistant with MCP, for example Claude, work in your projects while you see the changes.
 - Mark a project as private. Its data then go only to an AI model on your computer.
 - Make a complete machine learning notebook from a template: 14 models or more, the search of settings, the test and the explanation.
 - Let Datara recommend what to predict, compare the models and tell you if you can use the best one. It also finds segments and unusual rows.

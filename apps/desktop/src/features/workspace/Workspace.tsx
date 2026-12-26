@@ -6,6 +6,7 @@ import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Button, cn } from "../../components/ui";
 import { useDocument } from "../../lib/document";
 import { setTheme, useTheme } from "../../lib/theme";
+import { useAssistantActions, useAssistantCells, type AssistantCell } from "../assistant/api";
 import { AnalyzeView } from "../analyze/AnalyzeView";
 import { DatabaseDialog } from "../connections/DatabaseDialog";
 import { WebDialog, type WebFile } from "../connections/WebDialog";
@@ -121,7 +122,9 @@ function Loaded({
   const view = VIEWS.find((v) => v.id === viewId) ?? VIEWS[0];
   const inNotebook = view.id === "notebook";
   const [notebookUsed, setNotebookUsed] = useState(false);
-  if (inNotebook && !notebookUsed) setNotebookUsed(true);
+  /** The cells that the assistant ran and that the notebook does not have yet. */
+  const [cells, setCells] = useState<AssistantCell[]>([]);
+  if ((inNotebook || cells.length > 0) && !notebookUsed) setNotebookUsed(true);
   const client = useQueryClient();
   const jobs = useJobs(project.id).data;
   const location = useLocation();
@@ -142,6 +145,13 @@ function Loaded({
   const waiting = useRef(new Map<string, (done: boolean) => void>());
   const apply = useApplyRecipe(project.id);
   const refresh = useRefreshFlow(project.id);
+
+  useAssistantActions((action) => {
+    if (action.project_id === project.id) setNotice({ kind: "info", text: `The assistant worked in this project: ${action.text}.` });
+  });
+  useAssistantCells((cell) => {
+    if (cell.project_id === project.id) setCells((all) => [...all, cell]);
+  });
 
   // A reload of the window must not open the import again.
   useEffect(() => {
@@ -288,7 +298,9 @@ function Loaded({
             ))}
           </nav>
           <main className="flex min-w-0 flex-1 flex-col">
-            {(inNotebook || notebookUsed) && <NotebookView visible={inNotebook} />}
+            {(inNotebook || notebookUsed || cells.length > 0) && (
+              <NotebookView visible={inNotebook} added={cells} onAdded={() => setCells([])} />
+            )}
             {view.Component && (
               <ErrorBoundary key={view.id}>
                 <view.Component />
