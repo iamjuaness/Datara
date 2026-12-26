@@ -1,4 +1,4 @@
-import { CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleSlash, Database, Globe, FileSpreadsheet, LoaderCircle, RefreshCw, Table2, Upload } from "lucide-react";
+import { CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleSlash, Database, Globe, FileSpreadsheet, LoaderCircle, RefreshCw, Table2, Upload, type LucideIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "../../components/ui";
 import { EmptyProject } from "../data/EmptyProject";
@@ -29,6 +29,9 @@ function duration(run: RefreshRun): string {
 }
 
 /** The sources and the tables with their dependencies and their last refresh, and the schedule (stage 15). */
+/** The other types of source are files. */
+const SOURCES: Record<string, readonly [LucideIcon, string] | undefined> = { database: [Database, "Database"], web: [Globe, "Web"] };
+
 export function FlowView() {
   const { project, datasets, getData, getDatabase, getWeb, refreshAll, notify } = useWorkspace();
   const flow = useFlow(project.id);
@@ -112,13 +115,13 @@ export function FlowView() {
           {graph.nodes.map((node) => {
             const place = { left: node.x, top: node.y, width: NODE.width, height: NODE.height };
             if (node.source) {
-              const Icon = node.source.type === "database" ? Database : FileSpreadsheet;
+              const [Icon, kind] = SOURCES[node.source.type] ?? ([FileSpreadsheet, "File"] as const);
               return (
                 <div key={node.id} title={node.source.name} className="absolute flex items-center gap-2.5 rounded-md border border-dashed border-border bg-surface-raised px-3" style={place}>
                   <Icon size={18} aria-hidden className="shrink-0 text-text-muted" />
                   <span className="min-w-0">
                     <span className="block truncate font-medium">{node.source.name}</span>
-                    <span className="block text-[11px] text-text-muted">{node.source.type === "database" ? "Database" : "File"}</span>
+                    <span className="block text-[11px] text-text-muted">{kind}</span>
                   </span>
                 </div>
               );
