@@ -259,7 +259,6 @@ export const aiPlan = {
 
 /** Ideas of a model: a test, a query, a program, a column that does not exist and a query that does not work. */
 export const aiIdeas = {
-  summary: "Look at the price first.",
   ideas: [
     { hypothesis: "Café costs more.", reason: "It is the most expensive.", method: "compare", columns: ["PRODUCTO", "precio"], code: "" },
     { hypothesis: "One product has most of the sales.", reason: "The ranking shows it.", method: "sql", columns: [], code: 'SELECT "producto", SUM("precio") AS total FROM data GROUP BY 1;' },

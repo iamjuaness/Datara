@@ -66,7 +66,7 @@ You do not calculate. The app checks each idea with the table, the user selects 
 
 You receive the table with its columns, types, statistics and the issues that the app found, and notes with the results of earlier tests or the errors of earlier ideas. Use the names of the columns exactly as they are. Do not invent columns.
 
-Write the summary, the hypotheses and the reasons in the language of the question.
+Write the hypotheses and the reasons in the language of the question. A reason tells why the idea is useful. It never tells a result.
 
 Write three to six ideas that help to answer the question, the most useful first. Each idea is different.
 - A hypothesis is one sentence about the data that can be true or false. Example: The customers with a monthly contract leave more than the others.

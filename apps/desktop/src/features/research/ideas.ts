@@ -81,30 +81,52 @@ export function ideasOf(roles: Roles, question: string): AiIdea[] {
   ];
 }
 
+type Method = Exclude<AiIdea["method"], "sql" | "python">;
+
+/** The method that fits the types of the columns. A small model often finds the columns, but not the method. */
+function fitting(wanted: Method, [a, b]: string[], isNumber: (name: string) => boolean, isGroup: (name: string) => boolean, roles: Roles): Method {
+  if (wanted === "regression" && !isNumber(a) && roles.pairs.includes(a)) return "logistic";
+  if (wanted === "logistic" && isNumber(a) && !roles.pairs.includes(a)) return "regression";
+  const possible: Method[] = [];
+  if ((isNumber(a) && isGroup(b)) || (isNumber(b) && isGroup(a))) possible.push("compare");
+  if (isNumber(a) && isNumber(b)) possible.push("correlation");
+  if (isGroup(a) && isGroup(b)) possible.push("chi_square");
+  const free = ["compare", "correlation", "chi_square"].includes(wanted) && !possible.includes(wanted);
+  return free ? possible[0] : wanted;
+}
+
+/** Equal for two ideas with the same answer. The order of the columns does not change a relation. */
+export function sameCheck(check: Check): string {
+  if (check.kind !== "test") return JSON.stringify(check);
+  const { test, columns } = check;
+  const target = test.test === "correlation" || test.test === "chi_square" ? [] : columns.slice(0, 1);
+  return JSON.stringify([test.test, target, [...columns.slice(target.length)].sort()]);
+}
+
 /** What checks an idea, or a text with the error. */
-export function toCheck({ method, columns, code }: AiIdea, table: Table, roles: Roles): Check | string {
-  if (method === "sql" || method === "python") {
+export function toCheck({ method: wanted, columns, code }: AiIdea, table: Table, roles: Roles): Check | string {
+  if (wanted === "sql" || wanted === "python") {
     if (!code.trim()) return "The idea has no code.";
-    return method === "sql" ? { kind: "sql", query: code.trim().replace(/;$/, "") } : { kind: "python", code: code.trim() };
+    return wanted === "sql" ? { kind: "sql", query: code.trim().replace(/;$/, "") } : { kind: "python", code: code.trim() };
   }
   const found = columns.map((name) => findColumn([table], table, name));
   const missing = columns.filter((_, i) => !found[i]);
   if (missing.length > 0) return `The table ${table.name} has no column ${missing.join(", ")}.`;
   const types = new Map(found.flatMap((f) => (f ? [[f.field.column, f.type] as const] : [])));
   const names = [...types.keys()];
-  const many = method === "regression" || method === "logistic";
+  const many = wanted === "regression" || wanted === "logistic";
   if (many && (names.length < 2 || names.length > MAX_FEATURES + 1)) return `The method needs one column to explain and 1 to ${MAX_FEATURES} columns that explain it.`;
   if (!many && names.length !== 2) return "The method needs two different columns.";
   const isNumber = (name: string) => isNumberType(types.get(name) ?? "");
-  // A small model can write the group first.
-  if (method === "compare" && !isNumber(names[0]) && isNumber(names[1])) names.reverse();
+  const isGroup = (name: string) => !isNumber(name) || roles.groups.includes(name);
+  const method = fitting(wanted, names, isNumber, isGroup, roles);
+  // The number goes before the group.
+  if (method === "compare" && !(isNumber(names[0]) && isGroup(names[1]))) names.reverse();
   const [a, b] = names;
-  const text = { compare: [a], regression: [a], paired: names, correlation: names, chi_square: [], logistic: [], ab_test: [] }[method].find((name) => !isNumber(name));
+  const text = { regression: [a], paired: names, compare: [], correlation: [], chi_square: [], logistic: [], ab_test: [] }[method].find((name) => !isNumber(name));
   if (text) return `${text} is not a number column.`;
-  // Without the facts of the columns there are no groups. Then the test tells the error.
-  const group = { compare: [b], chi_square: names, ab_test: [a], logistic: [a], paired: [], correlation: [], regression: [] }[method].find((name) => roles.groups.length > 0 && isNumber(name) && !roles.groups.includes(name));
-  if (group) return `${group} has too many different numbers for a group.`;
-  if (method === "logistic" && roles.groups.length > 0 && !roles.pairs.includes(a)) return `${a} does not have two values.`;
+  if (method === "ab_test" && !isGroup(a)) return `${a} has too many different numbers for a group.`;
+  if (method === "logistic" && !roles.pairs.includes(a)) return `${a} does not have two values.`;
   const test = (): StatTest => {
     switch (method) {
       case "compare":

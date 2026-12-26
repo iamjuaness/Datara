@@ -250,8 +250,6 @@ pub struct AiFinding {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct AiResearch {
-    /// How the ideas answer the question, in one or two short sentences.
-    pub summary: String,
     /// Three to six ideas, the most useful first.
     pub ideas: Vec<AiIdea>,
 }

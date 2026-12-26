@@ -2125,10 +2125,11 @@ mod tests {
             json!({ "datasetId": dataset["id"], "notes": "No tests.", "provider": "openrouter", "model": "m", "goal": "Sales?" }),
         )
         .unwrap();
-        let context: Value = serde_json::from_str(ideas["summary"].as_str().unwrap()).unwrap();
+        let sent = ideas["ideas"][0]["hypothesis"].as_str().unwrap();
+        let context: Value = serde_json::from_str(sent).unwrap();
         assert_eq!(context["notes"], "No tests.");
         assert_eq!(context["table"]["columns"][1]["statistics"]["mean"], 15.0);
-        assert!(!ideas["summary"].as_str().unwrap().contains("Private"));
+        assert!(!sent.contains("Private"));
         let conclude = |results: &str| {
             invoke(
                 &app,

@@ -177,8 +177,8 @@ pub mod fakes {
     use std::sync::Mutex;
 
     use datara_domain::ai::{
-        AiAnalyst, AiAnswer, AiConclusions, AiFinding, AiModel, AiPlan, AiResearch, Provider,
-        SecretStore,
+        AiAnalyst, AiAnswer, AiConclusions, AiFinding, AiIdea, AiModel, AiPlan, AiResearch,
+        IdeaMethod, Provider, SecretStore,
     };
     use datara_domain::error::DomainError;
 
@@ -252,8 +252,13 @@ pub mod fakes {
             _question: &str,
         ) -> Result<AiResearch, DomainError> {
             Ok(AiResearch {
-                summary: context.to_owned(),
-                ideas: vec![],
+                ideas: vec![AiIdea {
+                    hypothesis: context.to_owned(),
+                    reason: String::new(),
+                    method: IdeaMethod::Sql,
+                    columns: vec![],
+                    code: "SELECT 1".to_owned(),
+                }],
             })
         }
 

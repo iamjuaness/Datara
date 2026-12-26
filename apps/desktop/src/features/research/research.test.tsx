@@ -9,7 +9,7 @@ import { rolesOf, type Roles } from "../analyze/roles";
 import type { Table } from "../model/doc";
 import type { TableFacts } from "../report/quickReport";
 import type { Analysis } from "../statistics/api";
-import { evidenceOf, ideasOf, mentioned, researchText, toCheck, verdictOf, type Idea } from "./ideas";
+import { evidenceOf, ideasOf, mentioned, researchText, sameCheck, toCheck, verdictOf, type Check, type Idea } from "./ideas";
 
 // jsdom has no canvas.
 vi.mock("../report/EChart", () => ({ EChart: ({ label }: { label: string }) => <p>Chart of {label}</p>, chartImage: () => null }));
@@ -59,12 +59,25 @@ describe("the check of an idea", () => {
     expect(check("sql", [], " SELECT 1; ")).toEqual({ kind: "sql", query: "SELECT 1" });
   });
 
+  it("selects the method that fits the types of the columns", () => {
+    const test = (method: AiIdea["method"], columns: string[]) => check(method, columns) as Extract<Check, { kind: "test" }>;
+    expect(test("compare", ["Sex", "Survived"]).test).toMatchObject({ test: "compare", column: "Survived", group: "Sex" });
+    expect(test("correlation", ["Age", "Sex"]).test).toMatchObject({ test: "compare", column: "Age", group: "Sex" });
+    expect(test("chi_square", ["Sex", "Age"]).test).toMatchObject({ test: "compare", column: "Age", group: "Sex" });
+    expect(test("compare", ["Age", "TicketPrice"]).test).toMatchObject({ test: "correlation" });
+    expect(test("logistic", ["TicketPrice", "Age"]).test).toMatchObject({ test: "regression", target: "TicketPrice" });
+    expect(test("regression", ["Sex", "Age"]).test).toMatchObject({ test: "logistic", target: "Sex" });
+    // A method that fits stays.
+    expect(test("correlation", ["Survived", "Age"]).test).toMatchObject({ test: "correlation" });
+    expect(sameCheck(test("chi_square", ["Sex", "Pclass"]))).toBe(sameCheck(test("chi_square", ["Pclass", "Sex"])));
+    expect(sameCheck(test("regression", ["Age", "TicketPrice"]))).not.toBe(sameCheck(test("regression", ["TicketPrice", "Age"])));
+  });
+
   it("tells why an idea does not work", () => {
     expect(check("compare", ["Age", "City"])).toBe("The table people has no column City.");
-    expect(check("correlation", ["Age", "Sex"])).toBe("Sex is not a number column.");
+    expect(check("paired", ["Age", "Sex"])).toBe("Sex is not a number column.");
     expect(check("correlation", ["Age", "age"])).toBe("The method needs two different columns.");
-    expect(check("compare", ["Age", "TicketPrice"])).toBe("TicketPrice has too many different numbers for a group.");
-    expect(check("logistic", ["Pclass", "Age"])).toBe("Pclass does not have two values.");
+    expect(check("ab_test", ["Age", "Survived"])).toBe("Age has too many different numbers for a group.");
     expect(check("regression", ["Age"])).toBe("The method needs one column to explain and 1 to 10 columns that explain it.");
     expect(check("python", [], " ")).toBe("The idea has no code.");
   });
@@ -134,6 +147,7 @@ describe("the Research tool", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Write the conclusions with AI" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Write the conclusions with AI" }));
     expect(await screen.findByRole("region", { name: "Conclusions left out" })).toHaveTextContent("80%");
+    expect(screen.getByRole("region", { name: "Next steps" })).toHaveTextContent("Compare the products each month.");
     fireEvent.click(screen.getByRole("button", { name: "Add all to the report" }));
     await waitFor(() => expect(JSON.stringify(calls.filter((c) => c.cmd === "document_save").map((c) => c.args))).toContain("Research: Which product costs more?"));
 

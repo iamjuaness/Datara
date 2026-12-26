@@ -118,7 +118,7 @@ const ideaSchema = z.object({
   columns: z.array(z.string()),
   code: z.string(),
 });
-const researchSchema = z.object({ summary: z.string(), ideas: z.array(ideaSchema) });
+const researchSchema = z.object({ ideas: z.array(ideaSchema) });
 /** A hypothesis and the way to check it. Datara checks its columns and its code before it shows it. */
 export type AiIdea = z.infer<typeof ideaSchema>;
 

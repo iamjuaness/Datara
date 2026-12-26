@@ -10,12 +10,10 @@ import type { Table } from "../model/doc";
 import { newId } from "../report/doc";
 import { fetchRows } from "../report/engine";
 import type { StatTest } from "../statistics/api";
-import { evidenceOf, toCheck, type Answered, type BadIdea, type Idea } from "./ideas";
+import { evidenceOf, sameCheck, toCheck, type Answered, type BadIdea, type Idea } from "./ideas";
 
 /** The research of one table. The workspace keeps it while the project is open, and the tests stay in the list of Statistics. */
 export type Research = Work & {
-  /** What the model says about its ideas. */
-  summary: string;
   ideas: Idea[];
   bad: BadIdea[];
   /** The ideas that the user does not want to run. */
@@ -25,7 +23,7 @@ export type Research = Work & {
   conclusions: { conclusions: Conclusion[]; nextSteps: string[] } | null;
 };
 
-export const newResearch = (): Research => ({ phase: null, error: null, run: null, summary: "", ideas: [], bad: [], skipped: [], done: {}, conclusions: null });
+export const newResearch = (): Research => ({ phase: null, error: null, run: null, ideas: [], bad: [], skipped: [], done: {}, conclusions: null });
 
 const MAX_HYPOTHESIS = 1000;
 /** Tells a model what the results are, because its instructions are about charts. */
@@ -35,14 +33,14 @@ export const INTRO = "These results are statistical tests, not charts. Each titl
 export async function checkIdeas(client: QueryClient, list: AiIdea[], byModel: boolean, table: Table, roles: Roles, known: Idea[]): Promise<{ ideas: Idea[]; bad: BadIdea[] }> {
   const ideas: Idea[] = [];
   const bad: BadIdea[] = [];
-  const keys = new Set(known.map((i) => JSON.stringify(i.check)));
+  const keys = new Set(known.map((i) => sameCheck(i.check)));
   for (const idea of list) {
     const check = toCheck(idea, table, roles);
     if (typeof check === "string") {
       bad.push({ idea, problem: check });
       continue;
     }
-    const key = JSON.stringify(check);
+    const key = sameCheck(check);
     if (keys.has(key)) continue;
     keys.add(key);
     try {
@@ -56,7 +54,7 @@ export async function checkIdeas(client: QueryClient, list: AiIdea[], byModel: b
 }
 
 /** Asks a model for ideas. It gets the results of the tests and the errors of its earlier ideas. */
-export async function askIdeas(client: QueryClient, ask: Ask, table: Table, answered: Answered[], bad: BadIdea[]): Promise<{ summary: string; ideas: AiIdea[] }> {
+export async function askIdeas(client: QueryClient, ask: Ask, table: Table, answered: Answered[], bad: BadIdea[]): Promise<AiIdea[]> {
   // Only the profile finds personal data in the values.
   await completeProfile(client, table.id);
   const evidence = evidenceOf(answered, await personalColumns(client, [table]), table.id);
@@ -64,7 +62,7 @@ export async function askIdeas(client: QueryClient, ask: Ask, table: Table, answ
     evidence.length > 0 ? `Results of the earlier tests.\n${INTRO}${resultsText(evidence)}` : "",
     bad.length > 0 ? `Earlier ideas with errors:\n${bad.map((b) => `${JSON.stringify(b.idea)}\nError: ${b.problem}`).join("\n")}` : "",
   ];
-  return requestIdeas({ ...ask, datasetId: table.id, notes: notes.filter(Boolean).join("\n\n") });
+  return (await requestIdeas({ ...ask, datasetId: table.id, notes: notes.filter(Boolean).join("\n\n") })).ideas;
 }
 
 /** Runs the test of an idea in a job and returns the id of the analysis. The analysis keeps the hypothesis. */

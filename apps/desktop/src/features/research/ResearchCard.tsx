@@ -59,11 +59,11 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
 
   const askModel = () =>
     void doWork(set, "The model looks for ideas. A model on this computer can need some minutes…", async (change) => {
-      const reply = await askIdeas(client, ask, table, answered, bad);
+      const proposed = await askIdeas(client, ask, table, answered, bad);
       change({ phase: "Datara checks the ideas with the table…" });
-      const next = await checkIdeas(client, reply.ideas, true, table, roles, ideas);
+      const next = await checkIdeas(client, proposed, true, table, roles, ideas);
       if (next.ideas.length + next.bad.length === 0) throw new Error("The model has no new ideas.");
-      return { summary: reply.summary, ideas: [...ideas, ...next.ideas], bad: next.bad };
+      return { ideas: [...ideas, ...next.ideas], bad: next.bad };
     });
 
   const run = (some: Idea[]) =>
@@ -167,7 +167,7 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
       </Card>
 
       {(waiting.length > 0 || bad.length > 0) && (
-        <Card title="Ideas" description={research.summary || "Remove the check mark of an idea that does not help. Each test keeps its hypothesis before the result."}>
+        <Card title="Ideas" description="Remove the check mark of an idea that does not help. Each test keeps its hypothesis before the result.">
           {status?.available === false && <p role="status" className="mb-3 text-text-muted">{status.message}</p>}
           <ul aria-label="Ideas" className="divide-y divide-border">
             {waiting.map((idea) => (
@@ -238,7 +238,8 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
                     <p className="font-medium">{idea.hypothesis}</p>
                     {idea.check.kind === "sql" && <QueryAnswer datasetId={table.id} versionId={null} steps={[]} sql={idea.check.query} title={idea.hypothesis} answer="" onOpenSql={onOpenSql} onFinding={onFinding} />}
                     {done[idea.id].error && <ErrorText message={`Datara could not test it. ${done[idea.id].error}`} />}
-                    {(done[idea.id].error || idea.check.kind === "sql") && (
+                    {/* The user can delete the analysis in Statistics. */}
+                    {(done[idea.id].error || idea.check.kind === "sql" || (list && !answer)) && phase === null && (
                       <div>
                         <Button size="sm" variant="ghost" onClick={() => reset(idea.id)}>
                           Put it back in the ideas
@@ -281,6 +282,16 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
                     </p>
                   )}
                 />
+              )}
+              {conclusions && conclusions.nextSteps.length > 0 && (
+                <section aria-label="Next steps">
+                  <h3 className="font-medium">Next steps</h3>
+                  <ul className="list-disc pl-5">
+                    {conclusions.nextSteps.map((step) => (
+                      <li key={step}>{step}</li>
+                    ))}
+                  </ul>
+                </section>
               )}
               <div className="flex flex-wrap items-center gap-3">
                 <Button disabled={phase !== null} onClick={addToReport}>
