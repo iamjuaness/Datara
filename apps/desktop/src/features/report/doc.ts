@@ -21,6 +21,8 @@ export const CALCS = {
   running: "Running total",
   change: "Change from the previous",
   growth: "Percent change from the previous",
+  yearChange: "Change from the year before",
+  yearGrowth: "Percent change from the year before",
   rank: "Rank",
 } as const;
 
@@ -67,6 +69,7 @@ export const VISUAL_KINDS = [
   "histogram",
   "boxplot",
   "heatmap",
+  "map",
   "gauge",
   "card",
   "kpi",
@@ -92,6 +95,9 @@ export const WELLS = {
   rows: "Rows",
   columns: "Columns",
   field: "Field",
+  location: "Country",
+  lat: "Latitude",
+  lon: "Longitude",
 } as const;
 export type Well = keyof typeof WELLS;
 
@@ -117,12 +123,22 @@ export const optionsSchema = z.object({
   fontSize: z.number().optional(),
   align: z.enum(["left", "center", "right"]).optional(),
   totals: z.boolean().optional(),
+  /** The totals of each group of a matrix, which the user can close. */
+  subtotals: z.boolean().optional(),
   /** Bars behind the numbers of a table. */
   bars: z.boolean().optional(),
   slicer: z.enum(["list", "dropdown", "range"]).optional(),
   single: z.boolean().optional(),
+  /** The period that a KPI or a chart compares with. */
+  compare: z.enum(["previous", "year"]).optional(),
+  /** A limit for the value. Datara warns when the value is on the wrong side. */
+  alert: z.object({ when: z.enum(["above", "below"]), value: z.number() }).optional(),
 });
 export type Options = z.infer<typeof optionsSchema>;
+
+/** One open level of a hierarchy. Without a value, the level shows the groups of all the marks. */
+const levelSchema = z.object({ field: fieldSchema, value: z.union([z.string(), z.number(), z.boolean(), z.null()]).optional() });
+export type Level = z.infer<typeof levelSchema>;
 
 export const visualSchema = z.object({
   id: z.string(),
@@ -139,6 +155,8 @@ export const visualSchema = z.object({
   text: z.string().default(""),
   /** The selection of a slicer. */
   selection: filterSchema.nullable().default(null),
+  /** The levels of the axis that the user opened, the first field first. */
+  drill: z.array(levelSchema).optional(),
 });
 export type Visual = z.infer<typeof visualSchema>;
 

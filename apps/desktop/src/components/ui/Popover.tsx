@@ -2,6 +2,9 @@ import * as PopoverPrimitive from "@radix-ui/react-popover";
 import type { ReactNode } from "react";
 import { cn } from "./cn";
 
+/** Closes the panel after a click on its child. */
+export const PopoverClose = PopoverPrimitive.Close;
+
 /** A small panel that opens from a button. */
 export function Popover({
   trigger,

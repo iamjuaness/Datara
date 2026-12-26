@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { cn } from "../../components/ui";
-import type { Filter, Page, ReportDoc, Visual } from "./doc";
+import type { Filter, Level, Page, ReportDoc, Visual } from "./doc";
 import { updateVisuals } from "./edit";
 import { crossOf, filtersOf, type Cross } from "./filters";
 import { moved, resized } from "./geometry";
@@ -109,6 +109,11 @@ export function Canvas({
   });
   const pick = useStable((visual: Visual, cells: Cell[]) => onCross(crossOf(cross, visual, cells)));
   const change = useStable((id: string, update: (visual: Visual) => Visual, key?: string) => onChange((doc) => updateVisuals(doc, page.id, [id], update), key));
+  const drill = useStable((id: string, levels: Level[]) => {
+    // The mark is in a level that the visual does not show now.
+    if (cross?.visual === id) onCross(null);
+    onChange((doc) => updateVisuals(doc, page.id, [id], (v) => ({ ...v, drill: levels })), `levels ${id}`);
+  });
   const actions = useStable(actionsFor);
   const filters = useMemo(() => new Map(page.visuals.map((v) => [v.id, filtersOf(report, page, v, cross)])), [report, page, cross]);
 
@@ -152,6 +157,7 @@ export function Canvas({
                   begin={begin}
                   pick={pick}
                   change={change}
+                  drill={drill}
                   actions={actions}
                 />
               </div>
@@ -181,6 +187,7 @@ const Item = memo(function Item({
   begin,
   pick,
   change,
+  drill,
   actions,
 }: {
   visual: Visual;
@@ -192,6 +199,7 @@ const Item = memo(function Item({
   begin: (event: PointerEvent, id: string, handle: Handle | null) => void;
   pick: (visual: Visual, cells: Cell[]) => void;
   change: (id: string, update: (visual: Visual) => Visual, key?: string) => void;
+  drill: (id: string, levels: Level[]) => void;
   actions: (visual: Visual) => FrameActions;
 }) {
   const move = readOnly ? undefined : (event: PointerEvent) => begin(event, visual.id, null);
@@ -211,6 +219,7 @@ const Item = memo(function Item({
         selected={marked}
         asTable={asTable}
         onPick={(cells) => pick(visual, cells)}
+        onDrill={(levels) => drill(visual.id, levels)}
         // A text box is not for the reader of a presentation, but a slicer is.
         onChange={readOnly && visual.kind !== "slicer" ? undefined : (update, key) => change(visual.id, update, key)}
       />

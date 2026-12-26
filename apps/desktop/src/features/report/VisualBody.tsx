@@ -1,16 +1,20 @@
-import { ArrowDown, ArrowUp, CircleAlert, CircleCheck } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 import { cn, Popover } from "../../components/ui";
 import { useTheme } from "../../lib/theme";
 import { ValuePicker } from "../data/ValuePicker";
 import type { Format } from "../model/doc";
 import { useWorkspace } from "../workspace/context";
+import { alertText, isActive } from "./alerts";
 import { histogramOption, intervals, makeChart, roundUp } from "./chartOption";
-import { newId, type Field, type Filter, type Visual } from "./doc";
+import { before, periodAt, periodBefore, shiftOf, showsYear, usePrior } from "./compare";
+import { newId, type Field, type Filter, type Level, type Visual } from "./doc";
 import { EChart } from "./EChart";
 import { useAnswer, type AnswerState } from "./engine";
-import { fieldFormat, fieldLabel, fieldType, isGroup, questionOf, VISUAL_NAMES } from "./fields";
+import { fieldFormat, fieldLabel, fieldType, isGroup, openLevels, questionOf, VISUAL_NAMES } from "./fields";
 import { formatCell, formatGroup, formatNumber } from "./format";
+import { Levels } from "./Levels";
+import { MapVisual } from "./MapVisual";
 import { narrative } from "./narrative";
 import { COLORS } from "./palette";
 import { isDateType, isNumberType, type Cell } from "./query";
@@ -24,6 +28,8 @@ export type BodyProps = {
   selected?: Cell[] | null;
   onPick?: (groups: Cell[]) => void;
   onChange?: (update: (visual: Visual) => Visual, key?: string) => void;
+  /** Opens and closes the levels of a hierarchy. A printed report does not have it, so it shows no buttons. */
+  onDrill?: (levels: Level[]) => void;
   /** `true` shows the numbers of a chart as a table. */
   asTable?: boolean;
 };
@@ -49,13 +55,21 @@ export function VisualBody(props: BodyProps) {
       return <Histogram {...props} />;
     case "insights":
       return <Insights {...props} />;
-    default:
-      return props.asTable ? <TableVisual {...props} /> : <ChartVisual {...props} />;
+    default: {
+      const chart = props.asTable ? <TableVisual {...props} /> : props.visual.kind === "map" ? <MapVisual {...props} /> : <ChartVisual {...props} />;
+      if ((props.visual.wells.axis?.length ?? 0) < 2) return chart;
+      return (
+        <div className="flex h-full min-h-0 flex-col">
+          <Levels visual={props.visual} filters={props.filters} onDrill={props.onDrill} />
+          <div className="min-h-0 flex-1">{chart}</div>
+        </div>
+      );
+    }
   }
 }
 
 /** Shows an error, a hint or the visual. The last visual stays while new data load. */
-function Frame({ state, empty, children }: { state: AnswerState; empty: string; children: (() => ReactNode) | null }) {
+export function Frame({ state, empty, children }: { state: AnswerState; empty: string; children: (() => ReactNode) | null }) {
   if (state.error) {
     return (
       <p role="alert" className="p-2 text-xs text-danger-text">
@@ -68,24 +82,34 @@ function Frame({ state, empty, children }: { state: AnswerState; empty: string; 
   return <div data-busy={state.loading || undefined} className={cn("flex h-full min-h-0 flex-col transition-opacity", state.loading && "opacity-60")}>{children()}</div>;
 }
 
-const hint = (visual: Visual) => `${VISUAL_NAMES[visual.kind]}: drag fields from the Data pane to this visual.`;
+export const hint = (visual: Visual) => `${VISUAL_NAMES[visual.kind]}: drag fields from the Data pane to this visual.`;
 
-function ChartVisual({ visual, filters, selected = null, onPick }: BodyProps) {
+/** The answer of a visual, with the values of the year before if the visual compares them. */
+function useCompared(visual: Visual, filters: Filter[]) {
+  const question = questionOf(visual, filters);
+  const answer = useAnswer(question);
+  const { prior, loading, error } = usePrior(question, shiftOf(visual, question));
+  return { question, prior, state: { ...answer, loading: answer.loading || loading, error: answer.error ?? error } };
+}
+
+function ChartVisual({ visual, filters, selected = null, onPick, onDrill }: BodyProps) {
   const { model } = useWorkspace();
   const theme = useTheme();
-  const question = questionOf(visual, filters);
-  const state = useAnswer(question);
+  const { question, prior, state } = useCompared(visual, filters);
   const { answer } = state;
+  const levels = openLevels(visual);
   const key = JSON.stringify([visual, selected, question?.groups, question?.values]);
   const chart = useMemo(() => {
     if (!answer || !question) return null;
     const { groups, values } = question;
     const formats = values.map((f) => fieldFormat(f, model.doc, visual.options));
-    return makeChart({ visual, rows: shape(answer, visual, groups, values), groups, values, formats, theme, selected });
+    const number = (cell: Cell | undefined) => (typeof cell === "number" ? cell : null);
+    const yearBefore = prior && showsYear(visual, question) ? (period: Cell) => number(before(prior, [period])?.[0]) : undefined;
+    return makeChart({ visual, rows: shape(answer, visual, groups, values, prior), groups, values, formats, theme, selected, yearBefore });
     // `key` has the content of the visual, the question and the selection.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [answer, key, model.doc.measures, theme]);
-  const notes = [chart?.note, answer?.truncated && "Shows the first 5,000 groups."].filter(Boolean);
+  }, [answer, prior, key, model.doc.measures, theme]);
+  const notes = [chart?.note, prior?.until && `The last period is not complete, so the year before ends on ${prior.until} too.`, answer?.truncated && "Shows the first 5,000 groups."].filter(Boolean);
   return (
     <Frame state={state} empty={hint(visual)}>
       {question &&
@@ -102,6 +126,11 @@ function ChartVisual({ visual, filters, selected = null, onPick }: BodyProps) {
                     onPick={(series, data) => {
                       const groups = chart.pick(series, data);
                       if (groups) onPick?.(groups);
+                    }}
+                    onOpen={(series, data) => {
+                      const groups = chart.pick(series, data);
+                      const field = question.groups[0];
+                      if (groups && levels.length + 1 < (visual.wells.axis?.length ?? 0)) onDrill?.([...levels, { field, value: groups[0] }]);
                     }}
                   />
                 </div>
@@ -175,6 +204,7 @@ function Cards({ visual, filters }: BodyProps) {
                   <p className="truncate font-semibold" style={{ fontSize: visual.options.fontSize ?? Math.max(12, Math.min(values.length > 1 ? 26 : 34, fit)), lineHeight: 1.15 }}>
                     {text}
                   </p>
+                  {i === 0 && <AlertText visual={visual} value={value} format={fieldFormat(field, model.doc, visual.options)} />}
                   {(values.length > 1 || visual.title === null) && <p className="truncate text-xs text-text-muted">{fieldLabel(field)}</p>}
                 </div>
               );
@@ -182,6 +212,17 @@ function Cards({ visual, filters }: BodyProps) {
           </div>
         ))}
     </Frame>
+  );
+}
+
+/** The warning of a value that is on the wrong side of its limit. */
+function AlertText({ visual, value, format }: { visual: Visual; value: Cell | undefined; format: Format }) {
+  if (!isActive(visual, value)) return null;
+  return (
+    <p className="flex min-w-0 items-center justify-center gap-1 text-xs font-semibold text-danger-text">
+      <TriangleAlert size={13} aria-hidden className="shrink-0" />
+      <span className="truncate">{alertText(visual, format)}</span>
+    </p>
   );
 }
 
@@ -223,10 +264,13 @@ function Kpi({ visual, filters }: BodyProps) {
   const state = useAnswer(question);
   const trendField = visual.wells.trend?.[0];
   const main = visual.wells.values?.[0];
-  const history = useAnswer(trendField && main ? { groups: [trendField], values: [main], filters } : null);
+  const past = trendField && main ? { groups: [trendField], values: [main], filters } : null;
+  const history = useAnswer(past);
+  const { prior } = usePrior(past, shiftOf(visual, past));
   const value = state.answer?.rows[0]?.[0];
   const goal = useGoal(visual, state.answer?.rows[0]);
-  const points = trendField && history.answer && main ? shape(history.answer, { ...visual, filters: [], options: {} }, [trendField], [{ ...main, calc: undefined }]).flatMap((r) => (typeof r[1] === "number" ? [r[1]] : [])) : [];
+  const periods = trendField && history.answer && main ? shape(history.answer, { ...visual, filters: [], options: {} }, [trendField], [{ ...main, calc: undefined }]).filter((r) => typeof r[1] === "number") : [];
+  const points = periods.map((r) => Number(r[1]));
   return (
     <Frame state={state} empty="KPI: drag a value, a goal and a date to this visual. You can also type the goal in the Format tab.">
       {question &&
@@ -235,23 +279,32 @@ function Kpi({ visual, filters }: BodyProps) {
           if (typeof value !== "number" || !format) return <p className="m-auto text-xs text-text-muted">There is no value for these filters.</p>;
           const share = goal ? Math.min(1, Math.max(0, value / goal)) : null;
           const good = goal !== null && goalState(value, goal, visual.options.lowerIsBetter ?? false).reached;
-          const [before, last] = points.slice(-2);
-          const change = points.length > 1 && before !== 0 ? (last - before) / Math.abs(before) : null;
+          const last = periods.at(-1);
+          // A date without a part has no period before, so the row before takes its place.
+          const dated = past !== null && periodAt(past.groups) >= 0;
+          const then = dated ? before(prior, last?.slice(0, 1) ?? [])?.[0] : periods.at(-2)?.[1];
+          const change = last && typeof then === "number" && then !== 0 ? (Number(last[1]) - then) / Math.abs(then) : null;
+          const name = (cell: Cell) => formatGroup(cell, trendField?.part);
+          const against = prior && last ? name(periodBefore(prior, last[0])) : "";
+          const detail = last && typeof then === "number" && against ? `${name(last[0])}: ${formatNumber(Number(last[1]), format)}. ${against}: ${formatNumber(then, format)}${prior?.until ? `, only until ${prior.until}, because the last period is not complete` : ""}.` : "Change of the last period";
           return (
             <div className="flex min-h-0 flex-1 flex-col justify-center gap-1.5 px-1">
-              <div className="flex items-end gap-3">
+              <div className="flex flex-wrap items-end gap-x-3">
                 <p className="shrink-0 font-semibold" style={{ fontSize: visual.options.fontSize ?? 32, lineHeight: 1.1 }}>
                   {formatNumber(value, format)}
                 </p>
                 {change !== null && (
-                  <p className="flex min-w-0 items-center gap-0.5 overflow-hidden pb-1 text-xs whitespace-nowrap text-text-muted" title="Change of the last period">
+                  <p className="flex min-w-0 items-center gap-0.5 overflow-hidden pb-1 text-xs whitespace-nowrap text-text-muted" title={detail}>
                     {change >= 0 ? <ArrowUp size={12} aria-hidden /> : <ArrowDown size={12} aria-hidden />}
-                    {formatNumber(Math.abs(change), { ...format, style: "percent", decimals: null })} last period
+                    {formatNumber(Math.abs(change), { ...format, style: "percent", decimals: null })} {against ? `vs ${against}${prior?.until ? " (same days)" : ""}` : "last period"}
                   </p>
                 )}
               </div>
+              <div className="self-start">
+                <AlertText visual={visual} value={value} format={format} />
+              </div>
               {goal === null ? (
-                <p className="text-xs text-text-muted">Add a goal in the Goal well or in the Format tab.</p>
+                !visual.options.compare && !visual.options.alert && <p className="text-xs text-text-muted">Add a goal in the Goal well or in the Format tab.</p>
               ) : (
                 <>
                   <GoalText value={value} goal={goal} visual={visual} format={format} />
@@ -319,6 +372,7 @@ function Gauge({ visual, filters }: BodyProps) {
                   {formatNumber(max, { ...format, short: true })}
                 </text>
               </svg>
+              <AlertText visual={visual} value={value} format={format} />
               {goal !== null && <GoalText value={value} goal={goal} visual={visual} format={format} />}
             </div>
           );
@@ -333,8 +387,7 @@ const TABLE_ROWS = 500;
 function TableVisual({ visual, filters, onPick, selected }: BodyProps) {
   const { model } = useWorkspace();
   const theme = useTheme();
-  const question = questionOf(visual, filters);
-  const state = useAnswer(question);
+  const { question, prior, state } = useCompared(visual, filters);
   const total = useAnswer(question && question.values.length > 0 && question.groups.length > 0 && visual.kind === "table" ? { ...question, groups: [] } : null);
   return (
     <Frame state={state} empty={hint(visual)}>
@@ -342,7 +395,7 @@ function TableVisual({ visual, filters, onPick, selected }: BodyProps) {
         (() => {
           const { groups, values } = question;
           if (!state.answer) return null;
-          const rows = shape(state.answer, visual, groups, values);
+          const rows = shape(state.answer, visual, groups, values, prior);
           const fields = [...groups, ...values];
           // The columns follow the order of the well, not the order of the question.
           const wanted = visual.kind === "table" ? (visual.wells.values ?? []) : fields;
@@ -402,6 +455,7 @@ function TableVisual({ visual, filters, onPick, selected }: BodyProps) {
                   </tfoot>
                 )}
               </table>
+              {prior?.until && <p className="p-1 text-[10px] text-text-muted">The last period is not complete, so the year before ends on {prior.until} too.</p>}
               {rows.length > TABLE_ROWS && (
                 <p className="p-1 text-[10px] text-text-muted">
                   Shows the first {TABLE_ROWS} of {rows.length.toLocaleString("en")} rows.
@@ -414,36 +468,68 @@ function TableVisual({ visual, filters, onPick, selected }: BodyProps) {
   );
 }
 
-function Matrix({ visual, filters, onPick }: BodyProps) {
+type Line = { key: string; head: Cell[]; cells: Map<Cell | undefined, Cell[]>; total?: Cell[] };
+
+function Matrix({ visual, filters, onPick, onDrill }: BodyProps) {
   const { model } = useWorkspace();
+  const [closed, setClosed] = useState<string[]>([]);
   const question = questionOf(visual, filters);
   const rowFields = visual.wells.rows ?? [];
   const columnField = visual.wells.columns?.[0];
+  const size = rowFields.length;
   const state = useAnswer(question);
   const withTotals = question !== null && visual.options.totals !== false;
+  const nested = question !== null && visual.options.subtotals === true && size > 1;
   // A total is a new question, because a measure such as a ratio is not the sum of its parts.
-  const rowTotals = useAnswer(withTotals && columnField && rowFields.length ? { ...question, groups: rowFields } : null);
-  const columnTotals = useAnswer(withTotals && rowFields.length && columnField ? { ...question, groups: [columnField] } : null);
-  const grand = useAnswer(withTotals && rowFields.length ? { ...question, groups: [] } : null);
+  const rowTotals = useAnswer(withTotals && columnField && size > 0 ? { ...question, groups: rowFields } : null);
+  const columnTotals = useAnswer(withTotals && size > 0 && columnField ? { ...question, groups: [columnField] } : null);
+  const grand = useAnswer(withTotals && size > 0 ? { ...question, groups: [] } : null);
+  const levels = [useLevel(1), useLevel(2), useLevel(3)];
+  /** The subtotals of the first `depth` rows, for each column and for all columns. */
+  function useLevel(depth: number) {
+    const groups = nested && depth < size ? rowFields.slice(0, depth) : null;
+    const cells = useAnswer(groups && question ? { ...question, groups: columnField ? [...groups, columnField] : groups } : null);
+    const totals = useAnswer(groups && question && withTotals && columnField ? { ...question, groups } : null);
+    return { cells: cells.answer, totals: totals.answer };
+  }
   return (
     <Frame state={state} empty={hint(visual)}>
       {question &&
         (() => {
           if (!state.answer) return null;
           const { values, groups } = question;
-          const size = rowFields.length;
           const rows = shape(state.answer, visual, groups, values);
           const columns = columnField ? [...new Set(rows.map((r) => r[size]))].sort((a, b) => (typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b)))) : [undefined];
           const shownColumns = columns.slice(0, 60);
-          const table = new Map<string, { head: Cell[]; cells: Map<Cell | undefined, Cell[]> }>();
-          for (const row of rows) {
-            const head = row.slice(0, size);
-            const key = JSON.stringify(head);
-            const line = table.get(key) ?? { head, cells: new Map() };
-            line.cells.set(columnField ? row[size] : undefined, row.slice(groups.length));
-            table.set(key, line);
+          /** One line for each combination of the first `depth` groups. */
+          const linesOf = (list: Cell[][], depth: number, totals: Cell[][] | undefined) => {
+            const totalOf = new Map(totals?.map((r) => [JSON.stringify(r.slice(0, depth)), r.slice(depth)]));
+            const table = new Map<string, Line>();
+            for (const row of list) {
+              const head = row.slice(0, depth);
+              const key = JSON.stringify(head);
+              const line = table.get(key) ?? { key, head, cells: new Map(), total: totalOf.get(key) };
+              line.cells.set(columnField ? row[depth] : undefined, row.slice(columnField ? depth + 1 : depth));
+              table.set(key, line);
+            }
+            return table;
+          };
+          const leaves = linesOf(rows, size, rowTotals.answer?.rows);
+          const parents = nested ? levels.slice(0, size - 1).map(({ cells, totals }, i) => linesOf(cells?.rows ?? [], i + 1, totals?.rows)) : [];
+          const lines: Line[] = [];
+          const seen = new Set<string>();
+          for (const leaf of leaves.values()) {
+            let open = true;
+            for (const [i, parent] of parents.entries()) {
+              const head = leaf.head.slice(0, i + 1);
+              const key = JSON.stringify(head);
+              if (open && !seen.has(key)) lines.push(parent.get(key) ?? { key, head, cells: new Map() });
+              seen.add(key);
+              open &&= !closed.includes(key);
+            }
+            if (open) lines.push(leaf);
           }
-          const totalOf = new Map(rowTotals.answer?.rows.map((r) => [JSON.stringify(r.slice(0, size)), r.slice(size)]));
+          const groupKeys = [...(parents[0]?.keys() ?? [])];
           const columnTotal = new Map<Cell | undefined, Cell[]>(columnField ? columnTotals.answer?.rows.map((r) => [r[0], r.slice(1)]) : [[undefined, grand.answer?.rows[0] ?? []]]);
           const cells = (list: Cell[] | undefined, key: string, bold = false) =>
             values.map((field, i) => (
@@ -454,21 +540,23 @@ function Matrix({ visual, filters, onPick }: BodyProps) {
           // One value needs no row with its name: the title has it.
           const single = columnField !== undefined && values.length === 1;
           const showRowTotals = withTotals && columnField !== undefined && size > 0;
+          const rowHead = (f: Field, i: number) => (
+            <th key={i} scope="col" className="border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap">
+              {fieldLabel(f)}
+              {i === 0 && nested && onDrill && (
+                <button type="button" className="ml-2 font-normal text-accent underline" onClick={() => setClosed(closed.length > 0 ? [] : groupKeys)}>
+                  {closed.length > 0 ? "Open all" : "Close all"}
+                </button>
+              )}
+            </th>
+          );
           return (
             <div className="min-h-0 flex-1 overflow-auto">
               <table className="border-separate border-spacing-0 text-left" style={{ fontSize: visual.options.fontSize ?? 12 }}>
                 <thead className="sticky top-0 *:*:bg-surface">
                   {columnField && (
                     <tr>
-                      {rowFields.map((f, i) =>
-                        single ? (
-                          <th key={i} scope="col" className="border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap">
-                            {fieldLabel(f)}
-                          </th>
-                        ) : (
-                          <td key={i} />
-                        ),
-                      )}
+                      {rowFields.map((f, i) => (single ? rowHead(f, i) : <td key={i} />))}
                       {shownColumns.map((c) => (
                         <th key={String(c)} scope="colgroup" colSpan={values.length} className={cn("border-border px-2 py-1 text-right font-semibold whitespace-nowrap", single ? "border-b-2" : "border-b")}>
                           {formatCell(c ?? null, undefined, columnField.part) || "(Blank)"}
@@ -483,11 +571,7 @@ function Matrix({ visual, filters, onPick }: BodyProps) {
                   )}
                   {!single && (
                     <tr>
-                      {rowFields.map((f, i) => (
-                        <th key={i} scope="col" className="border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap">
-                          {fieldLabel(f)}
-                        </th>
-                      ))}
+                      {rowFields.map(rowHead)}
                       {[...shownColumns, ...(showRowTotals ? ["total"] : [])].map((_, n) =>
                         values.map((f, i) => (
                           <th key={`${n}-${i}`} scope="col" className="border-b-2 border-border px-2 py-1 text-right font-normal whitespace-nowrap text-text-muted">
@@ -499,18 +583,43 @@ function Matrix({ visual, filters, onPick }: BodyProps) {
                   )}
                 </thead>
                 <tbody>
-                  {[...table.entries()].slice(0, TABLE_ROWS).map(([key, line], r, all) => (
-                    <tr key={key} className="hover:bg-surface-raised" onClick={() => size > 0 && onPick?.(line.head)}>
-                      {line.head.map((cell, i) => (
-                        <th key={i} scope="row" className="border-b border-border px-2 py-1 font-normal whitespace-nowrap">
-                          {/* Equal names in the first columns show once. */}
-                          {i < size - 1 && r > 0 && all[r - 1][1].head.slice(0, i + 1).every((h, j) => h === line.head[j]) ? "" : formatCell(cell, undefined, rowFields[i].part) || "(Blank)"}
-                        </th>
-                      ))}
-                      {shownColumns.map((c) => cells(line.cells.get(c), String(c)))}
-                      {showRowTotals && cells(totalOf.get(key), "total", true)}
-                    </tr>
-                  ))}
+                  {lines.slice(0, TABLE_ROWS).map((line, r, all) => {
+                    const depth = line.head.length;
+                    const group = depth < size;
+                    const isClosed = closed.includes(line.key);
+                    return (
+                      <tr key={line.key} className="hover:bg-surface-raised" onClick={() => size > 0 && onPick?.(line.head)}>
+                        {rowFields.map((field, i) => {
+                          const cell = line.head[i];
+                          // Equal names in the first columns show once. With subtotals, each group has its own line.
+                          const hidden = i >= depth || (i < depth - 1 && (nested || (r > 0 && all[r - 1].head.slice(0, i + 1).every((h, j) => h === line.head[j]))));
+                          const text = hidden ? "" : formatCell(cell, undefined, field.part) || "(Blank)";
+                          return (
+                            <th key={i} scope="row" className={cn("border-b border-border px-2 py-1 whitespace-nowrap", group ? "font-semibold" : "font-normal")}>
+                              {group && i === depth - 1 && onDrill ? (
+                                <button
+                                  type="button"
+                                  aria-expanded={!isClosed}
+                                  className="flex items-center gap-0.5"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setClosed(isClosed ? closed.filter((k) => k !== line.key) : [...closed, line.key]);
+                                  }}
+                                >
+                                  {isClosed ? <ChevronRight size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
+                                  {text}
+                                </button>
+                              ) : (
+                                text
+                              )}
+                            </th>
+                          );
+                        })}
+                        {shownColumns.map((c) => cells(line.cells.get(c), String(c), group))}
+                        {showRowTotals && cells(line.total, "total", true)}
+                      </tr>
+                    );
+                  })}
                 </tbody>
                 {withTotals && size > 0 && (
                   <tfoot className="sticky -bottom-0.5 *:*:bg-surface">
@@ -524,6 +633,7 @@ function Matrix({ visual, filters, onPick }: BodyProps) {
                   </tfoot>
                 )}
               </table>
+              {lines.length > TABLE_ROWS && <p className="p-1 text-[10px] text-text-muted">Shows the first {TABLE_ROWS} of {lines.length.toLocaleString("en")} lines.</p>}
               {columns.length > shownColumns.length && <p className="p-1 text-[10px] text-text-muted">Shows the first 60 of {columns.length} columns.</p>}
             </div>
           );

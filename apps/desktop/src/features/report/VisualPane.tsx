@@ -12,6 +12,7 @@ import {
   Donut,
   Funnel,
   Gauge,
+  Globe,
   Grid2x2,
   Grid3x3,
   Hash,
@@ -29,9 +30,11 @@ import { cn, Menu, Select, type MenuItem } from "../../components/ui";
 import { FUNCTIONS } from "../datasets/steps";
 import type { MeasureDraft } from "../model/MeasureBar";
 import { useWorkspace } from "../workspace/context";
+import { ALERT_KINDS } from "./alerts";
+import { periodAt, showsYear } from "./compare";
 import { CALCS, DATE_PARTS, VISUAL_KINDS, WELLS, type DatePart, type Field, type Options, type Visual, type VisualKind, type Well } from "./doc";
 import { useDrag } from "./drag";
-import { autoTitle, fieldLabel, fieldType, VISUAL_NAMES, VISUAL_WELLS } from "./fields";
+import { autoTitle, fieldLabel, fieldType, questionOf, VISUAL_NAMES, VISUAL_WELLS } from "./fields";
 import { isDateType, isNumberType } from "./query";
 
 export const VISUAL_ICONS: Record<VisualKind, LucideIcon> = {
@@ -48,6 +51,7 @@ export const VISUAL_ICONS: Record<VisualKind, LucideIcon> = {
   histogram: ChartNoAxesColumn,
   boxplot: ChartCandlestick,
   heatmap: Grid3x3,
+  map: Globe,
   gauge: Gauge,
   card: Hash,
   kpi: Target,
@@ -59,6 +63,9 @@ export const VISUAL_ICONS: Record<VisualKind, LucideIcon> = {
 };
 
 type Change = (update: (visual: Visual) => Visual, key?: string) => void;
+
+/** The levels of a date, from the year to the day. */
+const DATE_LEVELS: DatePart[] = ["year", "quarter", "month", "day"];
 
 /** The Visualizations pane: the kinds, the fields and the format of the selected visual. */
 export function VisualPane({
@@ -134,7 +141,9 @@ function Wells({ visual, onChange, onMeasure }: { visual: Visual; onChange: Chan
             {fields.map((field, index) => (
               <WellField key={index} visual={visual} well={well} field={field} index={index} onChange={onChange} onMeasure={onMeasure} />
             ))}
-            {fields.length < max && <p className="rounded-md border border-dashed border-border px-2 py-1.5 text-text-muted">Drag a field here</p>}
+            {fields.length < max && (
+              <p className="rounded-md border border-dashed border-border px-2 py-1.5 text-text-muted">{well === "axis" && max > 1 && fields.length > 0 ? "Drag a field here for the next level" : "Drag a field here"}</p>
+            )}
           </section>
         );
       })}
@@ -174,17 +183,29 @@ function WellField({ visual, well, field, index, onChange, onMeasure }: { visual
     items.push(
       { label: "Exact date", checked: !field.part, onSelect: () => set({ ...field, part: undefined }) },
       ...(Object.keys(DATE_PARTS) as DatePart[]).map((part): MenuItem => ({ label: DATE_PARTS[part], checked: field.part === part, onSelect: () => set({ ...field, part }) })),
-      "separator",
     );
+    if ((well === "axis" || well === "rows") && (spec?.max ?? 0) >= DATE_LEVELS.length) {
+      items.push({
+        label: "Levels: year, quarter, month, day",
+        onSelect: () =>
+          onChange((v) => {
+            const others = (v.wells[well] ?? []).filter((f) => f.dataset !== field.dataset || f.column !== field.column);
+            const levels = DATE_LEVELS.map((part): Field => ({ dataset: field.dataset, column: field.column, part }));
+            return { ...v, wells: { ...v.wells, [well]: [...levels, ...others].slice(0, spec?.max) } };
+          }),
+      });
+    }
+    items.push("separator");
   }
   const calculated = spec?.value && (field.fn || field.measure) && ["column", "bar", "line", "area", "combo", "table"].includes(visual.kind);
   if (calculated) {
+    const dated = periodAt(questionOf(visual, [])?.groups ?? []) >= 0;
     items.push(
       {
         label: "Show value as",
         items: [
           { label: "No calculation", checked: !field.calc, onSelect: () => set({ ...field, calc: undefined }) },
-          ...Object.entries(CALCS).map(([calc, label]): MenuItem => ({ label, checked: field.calc === calc, onSelect: () => set({ ...field, calc: calc as Field["calc"] }) })),
+          ...Object.entries(CALCS).map(([calc, label]): MenuItem => ({ label, disabled: calc.startsWith("year") && !dated, checked: field.calc === calc, onSelect: () => set({ ...field, calc: calc as Field["calc"] }) })),
         ],
       },
       "separator",
@@ -235,6 +256,8 @@ function Format({ visual, onChange }: { visual: Visual; onChange: Change }) {
   const set = (change: Partial<Options>, key?: string) => onChange((v) => ({ ...v, options: { ...v.options, ...change } }), key && `${key} ${visual.id}`);
   const has = (...kinds: VisualKind[]) => kinds.includes(kind);
   const axis = has(...AXIS_KINDS);
+  const question = questionOf(visual, []);
+  const canCompare = question !== null && showsYear({ ...visual, options: { ...options, compare: "year" } }, question);
   const format = options.format ?? { style: "auto" as const, decimals: null, symbol: "$", short: false };
   const check = (label: string, value: boolean, change: (value: boolean) => Partial<Options>) => (
     <label key={label} className="flex items-center gap-2">
@@ -288,6 +311,29 @@ function Format({ visual, onChange }: { visual: Visual; onChange: Change }) {
           {has("gauge") && number("Maximum", options.max, (max) => ({ max }), "Automatic")}
         </Section>
       )}
+      {has("kpi") && (visual.wells.trend?.length ?? 0) > 0 && (
+        <Section title="Comparison">
+          <Select
+            compact
+            label="Compare the last period with"
+            value={options.compare ?? "previous"}
+            onChange={(compare) => set({ compare })}
+            options={{ previous: "The period before", year: "The same period of the year before" }}
+          />
+        </Section>
+      )}
+      {has(...ALERT_KINDS) && (
+        <Section title="Alert">
+          <Select
+            compact
+            label="Warn when the value is"
+            value={options.alert?.when ?? ""}
+            onChange={(when) => set({ alert: when === "" ? undefined : { when: when as "above" | "below", value: options.alert?.value ?? options.goal ?? 0 } })}
+            options={{ "": "No alert", above: "Above a limit", below: "Below a limit" } as Record<string, string>}
+          />
+          {options.alert && number("Limit", options.alert.value, (value) => ({ alert: options.alert && { ...options.alert, value: value ?? 0 } }))}
+        </Section>
+      )}
       {(axis || has(...PART_KINDS, "heatmap", "boxplot", "histogram")) && (
         <Section title="Chart">
           {has("column", "bar", "area") && (
@@ -314,6 +360,12 @@ function Format({ visual, onChange }: { visual: Visual; onChange: Change }) {
           {!has("boxplot") && check("Data labels", options.labels ?? has(...PART_KINDS, "heatmap"), (labels) => ({ labels }))}
           {has("line", "area", "combo") && check("Smooth lines", options.smooth ?? false, (smooth) => ({ smooth }))}
           {has("column", "line", "area") && check("Trend line", options.trendline ?? false, (trendline) => ({ trendline }))}
+          {has("column", "bar", "line", "area") && (
+            <label className={cn("flex items-center gap-2", !canCompare && "text-text-muted")} title={canCompare ? undefined : "This needs a date on the axis, one value, no legend and series side by side."}>
+              <input type="checkbox" className="accent-accent" disabled={!canCompare} checked={canCompare && options.compare === "year"} onChange={(e) => set({ compare: e.target.checked ? "year" : undefined })} />
+              Compare with the year before
+            </label>
+          )}
           {has("histogram") && number("Intervals", options.bins, (bins) => ({ bins: bins ?? undefined }), "20")}
           {(axis || has("pie", "donut")) && (
             <Select
@@ -330,6 +382,7 @@ function Format({ visual, onChange }: { visual: Visual; onChange: Change }) {
       {has("table", "matrix") && (
         <Section title="Table">
           {check("Totals", options.totals ?? true, (totals) => ({ totals }))}
+          {has("matrix") && (visual.wells.rows?.length ?? 0) > 1 && check("Subtotals of each group", options.subtotals ?? false, (subtotals) => ({ subtotals }))}
           {has("table") && check("Bars behind the numbers", options.bars ?? false, (bars) => ({ bars }))}
         </Section>
       )}

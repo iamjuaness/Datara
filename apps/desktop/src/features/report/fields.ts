@@ -1,18 +1,21 @@
 import { FUNCTIONS } from "../datasets/steps";
 import { columnRef, findMeasure, type Format, type ModelDoc, type Table } from "../model/doc";
-import { DATE_PARTS, newId, type Field, type Filter, type Options, type Visual, type VisualKind, type Well } from "./doc";
+import { DATE_PARTS, newId, type Field, type Filter, type Level, type Options, type Visual, type VisualKind, type Well } from "./doc";
 import { AUTO } from "./format";
 import { isDateType, isNumberType, type Question } from "./query";
 
 type WellSpec = { well: Well; max: number; /** `true` for a well of numbers. */ value?: boolean };
 
+/** The largest number of levels of a hierarchy. */
+const LEVELS = 5;
+
 const AXIS_CHART: WellSpec[] = [
-  { well: "axis", max: 1 },
+  { well: "axis", max: LEVELS },
   { well: "legend", max: 1 },
   { well: "values", max: 8, value: true },
 ];
 const PART_CHART: WellSpec[] = [
-  { well: "axis", max: 1 },
+  { well: "axis", max: LEVELS },
   { well: "values", max: 1, value: true },
 ];
 
@@ -23,14 +26,18 @@ export const VISUAL_WELLS: Record<VisualKind, WellSpec[]> = {
   line: AXIS_CHART,
   area: AXIS_CHART,
   combo: [
-    { well: "axis", max: 1 },
+    { well: "axis", max: LEVELS },
     { well: "values", max: 4, value: true },
     { well: "line", max: 4, value: true },
   ],
   pie: PART_CHART,
   donut: PART_CHART,
   treemap: PART_CHART,
-  funnel: PART_CHART,
+  // Without an axis, each value is a stage of the funnel.
+  funnel: [
+    { well: "axis", max: LEVELS },
+    { well: "values", max: 6, value: true },
+  ],
   scatter: [
     { well: "x", max: 1, value: true },
     { well: "y", max: 1, value: true },
@@ -47,6 +54,13 @@ export const VISUAL_WELLS: Record<VisualKind, WellSpec[]> = {
     { well: "axis", max: 1 },
     { well: "legend", max: 1 },
     { well: "values", max: 1, value: true },
+  ],
+  map: [
+    { well: "location", max: 1 },
+    { well: "lat", max: 1 },
+    { well: "lon", max: 1 },
+    { well: "values", max: 1, value: true },
+    { well: "details", max: 1 },
   ],
   gauge: [
     { well: "values", max: 1, value: true },
@@ -87,6 +101,7 @@ export const VISUAL_NAMES: Record<VisualKind, string> = {
   histogram: "Histogram",
   boxplot: "Box plot",
   heatmap: "Heatmap",
+  map: "Map",
   gauge: "Gauge",
   card: "Card",
   kpi: "KPI with a goal",
@@ -113,7 +128,7 @@ export function fieldLabel(field: Field): string {
 
 /** The number format of a value: the visual, then the measure, then an automatic format. */
 export function fieldFormat(field: Field, model: ModelDoc, options: Options = {}): Format {
-  if (field.calc === "percent" || field.calc === "growth") return { ...AUTO, style: "percent" };
+  if (field.calc === "percent" || field.calc === "growth" || field.calc === "yearGrowth") return { ...AUTO, style: "percent" };
   if (options.format && options.format.style !== "auto") return options.format;
   const own = field.measure ? findMeasure(model, field.column)?.format : undefined;
   const base = own ?? options.format ?? AUTO;
@@ -127,7 +142,7 @@ export function isKey(name: string): boolean {
 
 /** `true` for a column that a model of Datara made. A new model must not learn from the answers of an old one. */
 export function isPrediction(name: string): boolean {
-  return /^(prediction|prediction_confidence|unusual|unusual_score)$/.test(name);
+  return /^(prediction|prediction_confidence|prediction_chance|unusual|unusual_score)$/.test(name);
 }
 
 /** A column or a measure in the form that a well needs: with a summary, with a date part, or as it is. */
@@ -168,7 +183,8 @@ export function addField(visual: Visual, well: Well, field: Field, tables: Table
 export function defaultWell(visual: Visual, field: Field, tables: Table[]): Well | null {
   const specs = VISUAL_WELLS[visual.kind];
   const number = field.measure || (isNumberType(fieldType(field, tables)) && !isKey(field.column));
-  const fits = (s: WellSpec) => accepts(s, field) && (visual.wells[s.well]?.length ?? 0) < s.max;
+  // A second level of the axis is a decision of the user, so an empty well comes first.
+  const fits = (s: WellSpec) => accepts(s, field) && (visual.wells[s.well]?.length ?? 0) < (s.well === "axis" ? 1 : s.max);
   const best = specs.find((s) => fits(s) && (s.value === true) === number) ?? specs.find(fits) ?? specs.find((s) => accepts(s, field));
   return best?.well ?? null;
 }
@@ -195,19 +211,22 @@ const sizeOf = (kind: VisualKind) => SIZES[kind] ?? [440, 280];
 
 export function newVisual(kind: VisualKind, x: number, y: number): Visual {
   const [w, h] = sizeOf(kind);
-  return { id: newId(), kind, x, y, w, h, title: "", wells: {}, filters: [], options: {}, text: "", selection: null };
+  return { id: newId(), kind, x, y, w, h, title: "", wells: {}, filters: [], options: startOptions(kind), text: "", selection: null };
 }
+
+/** A new matrix has subtotals. A matrix of an earlier version stays as it was. */
+const startOptions = (kind: VisualKind): Options => (kind === "matrix" ? { subtotals: true } : {});
 
 /** Changes the kind of a visual and keeps the fields that the new kind can show. */
 export function convert(visual: Visual, kind: VisualKind, tables: Table[]): Visual {
-  let next: Visual = { ...visual, kind, wells: {}, selection: null };
+  let next: Visual = { ...visual, kind, wells: {}, selection: null, options: { ...startOptions(kind), ...visual.options } };
   // A visual that the user did not resize gets the size of its new kind.
   const [w, h] = sizeOf(visual.kind);
   if (visual.w === w && visual.h === h) [next.w, next.h] = sizeOf(kind);
-  const fields = VISUAL_WELLS[visual.kind].flatMap((s) => (visual.wells[s.well] ?? []).map((field) => ({ field, value: s.value === true })));
-  for (const { field, value } of fields) {
+  const fields = VISUAL_WELLS[visual.kind].flatMap((s) => (visual.wells[s.well] ?? []).map((field) => ({ field, value: s.value === true, from: s.well })));
+  for (const { field, value, from } of fields) {
     const same = VISUAL_WELLS[kind].filter((s) => (s.value === true) === value || kind === "table");
-    const spec = [...same, ...VISUAL_WELLS[kind]].find((s) => accepts(s, field) && (next.wells[s.well]?.length ?? 0) < s.max);
+    const spec = [...same, ...VISUAL_WELLS[kind]].find((s) => accepts(s, field) && (next.wells[s.well]?.length ?? 0) < (s.well === "axis" && from !== "axis" ? 1 : s.max));
     // A summary stays in a well of values only. A group does not become a number.
     if (spec && (value || !spec.value || kind === "table")) next = addField(next, spec.well, field, tables);
   }
@@ -221,9 +240,28 @@ export function isGroup(field: Field): boolean {
   return !field.measure && field.fn === undefined;
 }
 
-/** The main question of a visual. `null` if the visual needs more fields. */
-export function questionOf(visual: Visual, filters: Filter[]): Question | null {
+const sameField = (a: Field, b: Field | undefined) => b !== undefined && a.dataset === b.dataset && a.column === b.column && a.part === b.part;
+
+/** The open levels of a hierarchy. A change of the fields closes the levels that do not fit. */
+export function openLevels(visual: Visual): Level[] {
   const axis = well(visual, "axis");
+  const open = visual.drill ?? [];
+  const end = open.findIndex((level, i) => !sameField(level.field, axis[i]));
+  return open.slice(0, Math.min(end < 0 ? open.length : end, Math.max(0, axis.length - 1)));
+}
+
+/** The filters of the marks that the user opened. Their IDs stay equal, so the question does too. */
+function levelFilters(levels: Level[]): Filter[] {
+  return levels.flatMap(({ field, value }, i) =>
+    value === undefined ? [] : [{ id: `level ${i}`, field, mode: "list" as const, values: [value === null ? null : String(value)], condition: "equals" as const, value: "", value2: "", count: 10 }],
+  );
+}
+
+/** The main question of a visual. `null` if the visual needs more fields. */
+export function questionOf(visual: Visual, outside: Filter[]): Question | null {
+  const levels = openLevels(visual);
+  const axis = well(visual, "axis").slice(levels.length, levels.length + 1);
+  const filters = [...outside, ...levelFilters(levels)];
   const values = well(visual, "values");
   const legend = well(visual, "legend");
   const field = well(visual, "field");
@@ -253,6 +291,11 @@ export function questionOf(visual: Visual, filters: Filter[]): Question | null {
       const total = (f: Field): Field => (isGroup(f) ? { ...f, fn: "sum" } : f);
       return ask([...details, ...legend], [total(x), total(y), ...well(visual, "size")]);
     }
+    case "map": {
+      const [location, lat, lon] = [well(visual, "location"), well(visual, "lat"), well(visual, "lon")];
+      if (lat.length > 0 && lon.length > 0) return ask([...well(visual, "details"), ...lat, ...lon], values);
+      return values.length === 0 || location.length === 0 ? null : ask(location, values);
+    }
     case "boxplot":
       return field.length === 0 ? null : ask(axis, (["min", "q1", "median", "q3", "max"] as const).map((fn) => ({ ...field[0], fn })));
     case "gauge":
@@ -273,7 +316,8 @@ export function questionOf(visual: Visual, filters: Filter[]): Question | null {
 /** The title that a visual shows without a title of the user. */
 export function autoTitle(visual: Visual): string {
   const names = (list: Field[]) => list.map(fieldLabel).join(", ");
-  const by = [...well(visual, "axis"), ...well(visual, "legend"), ...well(visual, "rows"), ...well(visual, "columns"), ...well(visual, "details")];
+  const level = openLevels(visual).length;
+  const by = [...well(visual, "axis").slice(level, level + 1), ...well(visual, "location"), ...well(visual, "legend"), ...well(visual, "rows"), ...well(visual, "columns"), ...well(visual, "details")];
   switch (visual.kind) {
     case "text":
       return "";

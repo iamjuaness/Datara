@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { fillPeriods, intervals, makeChart, roundUp, trend, whiskers } from "./chartOption";
+import type { Prior } from "./compare";
 import type { Field, Visual } from "./doc";
-import { addField, convert, defaultWell, newVisual, questionOf } from "./fields";
+import { addField, autoTitle, convert, defaultWell, newVisual, openLevels, questionOf } from "./fields";
 import { AUTO, formatGroup, formatNumber } from "./format";
 import type { Cell } from "./query";
+import { crossOf } from "./filters";
 import { calculate, shape } from "./shape";
 
 const tables = [
@@ -45,6 +47,31 @@ describe("the fields of a visual", () => {
   });
 });
 
+describe("the levels of a hierarchy", () => {
+  const [year, quarter, region] = [{ ...field("date"), part: "year" as const }, { ...field("date"), part: "quarter" as const }, field("region")];
+  const visual: Visual = { ...newVisual("column", 0, 0), wells: { axis: [year, quarter, region], values: [sales] } };
+  const open = { ...visual, drill: [{ field: year, value: 2024 }] };
+
+  it("show one field of the axis, with the rows of the marks above", () => {
+    expect(questionOf(visual, [])).toMatchObject({ groups: [year], filters: [] });
+    expect(questionOf(open, [])).toMatchObject({ groups: [quarter], filters: [{ field: year, values: ["2024"] }] });
+    // A level without a value has the groups of all the marks.
+    expect(questionOf({ ...visual, drill: [{ field: year }, { field: quarter, value: null }] }, [])).toMatchObject({ groups: [region], filters: [{ field: quarter, values: [null] }] });
+    expect(autoTitle(open)).toBe("Sum of sales by date (Quarter)");
+  });
+
+  it("close when the fields change, and never go after the last field", () => {
+    expect(openLevels({ ...open, wells: { ...visual.wells, axis: [quarter, region] } })).toEqual([]);
+    expect(openLevels({ ...open, wells: { ...visual.wells, axis: [year] } })).toEqual([]);
+    expect(openLevels(convert(open, "heatmap", tables))).toEqual([]);
+    expect(openLevels(convert(open, "line", tables))).toHaveLength(1);
+  });
+
+  it("filter the page with the mark and the marks above it", () => {
+    expect(crossOf(null, open, ["2024-04-01"])?.filters).toMatchObject([{ field: year, values: ["2024"] }, { field: quarter, values: ["2024-04-01"] }]);
+  });
+});
+
 describe("shape", () => {
   const visual = newVisual("column", 0, 0);
   const answer = { rows: [["a", 1], ["b", 3], ["c", 2]] as Cell[][], types: ["String", "Float64"], truncated: false };
@@ -56,11 +83,21 @@ describe("shape", () => {
 
   it("does the quick calculations", () => {
     const rows: Cell[][] = [["a", 1], ["b", 3]];
-    const values = (calc: NonNullable<Field["calc"]>) => calculate(rows, 1, calc, null).map((r) => r[1]);
+    const values = (calc: Parameters<typeof calculate>[2]) => calculate(rows, 1, calc, null).map((r) => r[1]);
     expect(values("percent")).toEqual([0.25, 0.75]);
     expect(values("running")).toEqual([1, 4]);
     expect(values("growth")).toEqual([null, 2]);
     expect(values("rank")).toEqual([2, 1]);
+  });
+
+  it("gives the change from the year before, and no change without a value before", () => {
+    const month = { ...field("date"), part: "month" as const };
+    const now = { rows: [["2024-01-01", 12], ["2024-02-01", 5], ["2024-03-01", 7]] as Cell[][], types: ["Date", "Float64"], truncated: false };
+    const prior: Prior = { rows: new Map([['["2023-01-01"]', [10]], ['["2023-02-01"]', [0]]]), at: 0, part: "month", shift: "year", until: null };
+    const values = (calc: Field["calc"], past: Prior | null) => shape(now, newVisual("table", 0, 0), [month], [{ ...sales, calc }], past).map((r) => r[1]);
+    expect(values("yearChange", prior)).toEqual([2, 5, null]);
+    expect(values("yearGrowth", prior)).toEqual([0.2, null, null]);
+    expect(values("yearGrowth", null)).toEqual([null, null, null]);
   });
 });
 
@@ -111,4 +148,32 @@ it("writes numbers and groups for a reader", () => {
   expect([text(1234567), text(0.123456), text(1234567, { short: true }), text(0.256, { style: "percent" })]).toEqual(["1,234,567", "0.12", "1.2M", "25.6%"]);
   expect(text(-1500, { style: "currency" })).toBe("-$1,500");
   expect([formatGroup("2026-05-01", "month"), formatGroup("2026-05-01", "quarter"), formatGroup(3, "weekday"), formatGroup(null)]).toEqual(["May 2026", "Q2 2026", "Wed", "(Blank)"]);
+});
+
+describe("the year before and the stages", () => {
+  it("draws the year before in gray, also for a period without rows now", () => {
+    const month = { ...field("date"), part: "month" as const };
+    const past: Record<string, number> = { "2024-01-01": 8, "2024-02-01": 9 };
+    const { option, pick } = makeChart({
+      visual: { ...newVisual("column", 0, 0), wells: { axis: [month], values: [sales] }, options: { compare: "year" } },
+      rows: [["2024-01-01", 10], ["2024-03-01", 7]],
+      groups: [month],
+      values: [sales],
+      formats: [AUTO],
+      theme: "light",
+      selected: null,
+      yearBefore: (period) => past[String(period)] ?? null,
+    });
+    expect(option.series as object[]).toMatchObject([{ name: "Sum of sales", data: [10, null, 7] }, { name: "Year before", data: [8, 9, null] }]);
+    expect(pick(1, 0)).toEqual(["2024-01-01"]);
+  });
+
+  it("shows some values as the stages of a funnel, as a part of the first one", () => {
+    const stages = ["views", "clicks", "orders"].map((name): Field => ({ ...field(name), fn: "sum" }));
+    const { option, pick } = chart({ ...newVisual("funnel", 0, 0), wells: { values: stages } }, [[1000, 100, 5]], [], stages);
+    const [series] = option.series as { data: { name: string; value: number }[]; label: { formatter: (p: object) => string } }[];
+    expect(series.data).toMatchObject([{ name: "Sum of views", value: 1000 }, { name: "Sum of clicks", value: 100 }, { name: "Sum of orders", value: 5 }]);
+    expect(series.label.formatter({ name: "Clicks", value: 100 })).toBe("Clicks: 100 (10%)");
+    expect(pick(0, 0)).toBeNull();
+  });
 });

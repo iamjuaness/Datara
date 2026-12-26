@@ -17,6 +17,8 @@ export type ChartInput = {
   theme: Theme;
   /** The marks that the user selected, as the values of the groups. The other marks lose their color. */
   selected: Cell[] | null;
+  /** The value of the year before for a period. A chart without it does not compare. */
+  yearBefore?: (period: Cell) => number | null;
 };
 
 export type Chart = {
@@ -52,7 +54,7 @@ function colorsFor(field: Field, list: Cell[], series: string[]): string[] {
   });
 }
 
-const additive = (field: Field) => !field.measure && !field.calc && (field.fn === "sum" || field.fn === "count");
+export const additive = (field: Field) => !field.measure && !field.calc && (field.fn === "sum" || field.fn === "count");
 const num = (cell: Cell | undefined): number | null => (typeof cell === "number" ? cell : null);
 
 const STEP: Partial<Record<DatePart, (date: Date) => void>> = {
@@ -105,7 +107,7 @@ export function roundUp(value: number): number {
   return step * power;
 }
 
-function base(theme: Theme, visual: Visual, series: number) {
+export function base(theme: Theme, visual: Visual, series: number) {
   const c = COLORS[theme];
   const place = visual.options.legend ?? "top";
   const legend = series > 1 && place !== "none";
@@ -197,7 +199,7 @@ function axisChart(input: ChartInput): Chart {
   const position = new Map(categories.map((v, i) => [v, i]));
   const labels = groups.length === 0 ? ["Total"] : categories.map((v) => formatGroup(v, groups[0].part));
 
-  type Series = { name: string; data: (number | null)[]; color: string; key: Cell | undefined; format: Format };
+  type Series = { name: string; data: (number | null)[]; color: string; key: Cell | undefined; format: Format; past?: boolean };
   let series: Series[];
   let note: string | null = null;
   if (legend) {
@@ -243,6 +245,8 @@ function axisChart(input: ChartInput): Chart {
         format: formats[i],
       };
     });
+    const { yearBefore } = input;
+    if (yearBefore) series.push({ name: "Year before", data: categories.map(yearBefore), color: c.muted, key: undefined, format: formats[0], past: true });
   }
 
   const stack = kind === "combo" ? "none" : (options.stack ?? (legend && kind !== "line" ? "stack" : "none"));
@@ -279,12 +283,12 @@ function axisChart(input: ChartInput): Chart {
       itemStyle: { color: s.color, borderRadius: isLine || !end ? 0 : radius, borderColor: c.surface, borderWidth: isLine ? 2 : stack === "none" ? 0 : 1 },
       ...(isLine
         ? {
-            lineStyle: { width: 2, color: s.color },
+            lineStyle: { width: 2, color: s.color, ...(s.past ? { type: [6, 4] } : {}) },
             smooth: options.smooth ?? false,
             symbol: "circle",
             symbolSize: 8,
             showSymbol: categories.length <= 24,
-            areaStyle: kind === "area" ? { color: s.color, opacity: stack === "none" ? 0.12 : 0.35 } : undefined,
+            areaStyle: kind === "area" && !s.past ? { color: s.color, opacity: stack === "none" ? 0.12 : 0.35 } : undefined,
           }
         : { barMaxWidth: 36, barGap: "8%" }),
       label: {
@@ -303,7 +307,7 @@ function axisChart(input: ChartInput): Chart {
     };
   });
   const trends = options.trendline
-    ? series.flatMap((s) => {
+    ? series.filter((s) => !s.past).flatMap((s) => {
         const line = trend(s.data.flatMap((v, i): [number, number][] => (v === null ? [] : [[i, v]])));
         if (!line) return [];
         return [
@@ -328,6 +332,8 @@ function axisChart(input: ChartInput): Chart {
   const names = groupAxis(theme, labels, horizontal);
   const option: Record<string, unknown> = {
     ...settings,
+    // The label of the longest bar needs space at its end.
+    ...(horizontal && labelled && !settings.legend.show ? { grid: { ...settings.grid, right: 44 } } : {}),
     tooltip: { ...settings.tooltip, trigger: "axis", axisPointer: { type: lineLike ? "line" : "shadow" } },
     xAxis: horizontal ? numbers : names,
     yAxis: horizontal ? { ...names, inverse: true } : numbers,
@@ -365,8 +371,10 @@ function partChart(input: ChartInput): Chart {
   const { visual, rows, groups, values, formats, theme, selected } = input;
   const c = COLORS[theme];
   const { kind, options } = visual;
-  const label = (row: Cell[]) => (groups.length ? formatGroup(row[0], groups[0].part) : fieldLabel(values[0]));
-  let list = rows.map((row) => ({ key: groups.length ? row[0] : undefined, name: label(row), value: num(row[groups.length]) ?? 0 })).filter((p) => p.value > 0);
+  const label = (row: Cell[]) => formatGroup(row[0], groups[0].part);
+  // Without a group, each value is a part, for example the stages of a funnel.
+  const parts = groups.length > 0 ? rows.map((row) => ({ key: row[0], name: label(row), value: num(row[1]) ?? 0 })) : values.map((field, i) => ({ key: undefined, name: fieldLabel(field), value: num(rows[0]?.[i]) ?? 0 }));
+  let list: { key: Cell | undefined; name: string; value: number }[] = parts.filter((p) => p.value > 0);
   const max = kind === "treemap" || kind === "funnel" ? 40 : MAX_SERIES;
   let note: string | null = null;
   if (list.length > max) {
@@ -378,7 +386,9 @@ function partChart(input: ChartInput): Chart {
     } else note = `Shows the ${max - 1} largest groups.`;
   }
   const colors = groups.length && kind !== "funnel" && kind !== "treemap" ? colorsFor(groups[0], list.map((p) => p.key ?? OTHER), c.series) : list.map(() => options.color ?? c.series[0]);
-  const total = list.reduce((sum, p) => sum + p.value, 0);
+  // The stages of a funnel are parts of the first stage and not of their sum.
+  const stages = groups.length === 0 && list.length > 1;
+  const total = stages ? Math.max(...list.map((p) => p.value)) : list.reduce((sum, p) => sum + p.value, 0);
   const text = (value: number) => `${formatNumber(value, formats[0])} (${formatNumber(total ? value / total : 0, { ...formats[0], style: "percent", decimals: null })})`;
   const active = (key: Cell | undefined) => !selected || selected[0] === key;
   const data = list.map((p, i) => ({
@@ -389,7 +399,8 @@ function partChart(input: ChartInput): Chart {
   const settings = base(theme, visual, kind === "pie" || kind === "donut" ? data.length : 1);
   // One part keeps its name in the legend.
   const legend = options.legend !== "none";
-  settings.legend.show = legend;
+  // Each stage of a funnel has its name beside it.
+  settings.legend.show = legend && !stages;
   const side = options.legend ?? "right";
   const common = {
     data,
@@ -422,8 +433,10 @@ function partChart(input: ChartInput): Chart {
             top: 10,
             bottom: 10,
             gap: 2,
+            // A very small stage stays visible.
+            minSize: "2%",
             labelLine: { length: 12, lineStyle: { color: c.axis } },
-            label: { show: shown, position: "right", color: c.text, formatter: ({ name, value }: { name: string; value: number }) => `${name}: ${formatNumber(value, { ...formats[0], short: true })}` },
+            label: { show: shown, position: "right", color: c.text, formatter: ({ name, value }: { name: string; value: number }) => `${name}: ${formatNumber(value, { ...formats[0], short: true })}${stages ? ` (${formatNumber(value / total, { ...formats[0], style: "percent", decimals: null })})` : ""}` },
           }
         : {
             ...common,
