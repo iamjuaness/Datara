@@ -60,7 +60,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `report_save_pptx` | `{ "path", "bytes": number[] }` | `null`. Writes the report as a PowerPoint presentation. `path` must be a full path that ends with `.pptx`. `bytes` must be a ZIP file with a maximum of 50 MB, or the command gives `VALIDATION_FAILED`. |
 | `dashboard_list` | `{ "projectId" }` | `Dashboard[]`, the dashboards of older versions, the dashboard changed last first |
 | `statistics_status` | none | `{ "available", "version", "message" }`. `available` is false when `uv` is not installed. `message` tells the user what to do. |
-| `statistics_run` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "test": StatTest }` | `Job` with the operation `statistics.test`. The job runs the test in the Python Worker. On success, `result_ref` is the id of the saved analysis. Data that do not fit the test fail the job with `VALIDATION_FAILED`. Without `uv`, the job fails with `WORKER_UNAVAILABLE`. |
+| `statistics_run` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "test": StatTest, "expectation"?: string \| null }` | `Job` with the operation `statistics.test`. The job runs the test in the Python Worker. `expectation` is the idea of the user before the test, with a maximum of 1 000 characters. The result keeps it. On success, `result_ref` is the id of the saved analysis. Data that do not fit the test fail the job with `VALIDATION_FAILED`. Without `uv`, the job fails with `WORKER_UNAVAILABLE`. |
 | `analysis_list` | `{ "datasetId" }` | `Analysis[]`, newest first |
 | `analysis_delete` | `{ "analysisId" }` | `null` |
 | `model_train` | `{ "datasetId", "versionId": string \| null, "steps": Step[], "name", "spec": ModelSpec }` | `Job` with the operation `model.train`. On success, `result_ref` is the id of the saved model. |
@@ -228,16 +228,28 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 
 | `test` | Fields | Test |
 | --- | --- | --- |
-| `t_test` | `column`, `group` | Welch t-test of a number column in the 2 groups of `group`. |
-| `anova` | `column`, `group` | One-way ANOVA of a number column in 2 to 50 groups. |
-| `chi_square` | `left`, `right` | Chi-square test of independence of 2 columns with 2 to 50 categories each. |
+| `compare` | `column`, `group`, `method`: `auto`, `means` or `ranks` | Compares a number in 2 to 50 groups: Welch t-test or Welch ANOVA for the means, Mann-Whitney or Kruskal-Wallis for the ranks. More than 2 groups also have a table of the pairs. |
+| `paired` | `before`, `after`, `method`: `auto`, `means` or `ranks` | Compares two numbers of the same row: paired t-test or Wilcoxon signed-rank test. |
+| `correlation` | `left`, `right`, `method`: `auto`, `pearson`, `spearman` or `kendall` | Relation of two numbers. The table has a sample of the rows for the chart. |
+| `chi_square` | `left`, `right` | Chi-square test of independence of 2 columns with 2 to 50 categories each. A 2 × 2 table with few rows uses the Fisher exact test. |
+| `logistic` | `target`, `features`, `positive` (or `null`) | Logistic regression of a column with 2 values. The table has the odds ratio of each feature. `positive` is the value to explain. |
+| `ab_test` | `variant`, `outcome`, `control` (or `null`) | Compares the 2 variants of an experiment: two proportions or Welch t-test. It checks that the split of the rows is equal. |
+| `survival` | `duration`, `event` (or `null`), `group` (or `null`) | Kaplan-Meier curve of the time until an event. With `group`, also the log-rank test. Without `event`, all the rows have the event. |
+| `simulation` | `date`, `value`, `horizon`, `target` (or `null`) | 5 000 simulations of the sum of `value` in the next periods, and the part that gets to `target`. |
 | `normality` | `column` | Shapiro-Wilk test (5 000 values or fewer) or D'Agostino K² test. 8 or more values. |
-| `regression` | `target`, `features` | Linear regression with an intercept, 1 to 10 number features. Rows with a null are not used. |
+| `regression` | `target`, `features` | Linear regression with an intercept, 1 to 10 features. A feature is a number or a category. Rows with a null are not used. |
 | `discover` | `measure`, `dimensions`, `date` (or `null`) | Ranks up to 15 patterns of `measure`: a leader, a concentration and a mean gap for each of 1 to 10 dimensions, and a monthly trend and the last month change for the date. The table has `Finding`, `Detail` and `Strength` (0 to 1). |
 | `forecast` | `date`, `value`, `horizon` | Holt-Winters forecast of the sum of `value` by period of `date`, 1 to 365 periods. The table has the history and the forecast with a 95% interval. |
 
 `Analysis` is `{ "id", "dataset_id", "version_id", "title", "test", "steps", "result", "created_at" }`.
-`result` is `{ "metrics": [{ "name", "value": number | null }], "table": { "columns", "rows": string[][] } | null, "conclusion" }`. The conclusion uses the level 0.05.
+`result` is `{ "metrics": [{ "name", "value": number | null }], "table": { "columns", "rows": string[][] } | null, "conclusion", "study"?: Study }`. The conclusion uses the level 0.05.
+
+`Study` is `{ "expectation": string | null, "method", "reason", "hypothesis": string | null, "assumptions": [{ "name", "ok": boolean | null, "detail" }], "effect": { "name", "value", "low", "high", "size" } | null, "limits": string[], "details": table | null }`:
+
+- `ok` is `null` when the data cannot show if the assumption is true.
+- `low` and `high` are the 95% interval of the effect. `size` is its size in words.
+- `details` is a second table, for example the comparison of each pair of groups.
+- An analysis before stage 18 has no `study`. Its `t_test` or `anova` comes back as `compare`.
 
 `ModelSpec` is `{ "task": "regression" | "classification" | "segments" | "anomalies", "algorithm": "auto" | "linear" | "random_forest" | "gradient_boosting", "target", "features": string[], "date"?: string }`, with 1 to 50 features (spec 11.15 and 11.22). `segments` and `anomalies` have an empty `target`. With `auto`, the worker compares all algorithms. With `date`, the newest 20% of the rows are the test rows.
 `Model` is `{ "id", "project_id", "dataset_id", "version_id", "name", "spec", "steps", "result", "created_at" }`. `result` is a `StatResult` with the scores on 20% of the rows, the permutation importance of each feature and a `report`. A model of an older version of Datara has no `report`.

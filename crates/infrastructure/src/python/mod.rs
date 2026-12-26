@@ -466,6 +466,7 @@ fn internal() -> DomainError {
 #[cfg(test)]
 mod tests {
     use datara_domain::connection::{DatabaseKind, Security};
+    use datara_domain::statistics::Comparison;
 
     use super::*;
 
@@ -518,19 +519,26 @@ mod tests {
         polars::prelude::ParquetWriter::new(std::fs::File::create(&data).unwrap())
             .finish(&mut frame)
             .unwrap();
-        let test = StatTest::TTest {
+        let test = StatTest::Compare {
             column: "value".into(),
             group: "group".into(),
+            method: Comparison::Auto,
         };
         let result = worker.run(&data, &test).await.unwrap();
         let p = result.metrics.iter().find(|m| m.name == "p-value").unwrap();
         assert!(p.value.unwrap() < 0.05);
+        let study = result.study.unwrap();
+        assert!(
+            study.effect.unwrap().high.unwrap() < 0.0,
+            "a is less than b"
+        );
 
         let first = worker.idle.lock().await.as_ref().and_then(|p| p.child.id());
         assert!(first.is_some(), "the process waits for the next request");
-        let bad = StatTest::TTest {
+        let bad = StatTest::Compare {
             column: "group".into(),
             group: "value".into(),
+            method: Comparison::Auto,
         };
         let err = worker.run(&data, &bad).await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::ValidationFailed);

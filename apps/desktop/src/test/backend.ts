@@ -179,8 +179,8 @@ export const analysis = {
   id: "019b2c4e-0000-7000-8000-0000000000a1",
   dataset_id: dataset.id,
   version_id: versions[0].id,
-  title: "t-test of precio by producto",
-  test: { test: "t_test", column: "precio", group: "producto" },
+  title: "precio by producto",
+  test: { test: "compare", column: "precio", group: "producto", method: "auto" },
   steps: [],
   result: {
     metrics: [
@@ -190,6 +190,19 @@ export const analysis = {
     ],
     table: { columns: ["Group", "Rows"], rows: [["Café", "3"], ["Té", "4"]] },
     conclusion: "p = 0.012 < 0.05: the means of Café and Té are different.",
+    study: {
+      expectation: "Café costs more",
+      method: "Welch t-test",
+      reason: "The means are a good summary of the 2 groups.",
+      hypothesis: "The mean of `precio` is the same in the 2 groups.",
+      assumptions: [
+        { name: "Independent rows", ok: null, detail: "Each row must be a different case." },
+        { name: "Sufficient rows", ok: false, detail: "The smallest group has 3 rows." },
+      ],
+      effect: { name: "Mean of Café minus mean of Té", value: 2.1, low: 0.3, high: 3.9, size: "large" },
+      limits: ["The test used 7 of 7 rows.", "The result does not show a cause."],
+      details: null,
+    },
   },
   created_at: "2026-12-19T10:00:00Z",
 };

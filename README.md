@@ -18,7 +18,7 @@ Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-t
 - Get the best correction for each problem, with the reason. Split a column of names, parts or lists with a preview.
 - Connect tables in a model. Write measures with DAX or Excel formulas.
 - Make a quick report with goals, or drag fields to a page. Export HTML, PDF, PowerPoint or images.
-- Run statistics tests, forecasts and opportunity discovery.
+- Ask a question, and get the statistics method, the size of the effect and its limits. Datara also makes forecasts, simulations and A/B tests.
 - Write Python and SQL in a notebook with all the tables of the project. Save a result as a table, and open or export Jupyter files.
 - Let Datara recommend what to predict, compare the models and tell you if you can use the best one. It also finds segments and unusual rows.
 - Follow the guide from a question to a verified report. Datara finds the tables in a disordered file, and it recommends the corrections and the charts.

@@ -43,38 +43,6 @@ def metrics(response):
     return {m["name"]: m["value"] for m in response["result"]["metrics"]}
 
 
-def test_t_test_finds_a_difference(dataset):
-    response = call(dataset, {"test": "t_test", "column": "value", "group": "group"})
-    assert response["status"] == "completed"
-    assert metrics(response)["p-value"] < 0.05
-    assert response["result"]["table"]["rows"][0][:2] == ["a", "5"]
-
-
-def test_t_test_needs_two_groups(dataset):
-    response = call(dataset, {"test": "t_test", "column": "value", "group": "three"})
-    assert response["status"] == "failed"
-    assert response["error"]["message"] == "The column `three` has 3 groups. A t-test needs 2 groups. Use ANOVA for more groups."
-
-
-def test_anova_and_chi_square(dataset):
-    anova = call(dataset, {"test": "anova", "column": "value", "group": "three"})
-    assert anova["status"] == "completed"
-    assert metrics(anova)["Degrees of freedom between groups"] == 2
-    chi = call(dataset, {"test": "chi_square", "left": "group", "right": "three"})
-    assert chi["status"] == "completed"
-    assert chi["result"]["table"]["columns"] == ["group \\ three", "x", "y", "z"]
-
-
-def test_normality_and_regression(dataset):
-    normal = call(dataset, {"test": "normality", "column": "value"})
-    assert normal["status"] == "completed"
-    assert "Shapiro-Wilk W" in metrics(normal)
-    fit = call(dataset, {"test": "regression", "target": "size", "features": ["value"]})
-    assert fit["status"] == "completed"
-    assert metrics(fit)["R²"] > 0.9
-    assert [row[0] for row in fit["result"]["table"]["rows"]] == ["Intercept", "value"]
-
-
 def test_user_errors_and_protocol_errors(dataset):
     text = call(dataset, {"test": "normality", "column": "label"})
     assert text["error"]["message"] == "The column `label` is not a number column."

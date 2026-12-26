@@ -16,6 +16,15 @@ A process works on one request at a time. The app starts a second process for a 
 The request has `protocol_version`, `request_id`, `operation`, `input.dataset_path` and `parameters`.
 The response has `status` `completed` with a `result`, or `failed` with an `error`.
 
+## Statistics
+
+`research.py` has one function for each question. `worker.py` reads the columns and calls it.
+Each answer has `metrics`, `table`, `conclusion` and `study`. The function `answer` makes this shape.
+
+- A question selects its method from the data and gives the reason. A parameter can change the method.
+- `tests/test_research.py` compares the numbers with SciPy and statsmodels.
+- `common.py` has the text and number functions of all the files.
+
 ## Databases
 
 `databases.py` has three operations: `databases.test`, `databases.tables` and `databases.read`.
