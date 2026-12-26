@@ -22,11 +22,11 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 20. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 21. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
-| A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas | REST, Google Sheets, BigQuery, Snowflake |
+| A. Conexiones | CSV, TSV, Excel, JSON, Parquet, SQLite, plugins, direcciones web, respuestas JSON de un servicio, hojas de Google compartidas, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas. Servicios con clave: solo con el notebook | BigQuery, Snowflake |
 | B. Automatización | Receta que se repite en cada refresco, orden de dependencias, reintentos, registro por tabla, cambios de columnas, exportación CSV, XLSX y Parquet | Programación: solo con Datara abierto | Avisos por correo, refresco con Datara cerrado |
 | C. Estadística | Grupos y pares con medias o rangos, correlación de Pearson, Spearman y Kendall, chi-cuadrado y Fisher, regresión lineal y logística, componentes principales, A/B, supervivencia, simulación, pronóstico, segmentos, filas raras, tamaño de efecto, supuestos y límites | — | Inferencia causal sin experimento |
 | D. Machine learning | Comparación automática, validación cruzada, búsqueda de ajustes, matriz de confusión, curvas ROC y PR, límite según el costo, importancia, explicación de cada predicción, aviso de sobreajuste y de fuga de datos, comprobación con datos posteriores | — | Paso de limpieza dentro del modelo, series con muchos grupos |
@@ -35,7 +35,7 @@ El estado se comprobó con el código al terminar la Etapa 20. **Hecho** tiene p
 | G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
 | H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
 | I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
-| J. Empresa | Proyectos separados, registro de decisiones, hashes y SBOM | — | Copia y exportación de un proyecto, actualización firmada, permisos |
+| J. Empresa | Proyectos separados, proyecto completo en un archivo `.dtr`, copia de todos los proyectos, copia diaria de los metadatos, registro de decisiones, hashes y SBOM | — | Actualización firmada, permisos |
 
 El motor de SQL es Polars. DuckDB no está en la aplicación, porque Polars cubre las consultas y evita una compilación larga.
 
@@ -52,7 +52,7 @@ Cada etapa es un pull request con pruebas, documentación y una página de acept
 | 18 | Estadística de investigación | 2. Laboratorio | Hipótesis, método, supuestos, resultado y límites |
 | 19 | Ciencia de datos | 2. Laboratorio | Experimentos que se comparan y modelos que se vigilan |
 | 20 | BI avanzado y plantillas | 3. Inteligencia empresarial | Dashboards por área con comparación de periodos y alertas |
-| 21 | Plataforma | 4. Plataforma empresarial | Copias, proyectos portables, más conectores, versión firmada |
+| 21 | Plataforma | 4. Plataforma empresarial | Copias, proyectos portables y datos de la web |
 | 22 | Laboratorio inteligente | 5. Innovación | Investigación con IA que el usuario supervisa |
 
 Los siete espacios de trabajo de la visión no son siete aplicaciones. Son las vistas actuales, que crecen con cada etapa: Data, SQL, Analyze, Notebook, Report, Flows y Deliver.

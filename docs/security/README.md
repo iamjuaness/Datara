@@ -11,6 +11,7 @@ This page tells what Datara protects, how it does it, and what it does not do.
 | AI conclusions | The question, and the groups and the values of the charts of the plan. Never the rows, and never a chart with groups of personal data. | The same provider, only when the user creates the dashboard with **Write the conclusions too** |
 | AI Analyst, list of models | No user data | OpenRouter, only when the user selects it and has a key |
 | Database connections | The query, the user name and the password. The rows come from the server to this computer. | The server that the user entered, only when the user connects, sees a table, imports it or refreshes it |
+| Web addresses | The address that the user entered. No user data. | The server of the address, only when the user enters it or refreshes the table, also with a schedule |
 | Packages of the notebook | The name of the package. | PyPI, only when the user selects **Install** in **Packages** |
 | Code of a notebook | What the code of the user sends. Datara does not control it. | The addresses in the code, only when the user runs the cell |
 | First run of the Python Worker | No user data. It downloads Python, if the computer does not have it, and the locked packages. | GitHub and PyPI |
@@ -26,6 +27,16 @@ The step **Hide personal data** replaces the values with codes or asterisks:
 - The code comes from a hash of the value and the ID of the project. The exported reports do not contain this ID.
 - **Caution:** a person with the project folder can try values and find the one of a code. The codes protect a report, not the project folder.
 - The file of the user and the versions before the step keep the original values on this computer.
+
+## Project files
+
+A `.dtr` file can come from another person. Datara runs nothing of its content.
+
+- Datara checks the hash of each data file, and it refuses a path outside the project. A damaged file leaves nothing on the computer.
+- The file has no trained models, because a saved model can run code. It has no passwords, and the home folder of the user shows as `~`.
+- **Caution:** the file has all the versions of the tables, also the values before **Hide personal data**.
+- **Caution:** the file has the complete web addresses. If an address contains a key, the other person can read it.
+- **Caution:** a refresh reads the sources that the project names. Look at the sources in the **Flow** view before you refresh a project of another person.
 
 ## Code of a notebook
 
@@ -53,6 +64,9 @@ The step **Hide personal data** replaces the values with codes or asterisks:
 | A plugin attacks the computer | WebAssembly with no imports, a memory limit and a fuel limit (ADR-014). | `a_plugin_cannot_use_the_computer_or_run_without_end` |
 | A plugin id leaves its folder | The id has only lowercase letters, digits and hyphens. | `a_manifest_with_unsafe_fields_is_refused` |
 | An import changes a database | SQLite databases open read-only. A table name must be in the schema. | `reads_tables_and_views_with_their_types` |
+| A project file writes outside its folder, or its data changed | Datara accepts only the paths of the versions of the tables, and it compares the hash of each file. | `a_damaged_file_leaves_nothing` |
+| A web address gives a page or a very large file | Datara accepts only `http` and `https`, refuses a page, and stops at 2 GB. It refuses an address with a password. | `an_address_without_a_file_tells_the_cause` |
+| A damaged list of projects loses the work | Datara makes a daily copy and keeps seven. It keeps the damaged file too. | `a_damaged_database_opens_from_its_last_copy` |
 | A report runs a script | The report escapes its text, keeps only PNG images and has a CSP. | `report.test.ts` |
 | A dependency has a known fault | The CI runs `cargo deny check` and `pnpm audit`. | `.github/workflows/ci.yml` |
 

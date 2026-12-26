@@ -9,6 +9,8 @@ ADR-014 gives the reasons. `plugins/connectors/json-lines` is a complete example
 2. Select **Install plugin** in the Plugins card.
 3. Select the `.wasm` file.
 
+Datara reads JSON files itself. If a plugin has the same extension, for example `jsonl`, Datara uses the plugin.
+
 Datara checks the file and copies it to `plugins/<id>.wasm` in its data folder.
 A plugin with the same id replaces the installed one.
 

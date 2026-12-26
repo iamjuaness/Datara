@@ -4,12 +4,14 @@ Discover what data holds. Open a CSV file, analyze it and make a dashboard with 
 
 Datara is a free, local-first desktop app for data analysis. Its views work like the views of Power BI and Tableau. Stack: Tauri 2, Rust, React, TypeScript.
 
-Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-technical-spec.md` are complete, and also stages 14 to 20 of `docs/specifications/professional-evolution.md`. That document tells which functions are complete, partial or future, and the next stages.
+Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-technical-spec.md` are complete, and also stages 14 to 21 of `docs/specifications/professional-evolution.md`. That document tells which functions are complete, partial or future, and the next stages.
 
 ## Functions
 
-- Import CSV, TSV, Excel, Parquet and SQLite files. Plugins add more file types.
+- Import CSV, TSV, Excel, JSON, Parquet and SQLite files. Plugins add more file types.
+- Read a file, a JSON service or a shared Google sheet from its web address, and refresh it.
 - Connect to PostgreSQL, MySQL, SQL Server and Oracle. Import a table or a query, and refresh it with the new rows only.
+- Save a complete project in one `.dtr` file, and open it on another computer. Copy all the projects to a folder.
 - Set quality rules for a table. A rule can stop a refresh, and then the table keeps its last data.
 - Write a data dictionary, see the origin and the uses of each column, and hide personal data with codes.
 - Give a report with a cover, conclusions, the method, the sources and the limits. Datara writes the method from the real steps.
