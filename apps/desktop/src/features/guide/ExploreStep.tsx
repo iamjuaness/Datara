@@ -1,5 +1,6 @@
-import { Check, Plus } from "lucide-react";
+import { Check, FlaskConical, Plus } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router";
 import { Button, Card, Select } from "../../components/ui";
 import type { ReportDoc } from "../report/doc";
 import { addCharts } from "../report/edit";
@@ -10,6 +11,8 @@ import { VisualBody } from "../report/VisualBody";
 import { useWorkspace, WorkspaceContext } from "../workspace/context";
 import { recommendCharts, type Recommendation } from "./charts";
 import { corrections } from "./cleaning";
+import { goalsOf } from "../models/goals";
+import { rolesOf } from "../analyze/roles";
 import type { TableProfile } from "./useProfiles";
 
 /** `true` if the report has a chart of this kind with these fields. */
@@ -21,7 +24,7 @@ function isIn(report: ReportDoc, { visual }: Recommendation): boolean {
 /** The charts that Datara recommends for a table, with the real data, the question and the reason. */
 export function ExploreStep({ profiles, onClean }: { profiles: Record<string, TableProfile>; onClean: () => void }) {
   const workspace = useWorkspace();
-  const { tables, tableId, selectTable, model, report } = workspace;
+  const { project, tables, tableId, selectTable, model, report } = workspace;
   const table = tables.find((t) => t.id === tableId) ?? tables[0];
   const facts = useFacts(table);
   const [key, setKey] = useState("");
@@ -100,6 +103,19 @@ export function ExploreStep({ profiles, onClean }: { profiles: Record<string, Ta
           })}
         </ul>
       </WorkspaceContext>
+      <Card title="Go further with machine learning" description="Datara compares the models on this computer and tells you if you can use the best one.">
+        <ul className="mb-3 flex flex-col gap-1">
+          {goalsOf(rolesOf(table, facts.data)).map((goal) => (
+            <li key={goal.title}>
+              <strong className="font-medium">{goal.title}.</strong> <span className="text-text-muted">{goal.reason}</span>
+            </li>
+          ))}
+        </ul>
+        <Link to={`/projects/${project.id}/analyze?tool=models`} className="inline-flex items-center gap-2 text-accent hover:underline">
+          <FlaskConical size={16} aria-hidden />
+          Open machine learning
+        </Link>
+      </Card>
     </div>
   );
 }

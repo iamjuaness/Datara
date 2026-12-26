@@ -8,7 +8,7 @@ import { StartedJob, useStartedJob } from "../jobs/StartedJob";
 import { columnRef } from "../model/doc";
 import { DATE_PARTS } from "../report/doc";
 import { EChart } from "../report/EChart";
-import { AUTO, formatMetric, formatNumber } from "../report/format";
+import { AUTO, formatMetric, formatNumber, plain } from "../report/format";
 import { COLORS } from "../report/palette";
 import { DATE_FORMULAS } from "../report/query";
 import { forecastOption } from "./forecast";
@@ -235,9 +235,6 @@ export function StatisticsCard({
     </Card>
   );
 }
-
-/** The worker marks the names with a code mark. */
-const plain = (text: string) => text.replace(/`/g, "");
 
 /** The text of a result in the report. The patterns are the result of a discovery. */
 function findingText({ test, result }: Analysis): string {

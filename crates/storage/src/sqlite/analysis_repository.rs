@@ -135,6 +135,7 @@ mod tests {
                 }],
                 table: None,
                 conclusion: "The test cannot give a p-value for these data.".into(),
+                report: None,
             },
             created_at: now,
         };

@@ -29,7 +29,7 @@ pub type Refresh = datara_application::refresh::RefreshService<
     SqliteDatasetRepository,
     LocalStorageProvider,
     PolarsTabularReader,
-    datara_infrastructure::polars::PolarsDatasetReader::default(),
+    datara_infrastructure::polars::PolarsDatasetReader,
 >;
 
 /// The import options from the import dialog. The file extension selects the format.
@@ -316,6 +316,7 @@ mod tests {
                 models::model_list,
                 models::model_delete,
                 models::model_predict,
+                models::model_predict_one,
                 dataset_refresh,
                 crate::commands::plugins::plugin_list,
                 crate::commands::plugins::plugin_install,
@@ -1446,6 +1447,15 @@ mod tests {
         let models = invoke(&app, "model_list", json!({ "projectId": project_id })).unwrap();
         assert_eq!(models[0]["id"], job["result_ref"]);
         assert!(models[0]["result"]["metrics"][0]["value"].as_f64().unwrap() > 0.9);
+        assert_eq!(models[0]["result"]["report"]["level"], "good");
+        let one = invoke(
+            &app,
+            "model_predict_one",
+            json!({ "modelId": models[0]["id"], "values": { "size": "30", "region": "north" } }),
+        )
+        .unwrap();
+        let price: f64 = one["conclusion"].as_str().unwrap().parse().unwrap();
+        assert!((price - 350.0).abs() < 5.0, "{one}");
         let file = app
             .data
             .path()
@@ -1473,6 +1483,12 @@ mod tests {
         assert!(!file.exists());
         let models = invoke(&app, "model_list", json!({ "projectId": project_id })).unwrap();
         assert!(models.as_array().unwrap().is_empty());
+
+        // A task without a target reads only the features.
+        let spec =
+            json!({ "task": "segments", "algorithm": "auto", "features": ["size", "region"] });
+        let job = worker_job(&app, &train("Segments", spec).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
     }
 
     #[test]

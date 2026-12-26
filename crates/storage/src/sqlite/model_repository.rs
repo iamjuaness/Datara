@@ -95,7 +95,7 @@ fn from_row(row: &SqliteRow) -> Result<Model, DomainError> {
 
 #[cfg(test)]
 mod tests {
-    use datara_domain::model::{Algorithm, ModelSpec, ModelTask};
+    use datara_domain::model::{Algorithm, ModelLevel, ModelReport, ModelSpec, ModelTask};
     use datara_domain::project::{Project, ProjectName, ProjectRepository};
     use datara_domain::statistics::StatResult;
     use datara_shared::ids::{DatasetId, DatasetVersionId};
@@ -123,12 +123,24 @@ mod tests {
                 algorithm: Algorithm::Linear,
                 target: "price".into(),
                 features: vec!["size".into()],
+                date: None,
             },
             steps: vec![],
             result: StatResult {
                 metrics: vec![],
                 table: None,
                 conclusion: String::new(),
+                report: Some(ModelReport {
+                    algorithm: Some(Algorithm::Linear),
+                    level: Some(ModelLevel::Good),
+                    score_name: "R²".into(),
+                    candidates: vec![],
+                    notes: vec![],
+                    confusion: None,
+                    positive: None,
+                    points: vec![(1.0, 1.5)],
+                    inputs: vec![],
+                }),
             },
             created_at: now,
         };

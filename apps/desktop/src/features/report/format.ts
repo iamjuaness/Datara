@@ -26,6 +26,9 @@ export function formatMetric(value: number, name = ""): string {
   return new Intl.NumberFormat("en", Math.abs(value) >= 1000 ? { maximumFractionDigits: 0 } : { maximumSignificantDigits: 4 }).format(value);
 }
 
+/** Removes the code marks that the worker puts around a name. */
+export const plain = (text: string) => text.replace(/`/g, "");
+
 /** The text of a tick of a value axis: short from 10 000. */
 export function formatTick(value: number, format: Format = AUTO): string {
   return formatNumber(value, { ...format, short: true, decimals: null });

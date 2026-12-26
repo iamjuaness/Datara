@@ -148,6 +148,134 @@ def test_train_and_predict_with_a_saved_model(tmp_path):
     assert bad["error"]["message"] == "The target `kind` is not a number column. Use classification."
 
 
+@pytest.fixture
+def people(tmp_path):
+    """A table like Titanic: a class to predict, a row number, a name, blanks and dates."""
+    import datetime
+    import random
+
+    random.seed(7)
+    rows = 300
+    sex = [random.choice(["male", "female"]) for _ in range(rows)]
+    age = [None if random.random() < 0.1 else random.uniform(1, 80) for _ in range(rows)]
+    table = pa.table(
+        {
+            "id": list(range(1, rows + 1)),
+            "Año": [random.choice([1, 2, 3]) for _ in range(rows)],
+            "sex": sex,
+            "age": age,
+            "name": [f"person {i} {random.random()}" for i in range(rows)],
+            "same": ["x"] * rows,
+            "day": [datetime.date(2024, 1, 1) + datetime.timedelta(days=i) for i in range(rows)],
+            "saved": [(s == "female") == (random.random() < 0.9) for s in sex],
+        }
+    )
+    path = tmp_path / "people.parquet"
+    pq.write_table(table, path)
+    return str(path), str(tmp_path / "models" / "m.joblib"), str(tmp_path / "out.parquet")
+
+
+FEATURES = ["id", "Año", "sex", "age", "name", "same"]
+
+
+def test_the_automatic_mode_compares_models_and_explains_the_best(people):
+    data, model, out = people
+    spec = {"task": "classification", "algorithm": "auto", "target": "saved", "features": FEATURES, "model_path": model}
+    fit = model_call("models.train", data, spec)
+    assert fit["status"] == "completed", fit
+    json.dumps(fit, allow_nan=False)
+    result, report = fit["result"], fit["result"]["report"]
+    assert [c["algorithm"] for c in report["candidates"]] == ["baseline", "linear", "gradient_boosting", "random_forest"]
+    chosen = [c for c in report["candidates"] if c["chosen"]]
+    assert [c["algorithm"] for c in chosen] == [report["algorithm"]]
+    assert chosen[0]["score"] > report["candidates"][0]["score"]
+    assert report["level"] == "good"
+    assert result["table"]["rows"][0][::2] == ["sex", "Highest with `female`, lowest with `male`"]
+    notes = " ".join(report["notes"])
+    assert all(f"does not use `{name}`" in notes for name in ("id", "name", "same"))
+    assert sum(map(sum, report["confusion"]["counts"])) == 60
+    assert [i["name"] for i in report["inputs"]] == ["sex", "Año", "age"]
+
+    one = model_call("models.predict_one", "", {"model_path": model, "values": {"sex": "female", "age": ""}})
+    assert one["result"]["conclusion"] == "true"
+    assert one["result"]["metrics"][0]["value"] > 0.7
+    bad = model_call("models.predict_one", "", {"model_path": model, "values": {"age": "old"}})
+    assert bad["error"]["message"] == "The value of `age` is not valid: old."
+    assert model_call("models.predict", data, {"model_path": model, "output_path": out})["status"] == "completed"
+    assert pq.read_table(out).column_names[-2:] == ["prediction", "prediction_confidence"]
+
+
+def test_a_column_that_counts_the_rows_stays_if_its_name_is_not_a_key(tmp_path):
+    path, model = str(tmp_path / "houses.parquet"), str(tmp_path / "m.joblib")
+    pq.write_table(pa.table({"Unnamed: 0": list(range(60)), "size": list(range(60)), "price": [10.0 * i for i in range(60)]}), path)
+    spec = {"task": "regression", "algorithm": "linear", "target": "price", "features": ["Unnamed: 0", "size"], "model_path": model}
+    result = model_call("models.train", path, spec)["result"]
+    assert result["metrics"][0]["value"] > 0.99
+    assert [row[0] for row in result["table"]["rows"]] == ["size"]
+    assert "`size` goes up by 1 in each row" in " ".join(result["report"]["notes"])
+
+
+def test_a_date_makes_the_newest_rows_the_test(people):
+    data, model, _ = people
+    spec = {"task": "regression", "algorithm": "auto", "target": "age", "features": ["sex", "day"], "date": "day"}
+    fit = model_call("models.train", data, {**spec, "model_path": model})["result"]
+    table = pq.read_table(data)
+    days = [day for day, age in zip(table["day"].to_pylist(), table["age"].to_pylist()) if age is not None]
+    assert f"from {days[int(len(days) * 0.8)]}" in " ".join(fit["report"]["notes"])
+    # The age is random, so an honest score tells that the model does not help.
+    assert fit["report"]["level"] == "weak"
+    assert "day (month)" in [row[0] for row in fit["table"]["rows"]]
+    assert "day (hour)" not in [row[0] for row in fit["table"]["rows"]]
+    one = model_call("models.predict_one", "", {"model_path": model, "values": {"day": "2024-12-24"}})
+    assert one["status"] == "completed", one
+
+
+def test_segments_and_unusual_rows(tmp_path):
+    import random
+
+    random.seed(3)
+    small = [(random.gauss(10, 1), random.gauss(5, 1), "home") for _ in range(120)]
+    large = [(random.gauss(100, 1), random.gauss(50, 1), "office") for _ in range(60)]
+    rows = [*small, *large, (100_000.0, 5.0, "home")]
+    data = str(tmp_path / "clients.parquet")
+    pq.write_table(pa.table({"sales": [r[0] for r in rows], "visits": [r[1] for r in rows], "kind": [r[2] for r in rows]}), data)
+    out, model = str(tmp_path / "out.parquet"), str(tmp_path / "m" / "m.joblib")
+    spec = {"algorithm": "auto", "features": ["sales", "visits", "kind"], "model_path": model}
+
+    found = model_call("models.train", data, {**spec, "task": "segments"})
+    assert found["status"] == "completed", found
+    table = found["result"]["table"]["rows"]
+    # The row with very large sales goes to the segment with large sales.
+    assert [int(row[1]) for row in table] == [120, 61]
+    assert "`kind` is office in 98%" in table[1][3]
+    model_call("models.predict", data, {"model_path": model, "output_path": out})
+    assert pq.read_table(out).column("segment").to_pylist()[:121].count("Segment 1") >= 120
+
+    unusual = model_call("models.train", data, {**spec, "task": "anomalies"})
+    assert unusual["result"]["table"]["rows"][0][0] == "181"
+    assert "`sales` is 100000" in unusual["result"]["table"]["rows"][0][1]
+    model_call("models.predict", data, {"model_path": model, "output_path": out})
+    assert pq.read_table(out).column("unusual").to_pylist()[180] is True
+
+
+def test_the_process_answers_more_than_one_request_in_utf8(people):
+    import subprocess
+    import sys
+
+    data, model, _ = people
+    train = {"task": "regression", "algorithm": "linear", "target": "Año", "features": ["age"], "model_path": model}
+    lines = [
+        json.dumps(
+            {"protocol_version": "1.0", "request_id": str(i), "operation": "models.train", "input": {"dataset_path": data}, "parameters": train},
+            ensure_ascii=False,
+        )
+        for i in range(2)
+    ]
+    done = subprocess.run([sys.executable, "-I", worker.__file__], input="\n".join([*lines, ""]).encode(), capture_output=True, timeout=120)
+    answers = [json.loads(line) for line in done.stdout.splitlines()]
+    assert [(a["request_id"], a["status"]) for a in answers] == [("0", "completed"), ("1", "completed")], done.stderr
+
+
 def test_the_texts_of_numbers_have_no_powers_of_10():
     values = [35660.4, 1234567.8, 0.40471, 0.00001269, -0.0000001, 5]
     assert [worker.text(v) for v in values] == ["35660", "1234568", "0.4047", "0.000013", "0", "5"]

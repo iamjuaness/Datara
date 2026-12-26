@@ -1,5 +1,8 @@
-//! Model commands: `model_train`, `model_list`, `model_delete` and `model_predict` (spec 11.15).
+//! Model commands: `model_train`, `model_list`, `model_delete`, `model_predict` and
+//! `model_predict_one` (spec 11.15).
 //! `model_train` and `model_predict` run in a job.
+
+use std::collections::BTreeMap;
 
 use datara_application::models::{ModelService, PREDICT_OPERATION, TRAIN_OPERATION};
 use datara_domain::dataset::transform::Step;
@@ -98,7 +101,17 @@ pub async fn model_delete(models: State<'_, Models>, model_id: ModelId) -> Resul
     Ok(models.delete(model_id).await?)
 }
 
-/// Starts a job that adds a `prediction` column to the recipe result of a version and saves
+/// Uses a model with one row that the user wrote. The conclusion is the prediction.
+#[tauri::command]
+pub async fn model_predict_one(
+    models: State<'_, Models>,
+    model_id: ModelId,
+    values: BTreeMap<String, String>,
+) -> Result<StatResult, IpcError> {
+    Ok(models.predict_one(model_id, &values).await?)
+}
+
+/// Starts a job that adds the columns of the model to the recipe result of a version and saves
 /// it as the new current version. The job `result_ref` is the id of the new version.
 #[tauri::command]
 pub async fn model_predict(

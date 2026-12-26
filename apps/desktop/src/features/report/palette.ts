@@ -4,7 +4,7 @@ import type { Theme } from "../../lib/theme";
  * The colors of the visuals. The order of the series colors keeps neighbors apart for users with color
  * blindness, so a chart never sorts or repeats them. The first three also work for scattered points.
  */
-type Colors = {
+export type Colors = {
   series: string[];
   /** The ramp for a value, from small to large. */
   ramp: string[];
