@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use datara_domain::connection::{DatabaseReader, RemoteRead, RemoteTable, Server};
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::model::ModelSpec;
+use datara_domain::model::{CheckResult, ModelSpec};
 use datara_domain::statistics::{EngineStatus, StatResult, StatTest, StatisticsEngine};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -303,8 +303,23 @@ impl StatisticsEngine for PythonWorker {
             .await
     }
 
-    async fn predict(&self, data: &Path, model: &Path, output: &Path) -> Result<(), DomainError> {
-        let parameters = serde_json::json!({ "model_path": model, "output_path": output });
+    async fn check(&self, data: &Path, model: &Path) -> Result<CheckResult, DomainError> {
+        self.call(
+            "models.check",
+            data,
+            serde_json::json!({ "model_path": model }),
+        )
+        .await
+    }
+
+    async fn predict(
+        &self,
+        data: &Path,
+        model: &Path,
+        output: &Path,
+        threshold: Option<f64>,
+    ) -> Result<(), DomainError> {
+        let parameters = serde_json::json!({ "model_path": model, "output_path": output, "threshold": threshold });
         self.call::<StatResult>("models.predict", data, parameters)
             .await
             .map(|_| ())

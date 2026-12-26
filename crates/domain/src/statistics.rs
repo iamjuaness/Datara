@@ -21,6 +21,9 @@ pub const MAX_DIMENSIONS: usize = 10;
 /// The maximum number of periods of a forecast.
 pub const MAX_HORIZON: u32 = 365;
 
+/// The maximum number of columns of a question about the components.
+pub const MAX_COMPONENT_COLUMNS: usize = 30;
+
 /// The maximum number of characters of the idea that the user writes before a test.
 pub const MAX_EXPECTATION_CHARS: usize = 1000;
 
@@ -102,6 +105,8 @@ pub enum StatTest {
         #[serde(default)]
         target: Option<f64>,
     },
+    /// Which number columns change together? The principal components.
+    Components { columns: Vec<String> },
     /// Tests if two category columns are independent.
     ChiSquare { left: String, right: String },
     /// Tests if a number column has a normal distribution.
@@ -174,6 +179,7 @@ impl StatTest {
                 .chain(date)
                 .cloned()
                 .collect(),
+            Self::Components { columns } => columns.clone(),
             Self::Normality { column } => vec![column.clone()],
             Self::Regression { target, features }
             | Self::Logistic {
@@ -208,6 +214,7 @@ impl StatTest {
                 format!("Simulation of {value}, {horizon} periods")
             }
             Self::ChiSquare { left, right } => format!("Chi-square of {left} and {right}"),
+            Self::Components { columns } => format!("Components of {}", columns.join(", ")),
             Self::Normality { column } => format!("Normality of {column}"),
             Self::Forecast {
                 date,
@@ -276,6 +283,14 @@ impl StatTest {
             {
                 Err(invalid(&format!(
                     "Enter a horizon from 1 to {MAX_HORIZON} periods."
+                )))
+            }
+            Self::Components { columns }
+                if !(2..=MAX_COMPONENT_COLUMNS).contains(&columns.len())
+                    || self.columns().len() < columns.len() =>
+            {
+                Err(invalid(&format!(
+                    "Select from 2 to {MAX_COMPONENT_COLUMNS} different columns."
                 )))
             }
             Self::Regression { features, .. } | Self::Logistic { features, .. }
@@ -425,12 +440,22 @@ pub trait StatisticsEngine: Send + Sync {
         values: &BTreeMap<String, String>,
     ) -> impl Future<Output = Result<StatResult, DomainError>> + Send;
 
-    /// Writes `data` with the new columns of the model to `output`.
+    /// Compares `data` with the training data of the model. `data` can have the real values of
+    /// the target.
+    fn check(
+        &self,
+        data: &Path,
+        model: &Path,
+    ) -> impl Future<Output = Result<crate::model::CheckResult, DomainError>> + Send;
+
+    /// Writes `data` with the new columns of the model to `output`. `threshold` is the limit of
+    /// the chance for the value to find, in a target with two values.
     fn predict(
         &self,
         data: &Path,
         model: &Path,
         output: &Path,
+        threshold: Option<f64>,
     ) -> impl Future<Output = Result<(), DomainError>> + Send;
 }
 
@@ -500,6 +525,9 @@ mod tests {
                 target: "y".into(),
                 features: vec!["y".into()],
                 positive: None,
+            },
+            StatTest::Components {
+                columns: vec!["a".into(), "a".into()],
             },
             StatTest::Simulation {
                 date: "d".into(),

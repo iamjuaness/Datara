@@ -325,6 +325,7 @@ mod tests {
                 models::model_delete,
                 models::model_predict,
                 models::model_predict_one,
+                models::model_check,
                 flow::dataset_refresh,
                 flow::flow_get,
                 flow::flow_refresh,
@@ -2085,6 +2086,21 @@ mod tests {
                 models[0]["id"].as_str().unwrap()
             ));
         assert!(file.exists());
+
+        // The training rows are equal to the rows of the check.
+        let job = invoke(
+            &app,
+            "model_check",
+            json!({ "modelId": models[0]["id"], "datasetId": dataset["id"], "versionId": null, "steps": [] }),
+        )
+        .unwrap();
+        let job = worker_job(&app, &job);
+        assert_eq!(job["status"], "completed", "{job}");
+        let checked = invoke(&app, "model_list", json!({ "projectId": project_id })).unwrap();
+        let checks = &checked[0]["result"]["report"]["checks"];
+        assert_eq!(checks[0]["result"]["level"], "stable", "{checks}");
+        assert_eq!(checks[0]["version_number"], 1);
+        assert!(one["table"]["rows"].as_array().unwrap().len() == 3, "{one}");
 
         let job = invoke(
             &app,

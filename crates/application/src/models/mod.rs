@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use datara_domain::dataset::transform::Step;
 use datara_domain::dataset::{DatasetReader, DatasetRepository, DatasetVersion};
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::model::{self, Algorithm, Model, ModelRepository, ModelSpec};
+use datara_domain::model::{
+    self, Algorithm, MAX_CHECKS, Model, ModelCheck, ModelRepository, ModelSpec,
+};
 use datara_domain::statistics::{StatResult, StatisticsEngine};
 use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ModelId, ProjectId};
@@ -18,6 +20,9 @@ pub const TRAIN_OPERATION: &str = "model.train";
 
 /// The job operation of a prediction.
 pub const PREDICT_OPERATION: &str = "model.predict";
+
+/// The job operation of a check with later data.
+pub const CHECK_OPERATION: &str = "model.check";
 
 /// Runs the model use cases.
 #[derive(Debug, Clone)]
@@ -36,7 +41,7 @@ pub struct PreparedTraining {
     label: String,
 }
 
-/// A prediction that [`ModelService::prepare_predict`] checked.
+/// A use of a model on a table that [`ModelService::prepare_use`] checked.
 #[derive(Debug, Clone)]
 pub struct PreparedPrediction {
     extract: PreparedExtract,
@@ -220,14 +225,15 @@ where
         })
     }
 
-    /// Checks a prediction before its job starts. The model and the dataset must be in the
-    /// same project. `None` uses the current version.
+    /// Checks the use of a model before its job starts. `verb` starts the label of the job. The
+    /// model and the dataset must be in the same project. `None` uses the current version.
     ///
     /// # Errors
     ///
     /// `VALIDATION_FAILED`, `DATASET_NOT_FOUND`, or `STORAGE_ERROR`.
-    pub async fn prepare_predict(
+    pub async fn prepare_use(
         &self,
+        verb: &str,
         model_id: ModelId,
         dataset_id: DatasetId,
         version: Option<DatasetVersionId>,
@@ -245,7 +251,7 @@ where
             ));
         }
         let label = format!(
-            "Predict with {} on {} version {}",
+            "{verb} {} on {} version {}",
             model.name, extract.dataset_name, extract.version_number
         );
         Ok(PreparedPrediction {
@@ -253,6 +259,46 @@ where
             model,
             label,
         })
+    }
+
+    /// Compares the table with the training data and keeps the result in the model. Runs in a job.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` if the dataset does not have the model columns or the model is of an
+    /// earlier version, `JOB_CANCELLED`, `WORKER_UNAVAILABLE`, or `STORAGE_ERROR`.
+    pub async fn check(
+        &self,
+        request: PreparedPrediction,
+        job: &JobContext,
+    ) -> Result<(), DomainError> {
+        let id = request.model.id;
+        let root = self.datasets.project_root(request.extract.project_id);
+        job.report(0.05, "Preparing the data");
+        let data = self
+            .datasets
+            .write_extract(&request.extract, &[], &format!("{}-check", ModelId::new()))
+            .await?;
+        job.report(0.3, "Comparing the rows");
+        let file = root.join(Model::file(id));
+        let result = tokio::select! {
+            result = self.engine.check(&data, &file) => result,
+            () = job.cancelled() => Err(cancelled_error()),
+        };
+        self.datasets.remove_file(&data);
+        let check = ModelCheck {
+            created_at: crate::now().to_string(),
+            dataset_name: request.extract.dataset_name,
+            version_number: request.extract.version_number,
+            result: result?,
+        };
+        // Another check can end at the same time, so the model comes from the store again.
+        let mut model = self.model(id).await?;
+        if let Some(report) = &mut model.result.report {
+            report.checks.insert(0, check);
+            report.checks.truncate(MAX_CHECKS);
+        }
+        self.models.save(&model).await
     }
 
     /// Adds the columns of the model and saves the result as the new current version.
@@ -265,6 +311,7 @@ where
     pub async fn predict(
         &self,
         request: PreparedPrediction,
+        threshold: Option<f64>,
         job: &JobContext,
     ) -> Result<DatasetVersion, DomainError> {
         let name = ModelId::new().to_string();
@@ -279,7 +326,7 @@ where
         let result = async {
             job.report(0.2, "Predicting");
             tokio::select! {
-                result = self.engine.predict(&input, &model, &output) => result?,
+                result = self.engine.predict(&input, &model, &output, threshold) => result?,
                 () = job.cancelled() => return Err(cancelled_error()),
             };
             self.datasets
