@@ -273,10 +273,20 @@ mod tests {
                 worker(),
                 datara_storage::sqlite::SqliteModelRepository::new(pool.clone()),
             ))
+            .manage(crate::commands::notebook::Notebooks::new(
+                datasets_service(&pool, &storage),
+                datara_infrastructure::python::PythonNotebooks::new(
+                    worker(),
+                    data.path().join("packages"),
+                ),
+            ))
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
                 projects::project_create,
                 projects::project_list,
+                projects::project_delete,
+                crate::commands::notebook::notebook_state,
+                crate::commands::notebook::notebook_run,
                 import_list_sheets,
                 import_layout,
                 import_preview,
@@ -1490,6 +1500,83 @@ mod tests {
         );
         assert_eq!(rows(&other), json!([["1"], ["2"]]));
         assert_eq!(rows(&by_city), json!([["N", "11"], ["S", "20"]]));
+    }
+
+    /// Runs the real Python process when `uv` is installed. CI installs `uv`.
+    #[test]
+    fn a_notebook_reads_the_tables_and_makes_a_new_one() {
+        let app = app();
+        let project_id = create_project(&app);
+        let status = invoke(&app, "statistics_status", json!({})).unwrap();
+        if status["available"] == false {
+            eprintln!("skipped: uv is not installed");
+            return;
+        }
+        let csv =
+            json!({ "delimiter": ",", "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let path = app.data.path().join("ventas.csv");
+        fs::write(&path, "ciudad,total\nCali,5\nPasto,7\nCali,1\n").unwrap();
+        let sales = import(&app, &project_id, &path, csv.clone())["id"].clone();
+        let run = |cell: Value| {
+            let args =
+                json!({ "projectId": project_id, "cell": cell, "onOutput": "__CHANNEL__:7" });
+            invoke(&app, "notebook_run", args)
+        };
+        let python = |code: &str| run(json!({ "kind": "python", "code": code })).unwrap();
+        let detail = |result: &Value, name: &str| {
+            let variables = result["variables"].as_array().unwrap();
+            let found = variables.iter().find(|v| v["name"] == name).unwrap();
+            found["detail"].clone()
+        };
+
+        // The code reads the current version, also after a step in the other views.
+        assert_eq!(
+            detail(&python("t = table('ventas')"), "t"),
+            "3 rows × 2 columns"
+        );
+        let steps =
+            json!([{ "op": "filter", "column": "ciudad", "condition": "equal", "value": "Cali" }]);
+        let args = json!({ "datasetId": sales, "versionId": null, "steps": steps });
+        let job = finished(&app, &invoke(&app, "dataset_apply_recipe", args).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        assert_eq!(
+            detail(&python("t = table('ventas')"), "t"),
+            "2 rows × 2 columns"
+        );
+
+        // The rows of a query are a variable, and its temporary file does not stay.
+        let query = "SELECT ciudad, SUM(total) AS suma FROM data GROUP BY ciudad";
+        let sql = |variable: &str| {
+            let steps = json!([{ "op": "sql", "query": query }]);
+            json!({ "kind": "sql", "datasetId": sales, "steps": steps, "variable": variable })
+        };
+        assert_eq!(detail(&run(sql("r")).unwrap(), "r"), "1 rows × 2 columns");
+        assert_eq!(run(sql("for")).unwrap()["ok"], false);
+        let root = app.data.path().join("projects").join(&project_id);
+        assert_eq!(fs::read_dir(root.join("tmp")).unwrap().count(), 0);
+
+        // A saved DataFrame becomes a table. The next save changes the same table.
+        let result = python("r['doble'] = r['suma'] * 2\nsave(r, 'resumen')");
+        let saved = std::path::PathBuf::from(result["saved"][0]["path"].as_str().unwrap());
+        let table = import(&app, &project_id, &saved, csv);
+        assert_eq!(table["name"], "resumen");
+        python("r['doble'] = 100\nsave(r, 'resumen')");
+        let args = json!({ "datasetId": table["id"], "complete": null });
+        let job = finished(&app, &invoke(&app, "dataset_refresh", args).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        let result = python(
+            "print(int(table('resumen')['doble'].sum()))\nn = table('resumen')['doble'].sum()",
+        );
+        assert_eq!(result["ok"], true);
+        let state = invoke(&app, "notebook_state", json!({ "projectId": project_id })).unwrap();
+        assert_eq!(
+            (&state["started"], &state["running"]),
+            (&json!(true), &json!(false))
+        );
+
+        // The process uses the folder of the project. The delete stops it first.
+        invoke(&app, "project_delete", json!({ "projectId": project_id })).unwrap();
+        assert!(!root.exists());
     }
 
     #[test]

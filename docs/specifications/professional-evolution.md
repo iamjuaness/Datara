@@ -174,11 +174,48 @@ Objetivo: que otra persona entienda cada dato, y que el resultado se pueda entre
 6. El HTML, el PDF y el PowerPoint tienen portada, resultados, método, límites y fuentes.
 7. PowerPoint abre el archivo sin reparar, y los textos y las tablas se pueden editar.
 
-## 7. Etapas siguientes
+## 7. Etapa 17 — Notebook de Python y SQL
+
+Objetivo: analizar con código las mismas tablas que usan los botones, y devolver el resultado al proyecto.
+
+**Alcance**
+
+- Una vista **Notebook** con uno o más notebooks por proyecto y celdas de Python, SQL y texto.
+- Un proceso de Python por proyecto, que conserva las variables entre celdas. Se puede parar y reiniciar.
+- La función `table("ventas")` lee la versión actual de una tabla del proyecto.
+- Una celda SQL usa el mismo motor que la vista SQL. Su resultado queda en una variable de Python.
+- Los resultados: textos, tablas, gráficos de matplotlib y errores con su línea.
+- Un panel con las variables. Una tabla de Python se guarda como tabla del proyecto.
+- Abrir un archivo `.ipynb`. Exportar a `.ipynb`, `.py` y HTML.
+- Instalar un paquete de PyPI para los notebooks.
+
+**Fuera de alcance**
+
+- Los comandos de IPython (`%` y `!`) y los controles interactivos.
+- Una consulta SQL sobre una variable de Python que no es tabla del proyecto.
+- El registro de experimentos. Es de la Etapa 19.
+
+**Reglas**
+
+- Datara nunca ejecuta una celda sin una acción del usuario. Abrir un proyecto o un archivo no ejecuta código.
+- El código se ejecuta con los permisos del usuario. La pantalla lo dice antes de abrir un notebook de otra persona.
+- Un paquete del usuario no cambia los paquetes que usan las estadísticas y los modelos.
+- Una celda que cambió después de su ejecución lo indica. **Reiniciar y ejecutar todo** demuestra que el resultado se repite.
+- El proceso no abre un puerto de red.
+
+**Criterios de aceptación**
+
+1. Una variable de una celda se puede usar en otra. Reiniciar la borra.
+2. `table()` da la versión actual, también después de una limpieza en la vista Data.
+3. Un ciclo sin fin se para sin perder las variables.
+4. Un proceso que termina de forma inesperada da un mensaje claro, y la celda siguiente funciona.
+5. Un DataFrame guardado aparece como tabla y sirve para un gráfico. Guardarlo otra vez actualiza la misma tabla.
+6. El archivo `.ipynb` exportado se abre en Jupyter y da los mismos resultados.
+7. Un paquete que el usuario instala no cambia las versiones del entorno de Datara.
+
+## 8. Etapas siguientes
 
 El alcance final de cada etapa se escribe en este documento antes de empezarla.
-
-**Etapa 17 — Notebook.** Celdas de Python, SQL y texto sobre las tablas del proyecto, con un proceso de Python por proyecto. Exporta `.ipynb`, `.py` y HTML.
 
 **Etapa 18 — Estadística de investigación.** Cada análisis guarda hipótesis, método, supuestos, resultado, tamaño de efecto y límites. Añade pruebas no paramétricas, regresión logística, experimentos A/B, supervivencia y simulación.
 
@@ -190,7 +227,7 @@ El alcance final de cada etapa se escribe en este documento antes de empezarla.
 
 **Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
 
-## 8. Prueba final del producto
+## 9. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 

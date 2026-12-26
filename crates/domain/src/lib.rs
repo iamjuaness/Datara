@@ -11,6 +11,7 @@ pub mod formula;
 pub mod import;
 pub mod job;
 pub mod model;
+pub mod notebook;
 pub mod plugin;
 pub mod project;
 pub mod statistics;
