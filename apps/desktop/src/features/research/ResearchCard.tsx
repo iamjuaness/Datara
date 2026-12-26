@@ -226,7 +226,7 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
       {waiting.length < ideas.length && (
         <Card
           title="Results"
-          description={answered.length > 0 ? `Datara found a relation in ${found} of ${answered.length} ${answered.length === 1 ? "hypothesis" : "hypotheses"}. A relation is not a cause.` : undefined}
+          description={answered.length > 0 ? `Datara found a relation in ${found} of ${answered.length} ${answered.length === 1 ? "hypothesis" : "hypotheses"}. A relation is not a cause. Its direction can be the opposite of the hypothesis, so read each result.` : undefined}
         >
           <ul aria-label="Results" className="flex flex-col gap-3">
             {ideas
@@ -294,7 +294,7 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
                   </Button>
                 )}
               </div>
-              {choice.ready && <p className="text-xs text-text-muted">For the conclusions, {receiver} receives the results of these tests. Datara looks for each number of its text in them.</p>}
+              {choice.ready && <p className="text-xs text-text-muted">{receiver} receives the results of these tests and writes the conclusions. Datara looks for each number of the text in the results.</p>}
             </div>
           )}
         </Card>
@@ -313,7 +313,7 @@ function VerdictLine({ analysis, verdict }: Answered) {
           <span className="font-medium">{verdict.label}. </span>
           {plain(analysis.result.conclusion)}
         </p>
-        <p className="text-xs text-text-muted">{verdict.text}</p>
+        {verdict.text && <p className="text-xs text-text-muted">{verdict.text}</p>}
       </div>
     </div>
   );

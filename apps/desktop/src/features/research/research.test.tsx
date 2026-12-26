@@ -129,7 +129,7 @@ describe("the Research tool", () => {
       test: { test: "compare", column: "precio", group: "producto", method: "auto" },
       expectation: "Café costs more.",
     });
-    expect(screen.getByText("Datara found a relation in 1 of 1 hypothesis. A relation is not a cause.")).toBeInTheDocument();
+    expect(screen.getByText("Datara found a relation in 1 of 1 hypothesis. A relation is not a cause. Its direction can be the opposite of the hypothesis, so read each result.")).toBeInTheDocument();
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Write the conclusions with AI" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Write the conclusions with AI" }));

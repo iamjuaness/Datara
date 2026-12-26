@@ -28,7 +28,7 @@ export const METHODS: Record<AiIdea["method"], string> = {
 };
 
 const MAX_GROUPS = 3;
-const MAX_NUMBERS = 2;
+const MAX_NUMBERS = 3;
 const MAX_FEATURES = 10;
 
 const simple = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -143,7 +143,7 @@ export function verdictOf({ result }: Analysis, corrected: number | undefined): 
   }
   return result.study?.effect?.size.startsWith("very small")
     ? { found: true, label: "Very small relation", text: "The relation is almost certainly not chance, but it is too small for most decisions." }
-    : { found: true, label: "Relation found", text: "If the hypothesis has a direction, compare it with the result." };
+    : { found: true, label: "Relation found", text: "" };
 }
 
 export type Answered = { idea: Idea; analysis: Analysis; verdict: Verdict };
@@ -157,7 +157,7 @@ export function evidenceOf(answered: Answered[], personal: Set<string>, datasetI
       title: idea.hypothesis,
       columns: analysis.result.table?.columns ?? [],
       rows: (analysis.result.table?.rows ?? []).map((row) => row.map((cell) => (cell.trim() === "" || Number.isNaN(Number(cell)) ? plain(cell) : Number(cell)))),
-      facts: [`${verdict.label}. ${verdict.text}`, ...findingText(analysis).split("\n")],
+      facts: [`${verdict.label}. ${verdict.text}`.trim(), ...findingText(analysis).split("\n")],
     }));
 }
 
