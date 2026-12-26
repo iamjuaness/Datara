@@ -4,6 +4,12 @@ import { forecastOption } from "./forecast";
 
 const MAX_BOXES = 20;
 
+/** The usual whiskers: at most 1.5 times the box. With the real maximum, one unusual row makes the boxes flat. */
+export function box([low, q1, median, q3, high]: number[]): number[] {
+  const reach = 1.5 * (q3 - q1);
+  return [Math.max(low, q1 - reach), q1, median, q3, Math.min(high, q3 + reach)];
+}
+
 /** The chart of a result, or `null`. The numbers come from the table of the result. */
 export function chartOf(test: StatTest, table: StatTable | null, colors: Colors): Record<string, unknown> | null {
   if (!table || table.rows.length === 0) return null;
@@ -36,7 +42,7 @@ export function chartOf(test: StatTest, table: StatTable | null, colors: Colors)
       return {
         ...base,
         tooltip: { trigger: "axis" },
-        legend: groups.length > 1 ? { textStyle: { color: colors.muted } } : undefined,
+        legend: groups.length > 1 ? { top: 0, textStyle: { color: colors.muted } } : undefined,
         xAxis: axis(test.duration, { type: "value" }),
         yAxis: axis("Without the event", { type: "value", min: 0, max: 1, nameGap: 48 }),
         series: [
@@ -74,7 +80,7 @@ export function chartOf(test: StatTest, table: StatTable | null, colors: Colors)
         tooltip: { trigger: "item" },
         xAxis: { ...axis(""), type: "category", data: rows.map(([name]) => name) },
         yAxis: axis("", { type: "value", scale: true }),
-        series: [{ name: "Minimum, quartiles and maximum", type: "boxplot", itemStyle: { color: "transparent", borderColor: colors.series[0], borderWidth: 2 }, data: rows.map((row) => row.slice(first, first + 5).map(Number)) }],
+        series: [{ name: "Box: half of the rows. Line in the box: median", type: "boxplot", itemStyle: { color: "transparent", borderColor: colors.series[0], borderWidth: 2 }, data: rows.map((row) => box(row.slice(first, first + 5).map(Number))) }],
       };
     }
   }

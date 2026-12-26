@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from common import ALPHA, UserError, metric, number, p_text, percent, text
+from common import ALPHA, UserError, metric, number, p_text, percent, text, total_text
 
 MAX_GROUPS = 50
 MAX_CATEGORIES = 50
@@ -83,8 +83,8 @@ def verdict(p_value: float | None, yes: str, no: str, size: str | None = None) -
     if p_value < ALPHA:
         # Many rows make each small difference significant.
         found = f" The effect is {size}." if size else ""
-        return f"The p-value ({p_text(p_value)}) is less than {ALPHA}: {yes}{found}"
-    return f"The p-value ({p_text(p_value)}) is not less than {ALPHA}: {no}"
+        return f"{yes[0].upper()}{yes[1:]}{found} The p-value ({p_text(p_value)}) is less than {ALPHA}."
+    return f"{no[0].upper()}{no[1:]} The p-value ({p_text(p_value)}) is not less than {ALPHA}."
 
 
 def read_frame(path: str, columns: list[str]):
@@ -256,7 +256,7 @@ def compare(frame, column: str, group: str, method: str = "auto"):
                 table=table,
                 conclusion=verdict(
                     found["p"],
-                    f"the means of {names[0]} and {names[1]} are different.",
+                    f"the mean of {names[0] if found['difference'] > 0 else names[1]} is greater than the mean of {names[1] if found['difference'] > 0 else names[0]}.",
                     f"the data do not show a difference between the means of {names[0]} and {names[1]}.",
                     size,
                 ),
@@ -303,6 +303,9 @@ def compare(frame, column: str, group: str, method: str = "auto"):
         numbers = [metric("H", statistic), metric("p-value", p_value), metric("Degrees of freedom", len(samples) - 1)]
         pairs = pairs_of_ranks(names, samples)
     size = size_name(share, 0.01, 0.06, 0.14)
+    middles = [np.mean(sample) if means else np.median(sample) for sample in samples]
+    high, low = int(np.argmax(middles)), int(np.argmin(middles))
+    leader = f" {names[high]} has the highest {'mean' if means else 'median'} ({text(middles[high])}), and {names[low]} has the lowest ({text(middles[low])})." if middles[high] > middles[low] else ""
     if len(names) * (len(names) - 1) // 2 > MAX_PAIRS:
         limits.append(f"The table of the pairs shows the {MAX_PAIRS} pairs with the smallest p-values.")
     return answer(
@@ -317,7 +320,7 @@ def compare(frame, column: str, group: str, method: str = "auto"):
         details=pairs,
         conclusion=verdict(
             p_value,
-            "one or more groups are different.",
+            f"one or more groups are different.{leader}",
             "the data do not show a difference between the groups.",
             size,
         ),
@@ -684,7 +687,7 @@ def regression(frame, target: str, features: list[str]):
                 for i, term in enumerate(terms)
             ],
         },
-        conclusion=verdict(f_p, "the features explain part of the variation of the target.", "the data do not show that the features explain the target.", size),
+        conclusion=verdict(f_p, f"the features explain {percent(r2)} of the variation of `{target}`.", "the data do not show that the features explain the target.", size),
     )
 
 
@@ -771,7 +774,6 @@ def logistic(frame, target: str, features: list[str], positive: str | None = Non
 
 def ab_test(frame, variant: str, outcome: str, control: str | None = None, positive: str | None = None):
     """Compares two variants of an experiment. The outcome is a yes or no, or a number."""
-    import numpy as np
     import pandas as pd
     from pandas.api import types
     from scipy import stats
@@ -845,7 +847,7 @@ def ab_test(frame, variant: str, outcome: str, control: str | None = None, posit
         limits.append(f"With these rows, the experiment finds a difference of {text(detectable)} or more in 80% of the cases. A smaller difference can exist.")
         if difference:
             needed = math.ceil(2 * spread * ((Z_ALPHA + Z_POWER) / difference) ** 2)
-            limits.append(f"If the real difference is the one of these data, each variant needs {needed} rows.")
+            limits.append(f"If the real difference is the one of these data, each variant needs {needed:,} rows.")
     limits.append("Decide the number of rows before the experiment. If you stop when the result is good, the p-value is wrong.")
     change = "" if lift is None else f" ({lift * 100:+.1f}%)"
     better = other if difference > 0 else control
@@ -914,7 +916,7 @@ def survival(frame, duration: str, event: str | None = None, group: str | None =
     limits = blank_limit(len(frame), len(values))
     limits.append("The end of each curve has few rows, so it is less reliable.")
     metrics = [metric("Rows", len(values)), metric("Rows with the event", values["event"].sum()), metric("Rows without the event", censored)]
-    effect, hypothesis, p_value = None, None, None
+    effect, hypothesis, p_value, ratio = None, None, None, None
     name = f"`{yes}` in `{event}`" if event else "the event"
     if len(sizes) > 1:
         statistic, p_value = survdiff(values["time"], values["event"], values["group"])
@@ -929,7 +931,8 @@ def survival(frame, duration: str, event: str | None = None, group: str | None =
         effect = effect_of(f"Risk of the event in {first} against {second} (hazard ratio)", ratio, size, math.exp(min(700.0, low)), math.exp(min(700.0, high)))
         limits.append("The hazard ratio is one number for all the time. If the curves cross, do not use it.")
     if len(sizes) > 1:
-        conclusion = verdict(p_value, "the time until the event is different between the groups.", "the data do not show a difference between the groups.")
+        different = f"{name} is usually sooner in {sizes.index[0 if ratio > 1 else 1]}." if ratio else "the time until the event is different between the groups."
+        conclusion = verdict(p_value, different, "the data do not show a difference between the groups.")
     else:
         median = summary[0][3]
         half = f"Half of the rows had {name} before {median}." if median != "Not reached" else f"Less than half of the rows had {name}."
@@ -976,14 +979,15 @@ def simulation(series, fit, unit: str, value: str, horizon: int, target: float |
     metrics = [metric("Low (10%)", p10), metric("Middle (50%)", p50), metric("High (90%)", p90), metric("Periods of history", len(series))]
     span = f"the next {horizon} {unit}s"
     if target is None:
-        conclusion = f"The total of {value} in {span} is between {text(p10, 6)} and {text(p90, 6)} in 80% of the simulations."
+        conclusion = f"The total of {value} in {span} is between {total_text(p10)} and {total_text(p90)} in 80% of the simulations."
         effect = None
     else:
         chance = float((totals >= target).mean())
         metrics.insert(0, metric("Chance of the target", chance))
         shown = "less than 1%" if chance < 0.01 else "more than 99%" if chance > 0.99 else percent(chance)
-        conclusion = f"The total of {value} in {span} gets to {text(target, 8)} in {shown} of the simulations. The middle result is {text(p50, 6)}."
-        effect = effect_of("Middle result minus the target", p50 - target, f"chance of the target: {shown}", p10 - target, p90 - target)
+        conclusion = f"The total of {value} in {span} gets to {total_text(target)} in {shown} of the simulations. The middle result is {total_text(p50)}."
+        low, high = np.percentile(totals, [2.5, 97.5]) - target
+        effect = effect_of("Middle result minus the target", p50 - target, f"chance of the target: {shown}", low, high)
     last = series.iloc[-horizon:].sum() if len(series) >= horizon else None
     if last is not None:
         metrics.append(metric(f"Total of the last {horizon} {unit}s", last))
@@ -995,7 +999,7 @@ def simulation(series, fit, unit: str, value: str, horizon: int, target: float |
             assumption(
                 "The method is correct in the past",
                 None if not misses else float(np.mean([p10 - center <= miss <= p90 - center for miss in misses])) >= 0.5,
-                f"Datara made the same forecast from {len(misses)} earlier dates. The mean error of the total was {text(np.mean(np.abs(misses)))}."
+                f"Datara made the same forecast from {len(misses)} earlier dates. The mean error of the total was {total_text(np.mean(np.abs(misses)))}."
                 if misses
                 else "The history is too short to make the same forecast from an earlier date.",
             ),

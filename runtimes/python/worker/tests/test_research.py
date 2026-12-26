@@ -43,6 +43,7 @@ def test_symmetric_groups_compare_their_means(tmp_path, random):
     assert (effect["value"], effect["low"], effect["high"]) == pytest.approx((a.mean() - b.mean(), interval.low, interval.high))
     assert "1 of 201" in result["study"]["limits"][0]
     assert result["table"]["rows"][0][:2] == ["a", "80"]
+    assert result["conclusion"].startswith("The mean of b is greater than the mean of a.")
 
 
 def test_asymmetric_groups_compare_their_ranks(tmp_path, random):
@@ -65,6 +66,7 @@ def test_more_groups_have_a_table_of_pairs(tmp_path, random):
     frame = {"value": np.concatenate(samples), "group": np.repeat(["x", "y", "z"], 60)}
     result = ask(tmp_path, frame, test="compare", column="value", group="group")
     assert result["study"]["method"] == "Welch ANOVA"
+    assert "z has the highest mean" in result["conclusion"]
     pairs = {(r[0], r[1]): r[-1] for r in result["study"]["details"]["rows"]}
     assert pairs == {("x", "y"): "No", ("x", "z"): "Yes", ("y", "z"): "Yes"}
     ranks = ask(tmp_path, frame, test="compare", column="value", group="group", method="ranks")
@@ -188,6 +190,7 @@ def test_survival_compares_two_groups(tmp_path, random):
     frame = {"months": seen, "left": time <= 30, "plan": np.repeat(["basic", "pro"], 200)}
     result = ask(tmp_path, frame, test="survival", duration="months", event="left", group="plan")
     assert result["numbers"]["p-value"] < 0.001
+    assert "is usually sooner in basic." in result["conclusion"]
     effect = result["study"]["effect"]
     assert effect["name"].startswith("Risk of the event in basic against pro")
     assert effect["low"] < 2 < effect["high"]
@@ -204,6 +207,9 @@ def test_the_simulation_gives_the_chance_of_a_target(tmp_path, random):
     middle = ask_for(ask_for(None)["Middle (50%)"])
     assert middle["Chance of the target"] == pytest.approx(0.5, abs=0.02)
     assert middle["Low (10%)"] < middle["Middle (50%)"] < middle["High (90%)"]
+    # The effect has a 95% interval, wider than the 80% range of the metrics.
+    effect = ask(tmp_path, frame, test="simulation", date="date", value="sales", horizon=3, target=0)["study"]["effect"]
+    assert effect["low"] < middle["Low (10%)"] < middle["High (90%)"] < effect["high"]
     assert "Chance of the target" not in ask_for(None)
 
 

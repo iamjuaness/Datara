@@ -18,7 +18,7 @@ import { rolesOf, type Roles } from "./roles";
 
 const TOOLS: { id: string; label: string; text: string; icon: LucideIcon }[] = [
   { id: "profile", label: "Profile and quality", text: "Columns, blanks, duplicates, outliers", icon: ClipboardCheck },
-  { id: "statistics", label: "Statistics", text: "Tests, regression, forecast", icon: ChartScatter },
+  { id: "statistics", label: "Statistics", text: "Questions, experiments, forecast", icon: ChartScatter },
   { id: "models", label: "Machine learning", text: "Predict, find segments and unusual rows", icon: FlaskConical },
   { id: "ai", label: "Ask AI", text: "Questions in your words, optional", icon: Bot },
 ];

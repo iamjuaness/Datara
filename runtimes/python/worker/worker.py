@@ -19,7 +19,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 
 import databases  # noqa: E402
 import research  # noqa: E402
-from common import ALPHA, UserError, metric, p_text, percent, text  # noqa: E402
+from common import ALPHA, UserError, metric, p_text, percent, text, total_text  # noqa: E402
 
 PROTOCOL_VERSION = "1.0"
 # The process uses some hundred MB, so it stops when the user does something else.
@@ -123,7 +123,7 @@ def forecast(data, date: str, value: str, horizon: int):
     season = f"a season of {period} {unit}s" if model.model.seasonal else "no season"
     return research.answer(
         method="Holt-Winters forecast",
-        reason="It continues the level, the trend and the season of the past, and gives more weight to the last periods.",
+        reason=f"It continues the level and the trend of the past, with {season}. The last periods have more weight.",
         assumptions=[
             research.assumption("Sufficient history", len(series) >= 24, f"{len(series)} {unit}s of history. The usual minimum is 24."),
             research.assumption("The future is like the past", None, "The forecast does not know new prices, new competitors or new rules."),
@@ -135,7 +135,7 @@ def forecast(data, date: str, value: str, horizon: int):
             metric("Mean absolute percentage error (%)", mape),
         ],
         table={"columns": ["Date", "Kind", "Value", "Lower 95%", "Upper 95%"], "rows": rows},
-        conclusion=f"Holt-Winters forecast of {horizon} {unit}s with a damped trend and {season}. The 95% interval is an approximation.",
+        conclusion=f"The total of {value} in the next {horizon} {unit}s is approximately {total_text(future.sum())}. The forecast uses {season}.",
     )
 
 

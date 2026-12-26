@@ -43,5 +43,10 @@ def p_text(p_value: float | None) -> str:
     return "< 0.0001" if p_value is not None and p_value < 0.0001 else text(p_value)
 
 
+def total_text(value: float) -> str:
+    """A total for a sentence, for example `13,957`. A small total keeps its decimals."""
+    return f"{value:,.0f}" if abs(value) >= 1000 else text(value, 4)
+
+
 def percent(value: float) -> str:
     return f"{value * 100:.0f}%"

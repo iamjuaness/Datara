@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { COLORS } from "../report/palette";
 import { findingText } from "./AnalysisResult";
 import type { Analysis } from "./api";
-import { chartOf } from "./charts";
+import { box, chartOf } from "./charts";
 import { correctedPValues, sampleSize } from "./questions";
 import { analysis } from "../../test/backend";
 
@@ -59,6 +59,11 @@ describe("the result of a question", () => {
     );
     // An analysis before stage 18 has only its conclusion.
     expect(findingText({ ...saved, result: { ...saved.result, study: undefined } })).toBe(saved.result.conclusion);
+  });
+
+  it("keeps the whiskers of a box near the box", () => {
+    expect(box([0, 1, 2, 3, 500])).toEqual([0, 1, 2, 3, 6]);
+    expect(box([0, 10, 11, 12, 13])).toEqual([7, 10, 11, 12, 13]);
   });
 
   it("draws the curve of each group, and the bars that get to the target", () => {
