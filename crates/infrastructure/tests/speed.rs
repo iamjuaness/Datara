@@ -14,6 +14,10 @@ use datara_domain::dataset::{DatasetReader, PageRequest};
 use datara_domain::import::{CsvOptions, ReadOptions, TabularReader};
 use datara_infrastructure::polars::{PolarsDatasetReader, PolarsTabularReader};
 
+// The app uses the same allocator.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 const ROWS: u64 = 1_000_000;
 
 /// A table like the ones of Kaggle: a key, names, categories, numbers, dates and blanks.

@@ -28,6 +28,11 @@ use crate::commands::projects::Projects;
 use crate::commands::statistics::Statistics;
 use crate::commands::visuals::Visuals;
 
+/// The engine makes and frees many blocks from some threads. On Windows, this allocator makes the
+/// charts and the profile about 20% faster, see `docs/development/performance.md`.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[expect(
     clippy::expect_used,
