@@ -302,6 +302,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
   let packages: string[] = [];
   let python: string | null = null;
   let kaggleKey = false;
+  let assistant = { enabled: false, python: false, actions: [] as unknown[] };
   let rules: { check: string }[] = [];
   let connections: (typeof connection)[] = [];
   let catalog: Catalog = { description: "", columns: [] };
@@ -328,6 +329,13 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return [file];
       case "plugin_list":
         return [plugin];
+      case "assistant_get":
+        return { ...assistant, program: "C:\\Datara\\datara-desktop.exe" };
+      case "assistant_set": {
+        const { enabled, python: code } = args as Args & { enabled: boolean; python: boolean };
+        assistant = { ...assistant, enabled, python: code };
+        return null;
+      }
       case "kaggle_has_key":
         return kaggleKey;
       case "kaggle_set_key":

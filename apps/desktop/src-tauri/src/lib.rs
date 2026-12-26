@@ -3,6 +3,7 @@
 //! This crate starts the Tauri runtime, registers the commands and connects
 //! the system dependencies. Keep it small.
 
+mod assistant;
 mod commands;
 mod error;
 mod logging;
@@ -36,6 +37,20 @@ use crate::commands::visuals::Visuals;
 /// charts and the profile about 20% faster, see `docs/development/performance.md`.
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// The name of the app and the files of the window. One function, so the program has them one time.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
+}
+
+/// Connects an assistant with the open window, on the standard input and output.
+pub fn run_mcp() {
+    // The same folder as `app_data_dir`, which needs a running app.
+    if let Some(data) = std::env::var_os("APPDATA") {
+        let identifier = &context().config().identifier.clone();
+        assistant::mcp::run(&std::path::Path::new(&data).join(identifier));
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[expect(
@@ -140,10 +155,19 @@ pub fn run() {
                 storage.clone(),
             ));
             app.manage(Projects::new(SqliteProjectRepository::new(pool), storage));
+            app.manage(assistant::Assistant::new(&data_dir));
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(err) = assistant::serve(handle).await {
+                    tracing::error!(%err, "an assistant cannot use the app");
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::app::app_get_info,
+            commands::assistant::assistant_get,
+            commands::assistant::assistant_set,
             commands::projects::project_create,
             commands::projects::project_list,
             commands::projects::project_get,
@@ -235,6 +259,6 @@ pub fn run() {
             commands::plugins::plugin_install,
             commands::plugins::plugin_remove,
         ])
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("failed to start the Tauri application");
 }

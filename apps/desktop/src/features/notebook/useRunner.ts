@@ -110,6 +110,8 @@ export function useRunner(cells: Cell[]) {
       count.current = 0;
       setState({ started: false, running: false, variables: [] });
     },
+    /** Adds the outputs of cells that another part of Datara ran. */
+    record: (added: Record<string, Run>) => saved.change((doc) => ({ ...doc, runs: { ...doc.runs, ...added } }), "run"),
     clear: (ids: string[]) =>
       saved.change((doc) => ({ ...doc, runs: Object.fromEntries(Object.entries(doc.runs).filter(([key]) => !ids.includes(key))) }), "run"),
     /** Saves a variable as a table of the project. */

@@ -1,0 +1,269 @@
+[
+  {
+    "name": "list_projects",
+    "title": "List the projects",
+    "description": "Lists the projects of Datara. A private project gives only the names and the types of its columns.",
+    "inputSchema": { "type": "object", "properties": {} },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "create_project",
+    "title": "Make a project",
+    "description": "Makes an empty project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "examples": ["Horse colic"] },
+        "description": { "type": "string", "examples": ["What changes the outcome of a horse?"] }
+      },
+      "required": ["name"]
+    },
+    "annotations": { "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "import_file",
+    "title": "Import a file",
+    "description": "Imports a CSV, TSV, Excel, JSON, Parquet, SQLite or ZIP file of this computer as tables. If a ZIP file or a workbook has more than one part, the first call gives the names of the parts. Then call again with `parts`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "string" },
+        "path": { "type": "string", "description": "The full path of the file.", "examples": ["C:\\data\\titanic.zip"] },
+        "parts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The files of the ZIP file, the sheets of the workbook or the tables of the database to import.",
+          "examples": [["train.csv", "test.csv"]]
+        }
+      },
+      "required": ["project_id", "path"]
+    },
+    "annotations": { "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "list_tables",
+    "title": "List the tables",
+    "description": "Gives the tables of a project with their columns and types.",
+    "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } }, "required": ["project_id"] },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "describe_table",
+    "title": "Describe a table",
+    "description": "Gives the profile of each column of a table: blanks, different values, range, frequent values and the quality problems that Datara found. Call it before you clean a table.",
+    "inputSchema": { "type": "object", "properties": { "table_id": { "type": "string" } }, "required": ["table_id"] },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "read_rows",
+    "title": "Read rows",
+    "description": "Reads some rows of a table. The values are text, and null is a blank.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table_id": { "type": "string" },
+        "offset": { "type": "integer", "minimum": 0, "examples": [0] },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "50 if it is not there.", "examples": [20] },
+        "search": { "type": "string", "description": "Keeps the rows that contain this text.", "examples": ["Bogota"] }
+      },
+      "required": ["table_id"]
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "run_sql",
+    "title": "Run a SQL query",
+    "description": "Runs one SELECT query on the tables of a project and gives the first rows of the result. Write the names of tables and columns with double quotes. The query does not change a table. To keep the result, use apply_steps with a `sql` step and `new_table`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "string" },
+        "query": { "type": "string", "examples": ["SELECT \"city\", SUM(\"price\") AS total FROM \"sales\" GROUP BY \"city\" ORDER BY total DESC"] },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "50 if it is not there.", "examples": [50] }
+      },
+      "required": ["project_id", "query"]
+    },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "apply_steps",
+    "title": "Clean or change a table",
+    "description": "Applies steps to a table, in order. The result is a new version, and the user can go back to the earlier version. With `new_table`, the result is another table and the first one does not change. The example shows one step of each type.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table_id": { "type": "string" },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "object", "properties": { "op": { "type": "string" } }, "required": ["op"] },
+          "description": "Values of `to` in cast: String, Int64, Float64, Boolean, Date, Datetime. Conditions of filter: equals, not_equals, greater, greater_or_equal, less, less_or_equal, contains, not_contains, starts_with, ends_with, in, not_in (with `values`), is_null, is_not_null. Strategies of fill_null: value, mean, median, mode, forward, backward. Functions of aggregate: count, sum, mean, min, max, median, std, q1, q3, distinct. The formulas of add_column are like DAX. A sql step reads the rows of the steps before it as `data`.",
+          "examples": [
+            [
+              { "op": "promote_header" },
+              { "op": "skip_rows", "first": 2, "last": 1 },
+              { "op": "select", "columns": ["id", "city", "price"] },
+              { "op": "drop", "columns": ["notes"] },
+              { "op": "rename", "from": "Price", "to": "price" },
+              { "op": "blank_values", "column": "city", "values": ["N/A", "?"] },
+              { "op": "trim", "column": "city" },
+              { "op": "unify", "column": "city" },
+              { "op": "change_case", "column": "code", "case": "upper" },
+              { "op": "map_values", "column": "city", "pairs": [{ "from": "Bogta", "to": "Bogota" }] },
+              { "op": "replace", "column": "city", "from": "none", "to": null },
+              { "op": "cast", "column": "id", "to": "Int64" },
+              { "op": "parse_date", "column": "day", "format": "%d/%m/%Y" },
+              { "op": "parse_number", "column": "price", "decimal_comma": true },
+              { "op": "filter", "column": "price", "condition": "greater", "value": "0" },
+              { "op": "filter", "column": "city", "condition": "in", "values": ["Bogota", "Cali"] },
+              { "op": "dedupe", "columns": ["id"] },
+              { "op": "remove_totals", "column": "city" },
+              { "op": "remove_outliers", "column": "price" },
+              { "op": "fill_null", "column": "price", "strategy": "median" },
+              { "op": "fill_null", "column": "city", "strategy": "value", "value": "Unknown" },
+              { "op": "drop_nulls", "columns": ["id"] },
+              { "op": "split", "column": "name", "separator": " ", "parts": 2 },
+              { "op": "split_rows", "column": "tags", "separator": "," },
+              { "op": "unpivot", "columns": ["2023", "2024"], "name": "year", "value": "sales" },
+              { "op": "mask", "column": "email", "how": "code" },
+              { "op": "add_column", "name": "total", "formula": "[price] * [quantity]" },
+              { "op": "add_index", "name": "row" },
+              { "op": "sort", "column": "price", "descending": true },
+              { "op": "aggregate", "by": ["city"], "aggregations": [{ "function": "sum", "column": "price" }, { "function": "count" }] },
+              { "op": "join", "dataset_id": "019b2c4e-0000-7000-8000-000000000001", "how": "left", "on": [{ "left": "city", "right": "city" }] },
+              { "op": "union", "dataset_id": "019b2c4e-0000-7000-8000-000000000001" },
+              { "op": "sql", "query": "SELECT * FROM data WHERE price > 0" },
+              { "op": "sample", "rows": 1000 },
+              { "op": "limit", "rows": 100 }
+            ]
+          ]
+        },
+        "new_table": { "type": "string", "description": "The name of the new table.", "examples": ["sales by city"] }
+      },
+      "required": ["table_id", "steps"]
+    },
+    "annotations": { "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "run_test",
+    "title": "Run a statistical test",
+    "description": "Answers a question with statistics. Datara selects the correct method, saves the analysis, and gives its conclusion, its method and its limits.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table_id": { "type": "string" },
+        "test": {
+          "description": "compare: is a number different between groups? paired: did a number change in the same row? correlation: are two numbers related? chi_square: are two categories related? ab_test: which variant is better? logistic: what changes the chance of a value? regression: what changes a number? survival: how long is the time until an event? forecast and simulation: what comes next? discover: where are the largest patterns? components: which numbers change together? normality: is the distribution normal?",
+          "anyOf": [
+            { "type": "object", "properties": { "test": { "type": "string" } }, "required": ["test"] }
+          ],
+          "examples": [
+            { "test": "compare", "column": "price", "group": "city" },
+            { "test": "paired", "before": "price_2023", "after": "price_2024" },
+            { "test": "correlation", "left": "price", "right": "quantity" },
+            { "test": "chi_square", "left": "city", "right": "product" },
+            { "test": "ab_test", "variant": "page", "outcome": "bought", "control": "A" },
+            { "test": "logistic", "target": "bought", "features": ["price", "city"], "positive": "yes" },
+            { "test": "regression", "target": "price", "features": ["area", "city"] },
+            { "test": "survival", "duration": "days", "event": "left", "group": "plan" },
+            { "test": "forecast", "date": "day", "value": "sales", "horizon": 12 },
+            { "test": "simulation", "date": "day", "value": "sales", "horizon": 12, "target": 100000 },
+            { "test": "discover", "measure": "sales", "dimensions": ["city", "product"], "date": "day" },
+            { "test": "components", "columns": ["price", "quantity", "area"] },
+            { "test": "normality", "column": "price" }
+          ]
+        },
+        "expectation": { "type": "string", "description": "The hypothesis before the test.", "examples": ["The price is higher in Bogota."] }
+      },
+      "required": ["table_id", "test"]
+    },
+    "annotations": { "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "train_model",
+    "title": "Train a model",
+    "description": "Trains a machine learning model and tests it with rows that it did not see. Use the algorithm `auto` to compare all of them. Do not put an identifier or a column that is known only after the target in `features`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table_id": { "type": "string" },
+        "name": { "type": "string", "examples": ["Price of a house"] },
+        "spec": {
+          "type": "object",
+          "properties": {
+            "task": { "enum": ["regression", "classification", "survival", "segments", "anomalies"] },
+            "algorithm": { "enum": ["auto", "linear", "naive_bayes", "neighbors", "random_forest", "extra_trees", "gradient_boosting", "svm", "lightgbm", "xgboost", "catboost", "blend"] },
+            "target": { "type": "string", "description": "The column to predict. In survival, the time until the event. Not for segments and anomalies." },
+            "event": { "type": "string", "description": "Only for survival: the column that tells if the event occurred." },
+            "features": { "type": "array", "items": { "type": "string" } },
+            "date": { "type": "string", "description": "The newest rows of this column are the test." },
+            "group": { "type": "string", "description": "The rows with the same value, for example of one patient, stay together." },
+            "metric": { "enum": ["r2", "mae", "rmse", "rmsle", "accuracy", "balanced_accuracy", "f1_macro", "roc_auc", "log_loss"] },
+            "tune": { "type": "boolean", "description": "Searches better settings. It needs more time." }
+          },
+          "required": ["task", "algorithm", "features"],
+          "examples": [
+            { "task": "regression", "algorithm": "auto", "target": "price", "features": ["area", "city"], "metric": "rmse" },
+            { "task": "survival", "algorithm": "auto", "target": "days", "event": "left", "features": ["age", "plan"] },
+            { "task": "segments", "algorithm": "auto", "features": ["age", "sales"] }
+          ]
+        }
+      },
+      "required": ["table_id", "name", "spec"]
+    },
+    "annotations": { "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "list_models",
+    "title": "List the models",
+    "description": "Gives the models of a project with their scores.",
+    "inputSchema": { "type": "object", "properties": { "project_id": { "type": "string" } }, "required": ["project_id"] },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  },
+  {
+    "name": "predict_table",
+    "title": "Predict the rows of a table",
+    "description": "Adds the predictions of a model to a table of the same project, as a new version.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "model_id": { "type": "string" }, "table_id": { "type": "string" } },
+      "required": ["model_id", "table_id"]
+    },
+    "annotations": { "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "run_python",
+    "title": "Run Python code",
+    "description": "Runs a cell in the notebook of a project and gives its outputs and its charts. The variables stay for the next cell. `table(\"name\")` reads a table as a DataFrame, and `save(data, \"name\")` makes a table. It has pandas, numpy, matplotlib, seaborn, scipy, statsmodels and scikit-learn. The user must permit Python code in Datara. Do not use the internet or change files that the user did not mention.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project_id": { "type": "string" },
+        "code": { "type": "string", "examples": ["sales = table(\"sales\")\nsales.groupby(\"city\")[\"price\"].mean()"] }
+      },
+      "required": ["project_id", "code"]
+    },
+    "annotations": { "destructiveHint": true, "openWorldHint": true }
+  },
+  {
+    "name": "export_table",
+    "title": "Export a table",
+    "description": "Writes a table to a new file of this computer. The extension selects the format: .csv, .parquet or .xlsx. It does not replace a file.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "table_id": { "type": "string" },
+        "path": { "type": "string", "description": "The full path of the new file.", "examples": ["C:\\data\\clean.csv"] }
+      },
+      "required": ["table_id", "path"]
+    },
+    "annotations": { "destructiveHint": false, "openWorldHint": false }
+  },
+  {
+    "name": "get_job",
+    "title": "Wait for a job",
+    "description": "Waits for a job that did not end in the first call, and gives its result.",
+    "inputSchema": { "type": "object", "properties": { "job_id": { "type": "string" } }, "required": ["job_id"] },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false }
+  }
+]

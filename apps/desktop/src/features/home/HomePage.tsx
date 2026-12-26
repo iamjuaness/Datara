@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Dialog, DialogClose, DialogContent, Menu } from "../../components/ui";
 import { setTheme, useTheme } from "../../lib/theme";
+import { AssistantCard } from "../assistant/AssistantCard";
 import { useAppInfo } from "../app/app-info";
 import { useDatasets } from "../datasets/api";
 import { PluginsCard } from "../plugins/PluginsCard";
@@ -188,6 +189,7 @@ export function HomePage() {
         )}
       </section>
 
+      <AssistantCard />
       <PluginsCard />
 
       <footer className="mt-auto text-xs text-text-muted">

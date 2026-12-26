@@ -88,6 +88,8 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `notebook_packages` | `{ "projectId" }` | `{ "python": string or null, "packages": string[] }`. `python` is the version, if the project has its own Python. `packages` has the packages that the user installed, with their versions and without their dependencies. |
 | `notebook_install` | `{ "projectId", "package" }` | `null`. Installs one package of PyPI for the notebooks. `package` is a name with an optional version. Another text, or a package that does not fit, gives `VALIDATION_FAILED`. |
 | `notebook_set_python` | `{ "projectId", "version": "3.12", "3.13", "3.14" or null }` | `null`. Gives the project its own Python with the included packages. `null` removes it, and the project uses the Python of all the projects again. The process stops, so the variables are lost. |
+| `assistant_get` | none | `{ "enabled", "python", "program", "actions": [{ "time", "project_id", "project", "text", "detail", "error" }] }`. `program` is the program that the assistant starts. `actions` has the last 100 calls of the assistant since the start of the app, the newest first. |
+| `assistant_set` | `{ "enabled", "python" }` | `null`. Lets an assistant use Datara. `python` lets it also run Python code. |
 | `kaggle_has_key` | none | `boolean`: the credential store has a Kaggle key. No command returns the key. |
 | `kaggle_set_key` | `{ "key" }` | `null`. `key` is a token, or the text of `kaggle.json`. Datara saves the key only if Kaggle accepts it. |
 | `kaggle_delete_key` | none | `null` |
@@ -328,6 +330,8 @@ The backend sends these events to the webview. Events only update the UI. The `j
 | `job:failed` | `Job` | A job ends with an error. `error_code` and `message` tell the cause. |
 | `job:cancelled` | `Job` | A job stops after a `job_cancel`. |
 | `dataset:created` | `{ "project_id", "dataset_id" }` | An import job registers a dataset. |
+| `assistant:action` | `{ "time", "project_id", "project", "text", "detail", "error" }` | A call of the assistant ends. |
+| `assistant:cell` | `{ "project_id", "source", "ok", "milliseconds", "outputs" }` | The assistant ran a cell of Python. The window adds it to the notebook. |
 
 At start, the app marks the jobs of the previous run that did not finish as `failed` with `INTERNAL_ERROR`.
 
