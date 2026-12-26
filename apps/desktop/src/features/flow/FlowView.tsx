@@ -1,4 +1,4 @@
-import { CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleSlash, Database, FileSpreadsheet, RefreshCw, Table2, Upload } from "lucide-react";
+import { CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleSlash, Database, FileSpreadsheet, LoaderCircle, RefreshCw, Table2, Upload } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "../../components/ui";
 import { EmptyProject } from "../data/EmptyProject";
@@ -45,7 +45,8 @@ export function FlowView() {
   const table = datasets.find((d) => d.id === selected);
   const nameOf = (id: string) => datasets.find((d) => d.id === id)?.name ?? "";
   const placeOf = new Map(graph.nodes.map((n) => [n.id, n]));
-  const working = jobs?.some((j) => isOpen(j) && ["dataset.refresh", "project.refresh"].includes(j.operation)) ?? false;
+  const job = jobs?.find((j) => isOpen(j) && ["dataset.refresh", "project.refresh"].includes(j.operation));
+  const working = job !== undefined;
   const reads = table ? (inputs?.[table.id] ?? []).map(nameOf).filter(Boolean) : [];
   const usedBy = table ? datasets.filter((d) => inputs?.[d.id]?.includes(table.id)).map((d) => d.name) : [];
   const shown = (table ? runs.filter((r) => r.dataset_id === table.id) : runs).slice(0, MAX_RUNS);
@@ -157,6 +158,12 @@ export function FlowView() {
               </dl>
             </>
           )}
+          {job && (
+            <p role="status" className="flex items-start gap-2 rounded-md border border-border p-2">
+              <LoaderCircle size={14} aria-hidden className="mt-px shrink-0 animate-spin text-accent" />
+              <span className="min-w-0 break-words">{job.message ?? "The refresh starts soon."}</span>
+            </p>
+          )}
           <h2 className="text-sm font-semibold">Last refreshes</h2>
           {flow.error && (
             <p role="alert" className="text-danger-text">
@@ -220,12 +227,12 @@ function Run({ run, name }: { run: RefreshRun; name: string | null }) {
       <span className="flex items-center gap-1.5">
         <Icon size={13} aria-hidden className={cn("shrink-0", color)} />
         {name && <span className="truncate font-semibold">{name}</span>}
-        <span className={color}>{text}</span>
-        <time dateTime={run.finished_at} className="ml-auto shrink-0 text-text-muted">
-          {day(run.finished_at)}
-        </time>
+        <span className={cn("shrink-0", color)}>{text}</span>
       </span>
-      {facts.length > 0 && <span className="text-text-muted">{facts.join(" · ")}</span>}
+      <span className="text-text-muted">
+        <time dateTime={run.finished_at}>{day(run.finished_at)}</time>
+        {facts.map((fact) => ` · ${fact}`)}
+      </span>
       {run.message && <span className="break-words text-danger-text">{run.message}</span>}
       {run.changes.map((change) => (
         <span key={`${change.change} ${change.column}`} className="break-words">

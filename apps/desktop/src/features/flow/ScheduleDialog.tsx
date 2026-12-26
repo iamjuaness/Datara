@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, Dialog, DialogContent, Select, TextField } from "../../components/ui";
 import { useSaveSchedule, type Schedule } from "./api";
 
-const MODES = { never: "Only when I ask", minutes: "Each period of time", day: "At an hour of the day" };
+const MODES = { never: "Only when I ask", minutes: "Each period of time", day: "At a time of the day" };
 const PERIODS = { 15: "15 minutes", 30: "30 minutes", 60: "1 hour", 120: "2 hours", 240: "4 hours", 480: "8 hours", 1440: "24 hours" };
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 

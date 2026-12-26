@@ -22,12 +22,12 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 14. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 15. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
 | A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas | REST, Google Sheets, BigQuery, Snowflake |
-| B. Automatización | Receta que se repite en cada refresco, exportación CSV, XLSX y Parquet | Registro de trabajos, tablas derivadas | Programación, reintentos, orden de dependencias, control de esquemas |
+| B. Automatización | Receta que se repite en cada refresco, orden de dependencias, reintentos, registro por tabla, cambios de columnas, exportación CSV, XLSX y Parquet | Programación: solo con Datara abierto | Avisos por correo, refresco con Datara cerrado |
 | C. Estadística | t-test, ANOVA, chi-cuadrado, normalidad, regresión lineal, pronóstico, segmentos, filas raras | Correlación de Pearson, tamaños de efecto | Pruebas no paramétricas, Spearman, Kendall, logística, A/B, supervivencia, causal, Monte Carlo, PCA |
 | D. Machine learning | Comparación automática, validación cruzada, matriz de confusión, importancia, predicción | Aviso de fuga de datos, modelos guardados | Curvas ROC y PR, ajustes de cada algoritmo, SHAP, versiones, drift |
 | E. Programación | SQL sobre todas las tablas, fórmulas DAX y Excel | — | Notebook de Python, explorador de variables, registro de experimentos |
@@ -100,6 +100,8 @@ Objetivo: una persona se conecta a la base de su empresa, trae solo lo que neces
 7. Borrar una conexión y su contraseña. Las tablas que usó siguen en el proyecto.
 
 ## 5. Etapa 15 — Flujos y automatización
+
+Estado: terminada (2026-12-25). Pruebas en `docs/development/stage-15-acceptance.md`.
 
 Objetivo: un proceso de limpieza que se repite solo, en el orden correcto, y que dice qué pasó.
 

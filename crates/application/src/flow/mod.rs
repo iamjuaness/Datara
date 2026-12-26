@@ -239,7 +239,7 @@ where
         for (index, table) in flow.tables.iter().enumerate() {
             let id = table.link.dataset_id;
             if let Some(input) = table.link.inputs.iter().find_map(|id| stopped.get(id)) {
-                let text = format!("Datara did not refresh this table, because `{input}` failed.");
+                let text = format!("Datara did not refresh this table, because {input} failed.");
                 stopped.insert(id, &table.name);
                 let now = crate::now();
                 self.record(&RefreshRun {

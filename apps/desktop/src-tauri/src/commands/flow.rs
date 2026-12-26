@@ -117,17 +117,20 @@ pub async fn run_schedules(flows: Flows, jobs: Jobs) {
     loop {
         // The first check waits too, so the window opens before the work starts.
         tokio::time::sleep(CHECK_SCHEDULES).await;
-        if let Err(err) = start_due(&flows, &jobs).await {
-            let detail = err.detail().unwrap_or_else(|| err.message());
-            tracing::warn!(%detail, "a scheduled refresh could not start");
+        let due = flows.take_due(jiff::Timestamp::now()).await;
+        let due = due.inspect_err(warn).unwrap_or_default();
+        // A project that cannot start does not stop the other projects.
+        for project_id in due {
+            let started = async {
+                let flow = flows.prepare(project_id, None, true).await?;
+                start(&flows, &jobs, flow).await
+            };
+            let _ = started.await.inspect_err(warn);
         }
     }
 }
 
-async fn start_due(flows: &Flows, jobs: &Jobs) -> Result<(), DomainError> {
-    for project_id in flows.take_due(jiff::Timestamp::now()).await? {
-        let flow = flows.prepare(project_id, None, true).await?;
-        start(flows, jobs, flow).await?;
-    }
-    Ok(())
+fn warn(err: &DomainError) {
+    let detail = err.detail().unwrap_or_else(|| err.message());
+    tracing::warn!(%detail, "a scheduled refresh could not start");
 }
