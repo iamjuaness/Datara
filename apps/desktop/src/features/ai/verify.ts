@@ -1,8 +1,10 @@
 import type { Visual } from "../report/doc";
 import type { Cell } from "../report/query";
 
-/** The result of a chart: its number in the list, its title, the names of the columns and the rows. */
-export type ChartResult = { chart: number; title: string; columns: string[]; rows: Cell[][]; facts: string[]; visual: Visual };
+/** A result that a text can use: its number in the list, its title, the names of the columns and the rows. */
+export type Evidence = { chart: number; title: string; columns: string[]; rows: Cell[][]; facts: string[] };
+/** The result of a chart. */
+export type ChartResult = Evidence & { visual: Visual };
 
 /** The rows of one chart that go to the model. */
 const MAX_ROWS = 30;
@@ -12,7 +14,7 @@ const ROUNDING = 0.05;
 const clean = (cell: Cell) => (cell === null ? "(blank)" : typeof cell === "number" ? String(Number(cell.toPrecision(8))) : String(cell));
 
 /** The results as text for the model: groups and values, never the rows of a table. */
-export function resultsText(results: ChartResult[]): string {
+export function resultsText(results: Evidence[]): string {
   return results
     .map(({ chart, title, columns, rows, facts }) =>
       [
@@ -25,6 +27,13 @@ export function resultsText(results: ChartResult[]): string {
     )
     .join("\n\n");
 }
+
+/** Puts the title in the place of "Chart 2". The user does not see the numbers of the charts, and they are not values to check. */
+export const withTitles = (text: string, results: Evidence[], name = (r: Evidence) => `“${r.title.replace(/\.$/, "")}”`) =>
+  text.replace(/\b(?:chart|gr[áa]fic[oa])\s+(\d+)\b/gi, (reference, chart) => {
+    const result = results.find((r) => r.chart === Number(chart));
+    return result ? name(result) : reference;
+  });
 
 /** A number with its separators, and a percent sign or a word for a scale. */
 const NUMBER = /\d(?:[\d.,\u00a0\u202f]*\d)?/g;
@@ -71,7 +80,7 @@ export const hasNumber = (text: string) => numbersIn(text).length > 0;
  * there is almost always one that is near. The numbers in the names of the groups are correct too, for
  * example a year.
  */
-export function unverified(text: string, results: ChartResult[], source?: ChartResult): string[] {
+export function unverified(text: string, results: Evidence[], source?: Evidence): string[] {
   const names = new Set(results.flatMap((r) => [r.title, ...r.columns, String(r.rows.length), ...r.rows.flat().filter((c) => typeof c === "string")]).flatMap((t) => String(t).match(/\d+/g) ?? []));
   // A year in a fact is the name of a group. It is not a value that a text can round.
   const known = results.flatMap((r) => {

@@ -7,7 +7,7 @@ mod prompts;
 use anthropic::Client;
 use anthropic::types::beta::messages::{BetaFallbacksParam, BetaMessageParam, MessageCreateParams};
 use datara_domain::ai::{
-    AiAnalyst, AiAnswer, AiConclusions, AiModel, AiPlan, Provider, SecretStore,
+    AiAnalyst, AiAnswer, AiConclusions, AiModel, AiPlan, AiResearch, Provider, SecretStore,
 };
 use datara_domain::connection::PasswordStore;
 use datara_domain::error::{DomainError, ErrorCode};
@@ -36,26 +36,30 @@ impl From<Reply> for AiAnswer {
     fn from(reply: Reply) -> Self {
         Self {
             answer: reply.answer,
-            sql: reply.sql.as_deref().and_then(clean_sql),
+            sql: reply.sql.as_deref().and_then(clean_code),
         }
     }
 }
 
-/// Removes the quotes or the Markdown block that a small model puts around a query. A query never
-/// starts with one of them.
-fn clean_sql(sql: &str) -> Option<String> {
-    let mut sql = sql.trim();
-    if let Some(block) = sql.strip_prefix("```") {
-        sql = block
+/// Removes the quotes or the Markdown block that a small model puts around a query or a code. A query
+/// never starts with one of them.
+fn clean_code(code: &str) -> Option<String> {
+    let mut code = code.trim();
+    if let Some(block) = code.strip_prefix("```") {
+        code = block
             .trim_start_matches("sql")
+            .trim_start_matches("python")
             .trim_end_matches("```")
             .trim();
     }
-    if let Some(quoted) = sql.strip_prefix('"') {
-        sql = quoted.strip_suffix('"').unwrap_or(quoted).trim();
+    if let Some(quoted) = code
+        .strip_prefix('"')
+        .filter(|rest| !rest.starts_with("\"\""))
+    {
+        code = quoted.strip_suffix('"').unwrap_or(quoted).trim();
     }
     // It can also write the word instead of the JSON value.
-    (!sql.is_empty() && !sql.eq_ignore_ascii_case("null")).then(|| sql.to_owned())
+    (!code.is_empty() && !code.eq_ignore_ascii_case("null")).then(|| code.to_owned())
 }
 
 /// The Claude models. The first one is the default.
@@ -115,6 +119,29 @@ impl AiAnalyst for Analysts {
             text: format!("<project>\n{context}\n</project>\n\n<goal>\n{goal}\n</goal>"),
         };
         self.run(provider, key, model, task).await
+    }
+
+    async fn research(
+        &self,
+        provider: Provider,
+        key: &str,
+        model: &str,
+        context: &str,
+        question: &str,
+    ) -> Result<AiResearch, DomainError> {
+        let task = Task {
+            system: prompts::RESEARCH,
+            format: prompts::JSON,
+            schema: schema_of::<AiResearch>(),
+            text: format!(
+                "<project>\n{context}\n</project>\n\n<question>\n{question}\n</question>"
+            ),
+        };
+        let mut research: AiResearch = self.run(provider, key, model, task).await?;
+        for idea in &mut research.ideas {
+            idea.code = clean_code(&idea.code).unwrap_or_default();
+        }
+        Ok(research)
     }
 
     async fn conclude(
@@ -324,6 +351,8 @@ mod tests {
         assert_eq!(objects, 5);
         check(&schema_of::<AiConclusions>(), &mut objects);
         assert_eq!(objects, 7);
+        check(&schema_of::<AiResearch>(), &mut objects);
+        assert_eq!(objects, 9);
     }
 
     #[test]
@@ -334,9 +363,16 @@ mod tests {
             format!("\"{query}\""),
             format!("```sql\n{query}\n```"),
         ] {
-            assert_eq!(clean_sql(&text).as_deref(), Some(query), "{text}");
+            assert_eq!(clean_code(&text).as_deref(), Some(query), "{text}");
         }
-        assert_eq!(clean_sql(" null "), None);
-        assert_eq!(clean_sql(""), None);
+        assert_eq!(
+            clean_code("```python\nprint(1)\n```").as_deref(),
+            Some("print(1)")
+        );
+        // A Python code can start with a text of many lines.
+        let code = "\"\"\"Sales\"\"\"\nprint(\"a\")";
+        assert_eq!(clean_code(code).as_deref(), Some(code));
+        assert_eq!(clean_code(" null "), None);
+        assert_eq!(clean_code(""), None);
     }
 }

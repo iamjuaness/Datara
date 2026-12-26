@@ -22,7 +22,7 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 21. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 22. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ El estado se comprobó con el código al terminar la Etapa 21. **Hecho** tiene p
 | F. BI | Páginas, 22 tipos de visual, metas, filtros y filtro cruzado, tabla dinámica con subtotales, jerarquías, marca que abre otra página, comparación con el año anterior, mapa sin conexión, alertas, plantillas de cinco áreas | Alertas: solo con el proyecto abierto | Mapas de estados y ciudades con su forma, tooltips propios |
 | G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
 | H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
-| I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
+| I. IA | Preguntas con SQL, plan de análisis con verificación, investigación con hipótesis que el usuario aprueba, código de Python para el notebook, conclusiones con números comprobados | — | Ayuda de la IA dentro del editor de SQL y del notebook, explicación de modelos |
 | J. Empresa | Proyectos separados, proyecto completo en un archivo `.dtr`, copia de todos los proyectos, copia diaria de los metadatos, registro de decisiones, hashes y SBOM | — | Actualización firmada, permisos |
 
 El motor de SQL es Polars. DuckDB no está en la aplicación, porque Polars cubre las consultas y evita una compilación larga.
@@ -390,11 +390,46 @@ Objetivo: que un proyecto no dependa de un equipo, y que los datos de la web ent
 7. Una dirección web entra como tabla, y el refresco trae los datos nuevos con los mismos pasos.
 8. Una página web que no es un archivo de datos da un mensaje que explica la causa.
 
-## 12. Etapas siguientes
+## 12. Etapa 22 — Laboratorio inteligente
 
-El alcance final de cada etapa se escribe en este documento antes de empezarla.
+Objetivo: que el usuario investigue una pregunta con ideas que él aprueba y con resultados que Datara calcula.
 
-**Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
+**Alcance**
+
+- Herramienta **Research** en la vista Analyze. El usuario escribe una pregunta sobre una tabla.
+- Ideas sin IA: Datara propone hipótesis con el papel de cada columna. Si la pregunta nombra una columna, las ideas usan esa columna.
+- Ideas con IA, opcional: el modelo propone hipótesis con su método, consultas SQL y código de Python. Después de un resultado, el modelo puede proponer ideas nuevas.
+- Datara comprueba cada idea con la tabla antes de mostrarla. Una idea con error queda fuera con su causa, y el modelo la puede corregir.
+- El usuario selecciona las ideas y Datara ejecuta las pruebas. Cada prueba guarda la hipótesis antes del resultado.
+- Un veredicto por hipótesis, con la corrección para todas las pruebas de la tabla.
+- Conclusiones con IA, opcionales, con cada número comprobado en los resultados.
+- Una nota en el informe con todas las hipótesis, también las que los datos no apoyan.
+
+**Fuera de alcance**
+
+- Un agente que ejecuta pasos sin el usuario.
+- Ejecución automática de código de Python que escribió un modelo.
+- Hipótesis sobre dos tablas a la vez. El usuario puede unir las tablas primero.
+- Pronóstico, simulación y supervivencia como ideas. Están en la herramienta Statistics.
+
+**Reglas**
+
+- La IA propone, Datara calcula y el usuario valida. Nada se ejecuta sin una selección del usuario, excepto la comprobación de una consulta SQL en el equipo.
+- El código de Python va a una celda del notebook. El usuario la lee y la ejecuta.
+- El modelo recibe el resumen de la tabla y los resultados de las pruebas. No recibe filas, ni el resultado de una consulta SQL, ni valores de columnas con datos personales.
+- El veredicto dice si hay una relación. No dice que una cosa causa la otra, y pide al usuario que lea la dirección.
+- Sin clave y sin conexión, la herramienta funciona con las ideas de Datara.
+
+**Criterios de aceptación**
+
+1. Con un CSV recién importado y sin IA, el usuario recibe hipótesis, las ejecuta y lee un veredicto para cada una.
+2. Una pregunta que nombra una columna cambia las ideas.
+3. Una idea de la IA con una columna que no existe, o con un SQL que no funciona, queda fuera con su causa.
+4. Una hipótesis cierta en los datos de prueba da una relación. Una hipótesis falsa no la da.
+5. El código de Python llega al notebook y no se ejecuta.
+6. Una conclusión con un número que no está en los resultados no aparece como comprobada.
+7. Los valores de una columna con datos personales no salen del equipo.
+8. La nota del informe tiene todas las hipótesis que el usuario probó, con su método y su límite.
 
 ## 13. Prueba final del producto
 

@@ -2,8 +2,8 @@
 //! never its rows.
 
 use datara_domain::ai::{
-    self, AiAnalyst, AiAnswer, AiConclusions, AiModel, AiPlan, MAX_NOTES_CHARS, MAX_PLAN_TABLES,
-    Provider, SecretStore,
+    self, AiAnalyst, AiAnswer, AiConclusions, AiModel, AiPlan, AiResearch, MAX_NOTES_CHARS,
+    MAX_PLAN_TABLES, Provider, SecretStore,
 };
 use datara_domain::dataset::PageRequest;
 use datara_domain::dataset::quality;
@@ -146,6 +146,31 @@ where
         let context = json!({ "tables": tables, "notes": notes }).to_string();
         self.analyst
             .plan(provider, &key, model, &context, &goal)
+            .await
+    }
+
+    /// Proposes ideas for a question about the current version of a table. `notes` has the texts that
+    /// the app adds: the results of the earlier tests and the errors of the earlier ideas.
+    ///
+    /// # Errors
+    ///
+    /// `VALIDATION_FAILED` without a key or for a bad question, `DATASET_NOT_FOUND`,
+    /// `AI_PROVIDER_ERROR`, or a storage error code.
+    pub async fn research(
+        &self,
+        dataset_id: DatasetId,
+        notes: &str,
+        provider: Provider,
+        model: &str,
+        question: &str,
+    ) -> Result<AiResearch, DomainError> {
+        let question = ai::parse_question(model, question)?;
+        check_length(notes)?;
+        let key = self.key(provider)?;
+        let table = self.table_summary(dataset_id).await?;
+        let context = json!({ "table": table, "notes": notes }).to_string();
+        self.analyst
+            .research(provider, &key, model, &context, &question)
             .await
     }
 

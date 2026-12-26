@@ -12,7 +12,7 @@ import { newVisual } from "../report/fields";
 import type { AiPlan, PlanChart, PlanStep } from "./api";
 import { resultsOf } from "./build";
 import { arrange, chartsOf, checkPlan, errorsOf, toStep, toVisual, without, type Engine, type Project } from "./plan";
-import { unverified, type ChartResult } from "./verify";
+import { unverified, withTitles, type ChartResult } from "./verify";
 
 // jsdom has no canvas.
 vi.mock("../report/EChart", () => ({ EChart: ({ label }: { label: string }) => <p>Chart of {label}</p>, chartImage: () => null }));
@@ -190,6 +190,12 @@ describe("the check of the numbers in a text", () => {
     ["The sales were 1,334,568 in 2025.", ["1,334,568"]],
     ["Las ventas fueron de 3 millones en 2024.", ["3 millones", "2024"]],
   ])("refuses %s", (text, missing) => expect(unverified(text, results, results[0])).toEqual(missing));
+
+  it("puts the title of a chart in the place of its number", () => {
+    expect(withTitles("Chart 2 y el gráfico 2 muestran junio.", results)).toBe("“Months” y el “Months” muestran junio.");
+    // A chart that does not exist stays, so its number is not found.
+    expect(unverified(withTitles("Chart 9 shows June.", results), results)).toEqual(["9"]);
+  });
 });
 
 describe("the results for the model", () => {

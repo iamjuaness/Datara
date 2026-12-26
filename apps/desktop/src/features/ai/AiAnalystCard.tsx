@@ -50,7 +50,7 @@ export function AiAnalystCard({
 function answerText(answer: string, result: QueryResult | undefined): string {
   const names = result?.columns.map((c) => c.name) ?? [];
   const rows = (result?.rows ?? []).slice(0, 5).map((row) => `• ${row.map((cell, i) => `${names[i]}: ${cell ?? "blank"}`).join(", ")}`);
-  return [answer, ...rows].join("\n");
+  return [answer, ...rows].filter(Boolean).join("\n");
 }
 
 function Ask({
@@ -67,8 +67,6 @@ function Ask({
   const { provider, model } = choice;
   const ask = useAsk();
   const [question, setQuestion] = useState("");
-  const sql = ask.data?.sql;
-  const result = useRows(sql ? table.datasetId : null, sql ? [...table.steps, { op: "sql", query: sql }] : [], RESULT_ROWS, table.versionId);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -95,36 +93,65 @@ function Ask({
       {ask.error && <ErrorText message={ask.error.message} />}
       {ask.data && (
         <section aria-label="Answer" className="flex flex-col gap-2 rounded-md border border-border p-3">
-          <p className="whitespace-pre-wrap">{ask.data.answer}</p>
-          {sql && (
-            <>
-              {result.error ? (
-                <ErrorText message={`The query of the model does not work. ${result.error.message}`} />
-              ) : result.data ? (
-                <div className="flex max-h-80 flex-col rounded border border-border">
-                  <DataGrid label="Result of the query" page={result.data} />
-                </div>
-              ) : (
-                <p className="text-text-muted">Running the query…</p>
-              )}
-              <details>
-                <summary className="cursor-pointer text-xs text-text-muted">SQL query</summary>
-                <pre className="mt-1 rounded bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{sql}</pre>
-              </details>
-            </>
-          )}
-          <div className="flex gap-2">
-            {sql && (
-              <Button variant="secondary" size="sm" onClick={() => onOpenSql(sql)}>
-                Open in the SQL view
-              </Button>
-            )}
-            <Button variant="secondary" size="sm" onClick={() => onFinding(ask.variables.question, answerText(ask.data.answer, sql ? result.data : undefined))}>
-              Add to report
-            </Button>
-          </div>
+          <QueryAnswer {...table} answer={ask.data.answer} sql={ask.data.sql} title={ask.variables.question} onOpenSql={onOpenSql} onFinding={onFinding} />
         </section>
       )}
     </div>
+  );
+}
+
+/** The text of a model with the result of its query. The query runs on this computer. */
+export function QueryAnswer({
+  datasetId,
+  versionId,
+  steps,
+  answer,
+  sql,
+  title,
+  onOpenSql,
+  onFinding,
+}: {
+  datasetId: string;
+  versionId: string | null;
+  steps: Step[];
+  answer: string;
+  sql: string | null;
+  /** The title of the answer in the report. */
+  title: string;
+  onOpenSql: (query: string) => void;
+  onFinding: (title: string, text: string) => void;
+}) {
+  const result = useRows(sql ? datasetId : null, sql ? [...steps, { op: "sql", query: sql }] : [], RESULT_ROWS, versionId);
+  return (
+    <>
+      {answer && <p className="whitespace-pre-wrap">{answer}</p>}
+      {sql && (
+        <>
+          {result.error ? (
+            <ErrorText message={`The query of the model does not work. ${result.error.message}`} />
+          ) : result.data ? (
+            <div className="flex max-h-80 flex-col rounded border border-border">
+              <DataGrid label="Result of the query" page={result.data} />
+            </div>
+          ) : (
+            <p className="text-text-muted">Running the query…</p>
+          )}
+          <details>
+            <summary className="cursor-pointer text-xs text-text-muted">SQL query</summary>
+            <pre className="mt-1 rounded bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{sql}</pre>
+          </details>
+        </>
+      )}
+      <div className="flex gap-2">
+        {sql && (
+          <Button variant="secondary" size="sm" onClick={() => onOpenSql(sql)}>
+            Open in the SQL view
+          </Button>
+        )}
+        <Button variant="secondary" size="sm" disabled={sql !== null && !result.data} onClick={() => onFinding(title, answerText(answer, sql ? result.data : undefined))}>
+          Add to report
+        </Button>
+      </div>
+    </>
   );
 }

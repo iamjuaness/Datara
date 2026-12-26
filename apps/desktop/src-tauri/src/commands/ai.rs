@@ -1,8 +1,8 @@
 //! AI Data Analyst commands: `ai_status`, `ai_models`, `ai_set_key`, `ai_delete_key`, `ai_ask`
-//! (spec 11.16), `ai_plan` and `ai_conclude` (spec 11.21).
+//! (spec 11.16), `ai_plan` and `ai_conclude` (spec 11.21), and `ai_research` (stage 22).
 
 use datara_application::ai::AiService;
-use datara_domain::ai::{AiAnswer, AiConclusions, AiModel, AiPlan, Provider};
+use datara_domain::ai::{AiAnswer, AiConclusions, AiModel, AiPlan, AiResearch, Provider};
 use datara_domain::dataset::transform::Step;
 use datara_infrastructure::polars::PolarsDatasetReader;
 use datara_shared::ids::{DatasetId, DatasetVersionId};
@@ -144,6 +144,21 @@ pub async fn ai_plan(
         .await?)
 }
 
+/// Proposes ideas for a question about one table. Sends a summary, not the rows.
+#[tauri::command]
+pub async fn ai_research(
+    ai: State<'_, Ai>,
+    dataset_id: DatasetId,
+    notes: String,
+    provider: Provider,
+    model: String,
+    goal: String,
+) -> Result<AiResearch, IpcError> {
+    Ok(ai
+        .research(dataset_id, &notes, provider, &model, &goal)
+        .await?)
+}
+
 /// Writes what the results of a dashboard say. Sends the groups and the values of the charts.
 #[tauri::command]
 pub async fn ai_conclude(
@@ -162,7 +177,8 @@ pub mod fakes {
     use std::sync::Mutex;
 
     use datara_domain::ai::{
-        AiAnalyst, AiAnswer, AiConclusions, AiFinding, AiModel, AiPlan, Provider, SecretStore,
+        AiAnalyst, AiAnswer, AiConclusions, AiFinding, AiIdea, AiModel, AiPlan, AiResearch,
+        IdeaMethod, Provider, SecretStore,
     };
     use datara_domain::error::DomainError;
 
@@ -224,6 +240,25 @@ pub mod fakes {
                 cleaning: vec![],
                 measures: vec![],
                 pages: vec![],
+            })
+        }
+
+        async fn research(
+            &self,
+            _provider: Provider,
+            _key: &str,
+            _model: &str,
+            context: &str,
+            _question: &str,
+        ) -> Result<AiResearch, DomainError> {
+            Ok(AiResearch {
+                ideas: vec![AiIdea {
+                    hypothesis: context.to_owned(),
+                    reason: String::new(),
+                    method: IdeaMethod::Sql,
+                    columns: vec![],
+                    code: "SELECT 1".to_owned(),
+                }],
             })
         }
 

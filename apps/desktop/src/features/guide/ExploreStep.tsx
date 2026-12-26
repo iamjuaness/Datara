@@ -1,4 +1,4 @@
-import { Check, FlaskConical, Plus } from "lucide-react";
+import { Check, FlaskConical, Lightbulb, Plus } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
 import { Button, Card, Select } from "../../components/ui";
@@ -103,6 +103,12 @@ export function ExploreStep({ profiles, onClean }: { profiles: Record<string, Ta
           })}
         </ul>
       </WorkspaceContext>
+      <Card title="Answer a question with tests" description="Datara proposes hypotheses about your columns, tests the ones that you select and tells you if a difference can be chance.">
+        <Link to={`/projects/${project.id}/analyze?tool=research`} className="inline-flex items-center gap-2 text-accent hover:underline">
+          <Lightbulb size={16} aria-hidden />
+          Open the research
+        </Link>
+      </Card>
       <Card title="Go further with machine learning" description="Datara compares the models on this computer and tells you if you can use the best one.">
         <ul className="mb-3 flex flex-col gap-1">
           {goalsOf(rolesOf(table, facts.data)).map((goal) => (

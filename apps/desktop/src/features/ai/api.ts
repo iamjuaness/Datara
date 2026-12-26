@@ -111,6 +111,22 @@ export function requestPlan(args: Request & { datasetIds: string[]; notes: strin
   return invokeCommand("ai_plan", planSchema, args);
 }
 
+const ideaSchema = z.object({
+  hypothesis: z.string(),
+  reason: z.string(),
+  method: z.enum(["compare", "paired", "correlation", "chi_square", "regression", "logistic", "ab_test", "sql", "python"]),
+  columns: z.array(z.string()),
+  code: z.string(),
+});
+const researchSchema = z.object({ ideas: z.array(ideaSchema) });
+/** A hypothesis and the way to check it. Datara checks its columns and its code before it shows it. */
+export type AiIdea = z.infer<typeof ideaSchema>;
+
+/** Asks a model for ideas about a table. The backend sends a summary of the table and the notes, never the rows. */
+export function requestIdeas(args: Request & { datasetId: string; notes: string }): Promise<z.infer<typeof researchSchema>> {
+  return invokeCommand("ai_research", researchSchema, args);
+}
+
 /** Asks a model what the results of the charts say. */
 export function requestConclusions(args: Request & { results: string }): Promise<AiConclusions> {
   return invokeCommand("ai_conclude", conclusionsSchema, args);

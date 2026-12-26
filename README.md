@@ -22,6 +22,7 @@ Status: beta of version 1.0. Stages 0 to 13 of `docs/specifications/functional-t
 - Make a quick report with goals, or drag fields to a page. Export HTML, PDF, PowerPoint or images.
 - Start from a template for sales, finance, marketing, operations or people. Datara finds the columns and makes the measures and the charts.
 - Compare with the year before, open the levels of a chart, show countries or points on an offline map, and get an alert when a value crosses a limit.
+- Write a question and get hypotheses. Datara tests the ones that you select, and tells which relations can be chance.
 - Ask a question, and get the statistics method, the size of the effect and its limits. Datara also makes forecasts, simulations and A/B tests.
 - Write Python and SQL in a notebook with all the tables of the project. Save a result as a table, and open or export Jupyter files.
 - Let Datara recommend what to predict, compare the models and tell you if you can use the best one. It also finds segments and unusual rows.

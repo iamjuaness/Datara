@@ -245,6 +245,45 @@ pub struct AiFinding {
     pub chart: u32,
 }
 
+/// Ideas for a question about one table (stage 22). The app checks each idea with the table, and the
+/// user selects the ideas that run. The comments of the fields go to the model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AiResearch {
+    /// Three to six ideas, the most useful first.
+    pub ideas: Vec<AiIdea>,
+}
+
+/// One idea: a hypothesis and the way to check it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct AiIdea {
+    /// A sentence about the data that can be true or false.
+    pub hypothesis: String,
+    /// Why the idea helps to answer the question, in one short sentence.
+    pub reason: String,
+    pub method: IdeaMethod,
+    /// The names of the columns, in the order of the method. Empty for `sql` and `python`.
+    pub columns: Vec<String>,
+    /// The query for `sql` or the code for `python`. An empty text for the other methods.
+    pub code: String,
+}
+
+/// How the app checks an idea.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IdeaMethod {
+    Compare,
+    Paired,
+    Correlation,
+    ChiSquare,
+    Regression,
+    Logistic,
+    AbTest,
+    Sql,
+    Python,
+}
+
 /// Trims a question and checks its length and the model.
 ///
 /// # Errors
@@ -315,6 +354,16 @@ pub trait AiAnalyst: Send + Sync {
         context: &str,
         goal: &str,
     ) -> impl Future<Output = Result<AiPlan, DomainError>> + Send;
+
+    /// Proposes ideas that answer `question` with the table that `context` describes.
+    fn research(
+        &self,
+        provider: Provider,
+        key: &str,
+        model: &str,
+        context: &str,
+        question: &str,
+    ) -> impl Future<Output = Result<AiResearch, DomainError>> + Send;
 
     /// Writes what the results of a dashboard say about `goal`.
     fn conclude(

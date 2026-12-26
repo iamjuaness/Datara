@@ -257,6 +257,17 @@ export const aiPlan = {
   ],
 };
 
+/** Ideas of a model: a test, a query, a program, a column that does not exist and a query that does not work. */
+export const aiIdeas = {
+  ideas: [
+    { hypothesis: "Café costs more.", reason: "It is the most expensive.", method: "compare", columns: ["PRODUCTO", "precio"], code: "" },
+    { hypothesis: "One product has most of the sales.", reason: "The ranking shows it.", method: "sql", columns: [], code: 'SELECT "producto", SUM("precio") AS total FROM data GROUP BY 1;' },
+    { hypothesis: "The prices have two peaks.", reason: "A figure shows it.", method: "python", columns: [], code: 'df = table("ventas")\ndf["precio"].hist()' },
+    { hypothesis: "The shop changes the price.", reason: "Each shop is different.", method: "compare", columns: ["precio", "tienda"], code: "" },
+    { hypothesis: "The price grows.", reason: "Look at the months.", method: "sql", columns: [], code: "SELECT broken FROM data" },
+  ],
+};
+
 function hasStep(args: Args, op: string): boolean {
   return (args.page?.steps ?? []).some((s) => (s as { op: string }).op === op);
 }
@@ -375,6 +386,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         if (!datasets.length) throw { code: "DATASET_NOT_FOUND", message: "The dataset does not exist.", trace_id: "t" };
         return { ...dataset, ...detail };
       case "dataset_preview":
+        if (JSON.stringify((args as Args).page?.steps ?? []).includes("broken")) throw { code: "VALIDATION_FAILED", message: "The column `broken` does not exist.", trace_id: "t" };
         if (hasStep(args as Args, "aggregate")) return summary(args as Args);
         return {
           columns: detail.columns,
@@ -432,6 +444,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return null;
       case "ai_plan":
         return aiPlan;
+      case "ai_research":
+        return aiIdeas;
       case "ai_conclude":
         return {
           findings: [
