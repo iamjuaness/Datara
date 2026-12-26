@@ -2231,6 +2231,51 @@ Los métodos de los analistas y de los ingenieros de datos tienen una parte com�
 5\. Obtener de una IA local un plan que Datara verifica, y crear el dashboard después de aprobarlo.\
 6\. Dejar fuera una conclusión con un número que no está en los resultados.
 
+\## \*\*11.22. Etapa 13 — Preparación avanzada, modelos recomendados y rendimiento\*\*
+
+Objetivo: Datara dice qué limpiar, cómo hacerlo y qué modelo entrenar con cada tabla. Una persona sin experiencia en modelos obtiene una predicción útil, y sabe si puede confiar en ella.
+
+\*\*Alcance\*\*
+
+\- Dividir una columna de texto en columnas: nombre y apellido, partes con un separador, o una parte con un nombre propio.\
+\- Dividir una columna con listas en una fila por cada parte.\
+\- Encontrar textos que significan un vacío, por ejemplo `N/A`, `?` o `-`.\
+\- Encontrar errores de escritura: un texto raro que difiere en una letra de un texto frecuente.\
+\- Leer números con una unidad, por ejemplo `12 kg`, y números con algunos valores incorrectos.\
+\- Recomendar la mejor corrección de los vacíos según la distribución de la columna.\
+\- Mostrar la parte de las celdas sin problemas.\
+\- Recomendar qué predecir, y comparar modelos de forma automática.\
+\- Buscar segmentos y filas raras.\
+\- Medir y mejorar el tiempo de la importación, la tabla, el perfil, los gráficos y los modelos.
+
+\*\*Fuera de alcance\*\*
+
+\- Modelos de imágenes, de audio y redes neuronales.\
+\- Entrenar en un servicio externo.\
+\- Decidir el género o el origen de una persona por su nombre.
+
+\*\*Reglas\*\*
+
+\- La primera opción de cada corrección es la mejor para los datos, y Datara dice la razón.\
+\- Datara no selecciona por defecto una corrección que puede cambiar un valor correcto.\
+\- La división de una columna muestra las primeras filas antes de guardar el paso.\
+\- Un modelo se compara con una regla simple. Si no la supera, Datara lo dice.\
+\- La nota de un modelo usa filas que el modelo no vio en el entrenamiento ni en la comparación.\
+\- Con igual resultado, Datara selecciona el modelo más simple.\
+\- Datara avisa de las columnas que dan la respuesta, de las claves y de las clases con pocas filas.\
+\- Todo funciona sin conexión después de preparar el entorno de Python, y sin servicios de pago.
+
+\*\*Criterios de aceptación\*\*
+
+1\. Dividir la columna `Nombre` en `Nombre` y `Apellido`, con vista previa y con dos apellidos.\
+2\. Dividir una lista de géneros en filas y contar cada género en un gráfico.\
+3\. Encontrar los textos que significan un vacío y los errores de escritura de un archivo de prueba.\
+4\. Recibir para los vacíos una corrección distinta según los datos de la columna, con su razón.\
+5\. Obtener el mejor modelo de una tabla con un botón, con la comparación y una nota clara.\
+6\. Usar el modelo con una fila escrita a mano y con otra tabla.\
+7\. Obtener segmentos con su descripción.\
+8\. Mejorar los tiempos medidos con un millón de filas, sin cambiar los resultados.
+
 \# \*\*12. Plan de ejecución detallado\*\*
 
 Esta es la secuencia que recomiendo seguir. Cada bloque debe producir código funcional antes de avanzar al siguiente.
