@@ -9,6 +9,7 @@ import {
   Columns3,
   Copy,
   Database,
+  Globe,
   Eraser,
   EyeOff,
   Filter,
@@ -86,7 +87,7 @@ type StepDialog = { op: Op; column?: string; index?: number };
 type ColumnDraft = { name: string; formula: string; index?: number };
 
 function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line: Lineage; versions: Version[] }) {
-  const { project, datasets, drafts, setDraft, applyDraft, applying, getData, getDatabase, enterData, refreshAll, model } = useWorkspace();
+  const { project, datasets, drafts, setDraft, applyDraft, applying, getData, getDatabase, getWeb, enterData, refreshAll, model } = useWorkspace();
   const draft = drafts[dataset.id];
   const steps = draft ?? line.steps;
   // The step whose result shows in the grid. -1 is the source data.
@@ -250,6 +251,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
           items: [
             { label: "Get data", icon: Upload, onClick: getData },
             { label: "Database", icon: Database, onClick: getDatabase, hint: "Read a table of PostgreSQL, MySQL, SQL Server or Oracle" },
+            { label: "Web", icon: Globe, onClick: getWeb, hint: "Read a file at a web address, a JSON service or a Google sheet" },
             { label: "Enter data", icon: Table, onClick: enterData },
             { label: "Refresh", icon: RefreshCw, onClick: refreshAll, hint: "Read all the sources again and apply the steps" },
           ],

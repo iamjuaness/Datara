@@ -508,7 +508,7 @@ pub(crate) fn convert_text(df: &DataFrame, decimal_comma: bool) -> PolarsResult<
 
 /// Gives each text column of a text file its type. All rows decide it, because a column can have
 /// its first decimal or text after many rows.
-pub(super) fn read_types(df: &DataFrame, decimal_comma: bool) -> PolarsResult<DataFrame> {
+pub(crate) fn read_types(df: &DataFrame, decimal_comma: bool) -> PolarsResult<DataFrame> {
     read_columns(df, |text| match plain(text, decimal_comma)? {
         Some(values) => Ok(Some(values)),
         None => converted(text, decimal_comma),

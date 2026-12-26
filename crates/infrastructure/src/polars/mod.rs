@@ -1,5 +1,5 @@
 //! [`TabularReader`] with Polars. CSV and Parquet files go through the Polars
-//! readers, workbooks through `crate::excel`, databases through `crate::sqlite` and other files
+//! readers, workbooks through `crate::excel`, databases through `crate::sqlite`, JSON through `crate::json` and other files
 //! through a plugin of [`crate::plugins`].
 
 mod detect;
@@ -11,13 +11,13 @@ mod profile;
 mod split;
 mod transform;
 
-pub(crate) use detect::convert_text;
+pub(crate) use detect::{convert_text, read_types};
 pub use explorer::PolarsDatasetReader;
 
 use std::borrow::Cow;
 use std::fs::{self, File};
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use datara_domain::error::{DomainError, ErrorCode};
@@ -57,6 +57,9 @@ impl PolarsTabularReader {
             }
             ReadOptions::Parquet => run_blocking(move || read_parquet(&path, n_rows)).await,
             ReadOptions::Sqlite { table } => crate::sqlite::read_table(&path, &table, n_rows).await,
+            ReadOptions::Json { list } => {
+                run_blocking(move || crate::json::read_list(&path, &list, n_rows)).await
+            }
             ReadOptions::Derived { .. } | ReadOptions::Database { .. } => Err(DomainError::new(
                 ErrorCode::ImportFailed,
                 "This source is not a file.",
@@ -71,14 +74,15 @@ impl PolarsTabularReader {
 
 impl TabularReader for PolarsTabularReader {
     async fn sheet_names(&self, path: &Path) -> Result<Vec<String>, DomainError> {
-        let workbook = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("xls"));
-        if !workbook {
-            return crate::sqlite::table_names(path).await;
-        }
+        let extension = path.extension().unwrap_or_default().to_ascii_lowercase();
         let path = path.to_path_buf();
-        run_blocking(move || crate::excel::sheet_names(&path)).await
+        match extension.to_str() {
+            Some("xlsx" | "xls") => run_blocking(move || crate::excel::sheet_names(&path)).await,
+            Some("json" | "jsonl" | "ndjson" | "geojson") => {
+                run_blocking(move || crate::json::list_names(&path)).await
+            }
+            _ => crate::sqlite::table_names(&path).await,
+        }
     }
 
     async fn plugin_for(&self, extension: &str) -> Result<Option<String>, DomainError> {
@@ -88,6 +92,10 @@ impl TabularReader for PolarsTabularReader {
             .map(|p| p.manifest)
             .find(|m| m.extensions.iter().any(|e| e == extension))
             .map(|m| m.id))
+    }
+
+    async fn download(&self, address: &str, folder: &Path) -> Result<PathBuf, DomainError> {
+        crate::web::download(address, folder).await
     }
 
     async fn detect_delimiter(&self, path: &Path) -> Result<Option<u8>, DomainError> {
@@ -477,7 +485,7 @@ fn read_start(path: &Path, limit: usize) -> Result<Vec<u8>, DomainError> {
 
 /// The text of a file. A byte order mark selects UTF-16. Other bytes that are not UTF-8 are
 /// Windows-1252, the usual encoding of Excel in Europe and America.
-fn utf8(bytes: &[u8]) -> Cow<'_, str> {
+pub(crate) fn utf8(bytes: &[u8]) -> Cow<'_, str> {
     let marked = encoding_rs::Encoding::for_bom(bytes).map(|(encoding, _)| encoding);
     let encoding = marked.unwrap_or_else(|| {
         if std::str::from_utf8(bytes).is_ok() {
@@ -532,7 +540,7 @@ fn fields(line: &str, delimiter: u8) -> usize {
 
 /// Removes the white space around the column names and gives a name to a column without one,
 /// for example the index column that pandas writes.
-fn clean_names(mut df: DataFrame) -> PolarsResult<DataFrame> {
+pub(crate) fn clean_names(mut df: DataFrame) -> PolarsResult<DataFrame> {
     let mut names: Vec<String> = Vec::with_capacity(df.width());
     for (index, name) in df.get_column_names().iter().enumerate() {
         let trimmed = name.trim();

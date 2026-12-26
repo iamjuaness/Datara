@@ -187,6 +187,13 @@ def test_a_model_of_an_earlier_version_still_predicts(tmp_path, random):
     assert "Train it again" in call("models.check", tmp_path / "training.parquet", model_path=model)
 
 
+def test_a_project_without_the_file_of_the_model_asks_for_a_new_training(tmp_path):
+    away = str(tmp_path / "away.joblib")
+    assert "Train the model again" in call("models.predict_one", "", model_path=away, values={})
+    for operation in ("models.check", "models.predict"):
+        assert "Train the model again" in call(operation, tmp_path / "data.parquet", model_path=away, output_path="", threshold=None)
+
+
 def test_the_components_are_equal_to_scikit_learn(tmp_path, random):
     base = random.normal(0, 1, 300)
     frame = pd.DataFrame({"a": base + random.normal(0, 0.2, 300), "b": base * 1000, "c": -base + random.normal(0, 0.3, 300), "d": random.normal(0, 1, 300)})

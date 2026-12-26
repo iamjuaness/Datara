@@ -1,6 +1,6 @@
 //! The port that reads tabular files and writes Parquet (spec 5.5, 11.5).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use datara_shared::ids::{ConnectionId, DatasetId};
 use serde::{Deserialize, Serialize};
@@ -107,6 +107,10 @@ pub enum ReadOptions {
     Sqlite {
         table: String,
     },
+    /// One list of records of a JSON file.
+    Json {
+        list: String,
+    },
     /// The plugin that reads the file (spec 11.19).
     Plugin {
         id: String,
@@ -128,7 +132,7 @@ pub enum ReadOptions {
 /// Reads tabular files. The implementation runs the file work outside the async runtime.
 pub trait TabularReader: Send + Sync {
     /// Returns the sheet names of a workbook in workbook order, or the tables and views of a
-    /// SQLite database in name order.
+    /// SQLite database in name order, or the lists of a JSON file, the longest first.
     fn sheet_names(
         &self,
         path: &Path,
@@ -139,6 +143,14 @@ pub trait TabularReader: Send + Sync {
         &self,
         extension: &str,
     ) -> impl Future<Output = Result<Option<String>, DomainError>> + Send;
+
+    /// Reads the file at a web address into `folder`, and returns its path. The extension of the
+    /// file agrees with its format.
+    fn download(
+        &self,
+        address: &str,
+        folder: &Path,
+    ) -> impl Future<Output = Result<PathBuf, DomainError>> + Send;
 
     /// Finds the delimiter of a text file from its first lines. `None` if no delimiter fits.
     fn detect_delimiter(

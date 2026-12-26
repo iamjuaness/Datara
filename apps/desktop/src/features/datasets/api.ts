@@ -275,10 +275,12 @@ export type ImportOptions = {
   decimalComma: boolean;
   /** CSV only. */
   nullValues: string[];
-  /** An Excel sheet or a SQLite table. `null` reads the first one. */
+  /** An Excel sheet, a SQLite table or a list of a JSON file. `null` reads the first one. */
   sheetName: string | null;
   /** CSV and Excel: the table to read. `null` reads the whole sheet or file. */
   area: Area | null;
+  /** The web address of the file. A refresh reads it again. */
+  address?: string;
 };
 
 /** `true` for XLSX and XLS files. */
@@ -291,9 +293,14 @@ export function isDatabase(path: string): boolean {
   return /\.(sqlite|sqlite3|db)$/i.test(path);
 }
 
-/** `true` for CSV and TSV files. */
+/** `true` for JSON files. The sheets of a JSON file are its lists of records. */
+export function isJson(path: string): boolean {
+  return /\.(json|jsonl|ndjson|geojson)$/i.test(path);
+}
+
+/** `true` for CSV, TSV and TXT files. */
 export function isText(path: string): boolean {
-  return /\.(csv|tsv)$/i.test(path);
+  return /\.(csv|tsv|txt)$/i.test(path);
 }
 
 const datasetsKey = (projectId: string) => ["projects", projectId, "datasets"] as const;
@@ -523,8 +530,15 @@ export function useSheets(path: string) {
   return useQuery({
     queryKey: ["import-sheets", path],
     queryFn: () => invokeCommand("import_list_sheets", z.array(z.string()), { path }),
-    enabled: isWorkbook(path) || isDatabase(path),
+    enabled: isWorkbook(path) || isDatabase(path) || isJson(path),
     retry: false,
+  });
+}
+
+/** Reads the file at a web address. Returns its path on this computer. */
+export function useWebFile(projectId: string) {
+  return useMutation({
+    mutationFn: (address: string) => invokeCommand("import_web", z.string(), { projectId, address }),
   });
 }
 

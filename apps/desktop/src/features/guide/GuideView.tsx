@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, ClipboardCheck, ChartColumn, Database, HelpCircle, Lightbulb, Sparkles, Target, Upload, WandSparkles, Waypoints, type LucideIcon } from "lucide-react";
+import { ArrowRight, Check, ClipboardCheck, ChartColumn, Database, Globe, HelpCircle, Lightbulb, Sparkles, Target, Upload, WandSparkles, Waypoints, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Button, Card, cn } from "../../components/ui";
@@ -25,7 +25,7 @@ type StepId = "ask" | "data" | "clean" | "model" | "explore" | "report" | "check
 /** The steps of an analysis: the common part of the methods of data analysts and data engineers (spec 11.21). */
 const STEPS: { id: StepId; label: string; title: string; text: string; icon: LucideIcon }[] = [
   { id: "ask", label: "Ask", title: "What do you want to know?", text: "A clear question decides which data and which charts you need.", icon: HelpCircle },
-  { id: "data", label: "Get data", title: "Get the data", text: "Open CSV, Excel, Parquet or SQLite files. A file with titles, notes or many tables is not a problem.", icon: Upload },
+  { id: "data", label: "Get data", title: "Get the data", text: "Open CSV, Excel, JSON, Parquet or SQLite files, a database or a web address. A file with titles, notes or many tables is not a problem.", icon: Upload },
   { id: "clean", label: "Clean", title: "Clean the data", text: "Datara found these possible problems. The source file never changes, and you can undo each correction.", icon: Sparkles },
   { id: "model", label: "Connect", title: "Connect the tables", text: "A relationship lets one chart use the columns of two tables.", icon: Waypoints },
   { id: "explore", label: "Explore", title: "Explore the data", text: "Datara recommends these charts from the types, the number of values and the correlations of your data.", icon: Lightbulb },
@@ -199,7 +199,7 @@ function Questions({ table }: { table: Table }) {
 }
 
 function DataStep() {
-  const { datasets, getData, getDatabase, enterData, selectTable, project } = useWorkspace();
+  const { datasets, getData, getDatabase, getWeb, enterData, selectTable, project } = useWorkspace();
   const navigate = useNavigate();
   return (
     <Card>
@@ -235,6 +235,10 @@ function DataStep() {
         <Button variant="secondary" onClick={getDatabase}>
           <Database size={16} aria-hidden />
           Connect to a database
+        </Button>
+        <Button variant="secondary" onClick={getWeb}>
+          <Globe size={16} aria-hidden />
+          Read a web address
         </Button>
         <Button variant="secondary" onClick={enterData}>
           Type or paste a table

@@ -6,6 +6,7 @@ The app sends the file of the data and the file of the model. A result has the s
 from __future__ import annotations
 
 import math
+import os
 import re
 import sys
 from typing import Any
@@ -363,7 +364,6 @@ def of_100(share: float) -> int:
 
 
 def save_model(parameters: dict[str, Any], content: dict[str, Any]) -> None:
-    import os
 
     import joblib
     import sklearn
@@ -764,14 +764,22 @@ def explain(saved: dict[str, Any], x) -> dict[str, Any] | None:
     return {"start": float(values[:, 0].mean()), "parts": parts}
 
 
+def load(path: str) -> dict[str, Any]:
+    """Opens a model file. A project file (.dtr) has no model files, because a model file can run code."""
+    import joblib
+
+    if not os.path.exists(path):
+        raise UserError("This project does not have the file of the model. Train the model again to use it.")
+    return joblib.load(path)
+
+
 def check(parameters: dict[str, Any], path: str):
     """Compares the data of today with the training data, and the score of today with the score of the test rows."""
-    import joblib
     import numpy as np
     import pandas as pd
     import pyarrow.parquet as pq
 
-    saved = joblib.load(parameters["model_path"])
+    saved = load(parameters["model_path"])
     if "reference" not in saved:
         raise UserError("An earlier version of Datara made this model. Train it again to check it.")
     names = pq.read_schema(path).names
@@ -854,13 +862,11 @@ def check(parameters: dict[str, Any], path: str):
 
 
 def predict(parameters: dict[str, Any], path: str):
-    import os
 
-    import joblib
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    saved = joblib.load(parameters["model_path"])
+    saved = load(parameters["model_path"])
     table = pq.read_table(path)
     missing = [name for name in saved["features"] if name not in table.column_names]
     if missing:
@@ -878,10 +884,9 @@ def predict(parameters: dict[str, Any], path: str):
 
 def predict_one(parameters: dict[str, Any], _path: str):
     """Uses the model with one row that the user wrote. A value that is not known is blank."""
-    import joblib
     import pandas as pd
 
-    saved = joblib.load(parameters["model_path"])
+    saved = load(parameters["model_path"])
     if "plan" not in saved:
         raise UserError("An earlier version of Datara made this model. Train it again to try it.")
     plan, values = saved["plan"], parameters["values"]

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { z } from "zod";
 import { invokeCommand } from "../../lib/ipc";
 
@@ -61,4 +62,42 @@ export function useDeleteProject() {
       return client.invalidateQueries({ queryKey: projectsKey });
     },
   });
+}
+
+/** The extension of a complete project in one file. Keep in sync with crates/storage/src/archive.rs. */
+export const PROJECT_FILE = "dtr";
+const FILTERS = [{ name: "Datara project", extensions: [PROJECT_FILE] }];
+
+/** Asks for a path and saves the complete project there. Gives the path, or `null` if the user cancels. */
+export function useSaveProject() {
+  return useMutation({
+    mutationFn: async ({ id, name }: Pick<Project, "id" | "name">) => {
+      const path = await save({ defaultPath: `${name}.${PROJECT_FILE}`, filters: FILTERS });
+      if (path) await invokeCommand("project_save_file", z.null(), { projectId: id, path });
+      return path;
+    },
+  });
+}
+
+/** Asks for a folder and saves each project there. Gives the number of files, or `null` if the user cancels. */
+export function useSaveAllProjects() {
+  return useMutation({
+    mutationFn: async () => {
+      const folder = await open({ directory: true });
+      return folder ? invokeCommand("project_save_all", z.number(), { folder }) : null;
+    },
+  });
+}
+
+/** Makes a new project from a project file. */
+export function useOpenProjectFile() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (path: string) => invokeCommand("project_open_file", projectSchema, { path }),
+    onSuccess: () => client.invalidateQueries({ queryKey: projectsKey }),
+  });
+}
+
+export async function askProjectFile(): Promise<string | null> {
+  return open({ filters: FILTERS });
 }

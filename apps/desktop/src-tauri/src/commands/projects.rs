@@ -1,8 +1,12 @@
-//! Project commands: `project_create`, `project_list`, `project_get`, `project_update`, `project_delete`.
+//! Project commands: `project_create`, `project_list`, `project_get`, `project_update`, `project_delete`,
+//! and the commands of the project files: `project_save_file`, `project_open_file`, `project_save_all`.
+
+use std::path::PathBuf;
 
 use datara_application::projects::{ProjectInput, ProjectService};
 use datara_domain::project::{Project, ProjectDescription};
 use datara_shared::ids::ProjectId;
+use datara_storage::archive::ProjectArchive;
 use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteProjectRepository;
 use serde::{Deserialize, Serialize};
@@ -96,6 +100,34 @@ pub async fn project_delete(
     // The process of the notebook has its working folder in the project.
     notebooks.stop(project_id).await;
     Ok(projects.delete(project_id).await?)
+}
+
+/// Writes a complete project to a `.dtr` file that the user selected in the save dialog.
+#[tauri::command]
+pub async fn project_save_file(
+    archive: State<'_, ProjectArchive>,
+    project_id: ProjectId,
+    path: PathBuf,
+) -> Result<(), IpcError> {
+    Ok(archive.save(project_id, &path).await?)
+}
+
+/// Makes a new project from a `.dtr` file.
+#[tauri::command]
+pub async fn project_open_file(
+    archive: State<'_, ProjectArchive>,
+    path: PathBuf,
+) -> Result<ProjectDto, IpcError> {
+    Ok(archive.open(&path).await?.into())
+}
+
+/// Writes each project to its own file in a folder. Returns the number of files.
+#[tauri::command]
+pub async fn project_save_all(
+    archive: State<'_, ProjectArchive>,
+    folder: PathBuf,
+) -> Result<usize, IpcError> {
+    Ok(archive.save_all(&folder).await?.len())
 }
 
 #[cfg(test)]

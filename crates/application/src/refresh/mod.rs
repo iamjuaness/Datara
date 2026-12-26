@@ -166,12 +166,16 @@ where
                         previous: only_new.then_some(saved.as_path()),
                         output: &file,
                     };
+                    let name = Some(detail.source.original_name.as_str());
                     tokio::select! {
-                        name = self.remote.fetch(*connection_id, read) => name?,
+                        name = self.remote.fetch(*connection_id, name, read) => name?,
                         () = job.cancelled() => return Err(cancelled_error()),
                     };
                 }
-                _ => self.imports.read_again(&detail.source, &file).await?,
+                _ => tokio::select! {
+                    read = self.imports.read_again(&detail.source, &file) => read?,
+                    () = job.cancelled() => return Err(cancelled_error()),
+                },
             }
             job.check_cancelled()?;
             let (old, new) = (

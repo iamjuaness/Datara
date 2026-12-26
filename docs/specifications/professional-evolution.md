@@ -22,11 +22,11 @@ Una herramienta ejecuta operaciones sobre datos. Un laboratorio también valida,
 
 ## 2. Estado real de las capacidades
 
-El estado se comprobó con el código al terminar la Etapa 20. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
+El estado se comprobó con el código al terminar la Etapa 21. **Hecho** tiene pruebas automáticas. **Parcial** funciona, pero no cubre todo el trabajo profesional. **Futuro** no existe.
 
 | Área | Hecho | Parcial | Futuro |
 | --- | --- | --- | --- |
-| A. Conexiones | CSV, TSV, Excel, Parquet, SQLite, plugins, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas | REST, Google Sheets, BigQuery, Snowflake |
+| A. Conexiones | CSV, TSV, Excel, JSON, Parquet, SQLite, plugins, direcciones web, respuestas JSON de un servicio, hojas de Google compartidas, PostgreSQL, MySQL, SQL Server, Oracle, consulta remota, carga incremental, credenciales | Un refresco incremental no ve las filas borradas. Servicios con clave: solo con el notebook | BigQuery, Snowflake |
 | B. Automatización | Receta que se repite en cada refresco, orden de dependencias, reintentos, registro por tabla, cambios de columnas, exportación CSV, XLSX y Parquet | Programación: solo con Datara abierto | Avisos por correo, refresco con Datara cerrado |
 | C. Estadística | Grupos y pares con medias o rangos, correlación de Pearson, Spearman y Kendall, chi-cuadrado y Fisher, regresión lineal y logística, componentes principales, A/B, supervivencia, simulación, pronóstico, segmentos, filas raras, tamaño de efecto, supuestos y límites | — | Inferencia causal sin experimento |
 | D. Machine learning | Comparación automática, validación cruzada, búsqueda de ajustes, matriz de confusión, curvas ROC y PR, límite según el costo, importancia, explicación de cada predicción, aviso de sobreajuste y de fuga de datos, comprobación con datos posteriores | — | Paso de limpieza dentro del modelo, series con muchos grupos |
@@ -35,7 +35,7 @@ El estado se comprobó con el código al terminar la Etapa 20. **Hecho** tiene p
 | G. Calidad y gobierno | Perfil, problemas con corrección, reglas de calidad, versiones, pasos con filas, diccionario, origen y usos de cada columna, datos personales y su ocultación | — | Catálogo de todos los proyectos, políticas de retención |
 | H. Entregables | HTML sin conexión, PDF y PowerPoint con portada, conclusiones, método, fuentes, límites y diccionario, imágenes PNG | Gráficos de PowerPoint como imagen | Plantillas de empresa |
 | I. IA | Preguntas, plan de análisis con verificación, conclusiones con números comprobados | — | SQL y Python desde texto, explicación de modelos |
-| J. Empresa | Proyectos separados, registro de decisiones, hashes y SBOM | — | Copia y exportación de un proyecto, actualización firmada, permisos |
+| J. Empresa | Proyectos separados, proyecto completo en un archivo `.dtr`, copia de todos los proyectos, copia diaria de los metadatos, registro de decisiones, hashes y SBOM | — | Actualización firmada, permisos |
 
 El motor de SQL es Polars. DuckDB no está en la aplicación, porque Polars cubre las consultas y evita una compilación larga.
 
@@ -52,7 +52,7 @@ Cada etapa es un pull request con pruebas, documentación y una página de acept
 | 18 | Estadística de investigación | 2. Laboratorio | Hipótesis, método, supuestos, resultado y límites |
 | 19 | Ciencia de datos | 2. Laboratorio | Experimentos que se comparan y modelos que se vigilan |
 | 20 | BI avanzado y plantillas | 3. Inteligencia empresarial | Dashboards por área con comparación de periodos y alertas |
-| 21 | Plataforma | 4. Plataforma empresarial | Copias, proyectos portables, más conectores, versión firmada |
+| 21 | Plataforma | 4. Plataforma empresarial | Copias, proyectos portables y datos de la web |
 | 22 | Laboratorio inteligente | 5. Innovación | Investigación con IA que el usuario supervisa |
 
 Los siete espacios de trabajo de la visión no son siete aplicaciones. Son las vistas actuales, que crecen con cada etapa: Data, SQL, Analyze, Notebook, Report, Flows y Deliver.
@@ -352,15 +352,51 @@ Objetivo: que un analista responda "¿cómo vamos frente al año anterior, por q
 8. Cada plantilla crea un informe sin errores con una tabla de su área, y con el mínimo de columnas.
 9. Los informes de versiones anteriores se abren sin cambios.
 
-## 11. Etapas siguientes
+## 11. Etapa 21 — Plataforma
+
+Objetivo: que un proyecto no dependa de un equipo, y que los datos de la web entren como un archivo más.
+
+**Alcance**
+
+- Un proyecto completo en un archivo `.dtr`: tablas con todas sus versiones, pasos, modelo, informe, notebook, análisis, reglas y diccionario. Otra persona lo abre en su equipo.
+- Copia de todos los proyectos en una carpeta.
+- Copia diaria de la base de metadatos. Si la base está dañada al abrir, Datara usa la última copia, guarda el archivo dañado y lo dice.
+- Archivos JSON, JSON por líneas y texto delimitado con extensión `.txt`.
+- Datos de una dirección web: un archivo, la respuesta JSON de un servicio o una hoja de Google compartida con un enlace. Un refresco lee la dirección otra vez.
+
+**Fuera de alcance**
+
+- Actualizaciones firmadas. Necesitan una clave privada que solo el dueño del proyecto debe crear y guardar.
+- BigQuery y Snowflake. Son servicios de pago y no se pueden probar sin una cuenta.
+- Direcciones que piden una clave o una sesión. El notebook puede leerlas.
+- Usuarios, permisos y trabajo de varias personas en el mismo proyecto.
+
+**Reglas**
+
+- Un archivo `.dtr` puede venir de otra persona. Datara no ejecuta nada de su contenido y rechaza un archivo dañado o con rutas extrañas.
+- Los modelos entrenados no van en el archivo, porque un modelo guardado puede ejecutar código. Van sus resultados, y el usuario los entrena de nuevo.
+- El archivo no contiene contraseñas, claves ni el nombre de la carpeta del usuario.
+- Abrir un archivo crea siempre un proyecto nuevo. Nunca cambia otro proyecto.
+- Datara lee una dirección web solo cuando el usuario la escribe o pide un refresco.
+
+**Criterios de aceptación**
+
+1. Un proyecto guardado y abierto de nuevo tiene los mismos valores en todas las tablas, versiones y visuales.
+2. El proyecto se puede abrir dos veces, y un cambio en una copia no cambia la otra.
+3. Un archivo cortado, con un archivo cambiado o con una ruta fuera del proyecto da un mensaje claro y no deja restos.
+4. La copia de todos los proyectos crea un archivo para cada uno.
+5. Con la base de metadatos dañada, Datara abre los proyectos de la última copia y lo dice.
+6. Un JSON con registros anidados da una tabla con una columna para cada dato. Un código como `05001` conserva sus ceros.
+7. Una dirección web entra como tabla, y el refresco trae los datos nuevos con los mismos pasos.
+8. Una página web que no es un archivo de datos da un mensaje que explica la causa.
+
+## 12. Etapas siguientes
 
 El alcance final de cada etapa se escribe en este documento antes de empezarla.
 
-**Etapa 21 — Plataforma.** Copia y restauración, exportación de un proyecto completo, conectores de red restantes y actualizaciones firmadas.
-
 **Etapa 22 — Laboratorio inteligente.** La IA propone hipótesis, consultas y código. Datara los ejecuta y el usuario los aprueba.
 
-## 12. Prueba final del producto
+## 13. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 

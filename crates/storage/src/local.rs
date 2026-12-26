@@ -22,6 +22,15 @@ impl LocalStorageProvider {
         Self { root: root.into() }
     }
 
+    /// Removes the temporary files of all the projects. Call it only when no job runs.
+    pub fn clear_temporary_files(&self) {
+        let projects = fs::read_dir(self.root.join("projects"));
+        for project in projects.into_iter().flatten().flatten() {
+            // A file that another program reads stays until the next start.
+            let _ = fs::remove_dir_all(project.path().join("tmp"));
+        }
+    }
+
     /// Accepts only paths in the data folder, with no `..` components.
     fn check_inside_root(&self, path: &Path) -> Result<(), DomainError> {
         let has_parent = path.components().any(|c| c == Component::ParentDir);
@@ -87,23 +96,27 @@ impl StorageProvider for LocalStorageProvider {
     }
 
     fn calculate_hash(&self, path: &Path) -> Result<String, DomainError> {
-        let mut file = File::open(path).map_err(|e| io_error(path, &e))?;
-        let mut hasher = Sha256::new();
-        let mut buffer = vec![0; 64 * 1024];
-        loop {
-            let count = file.read(&mut buffer).map_err(|e| io_error(path, &e))?;
-            if count == 0 {
-                break;
-            }
-            hasher.update(&buffer[..count]);
-        }
-        let hex: String = hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        Ok(format!("sha256:{hex}"))
+        hash(path)
     }
+}
+
+pub(crate) fn hash(path: &Path) -> Result<String, DomainError> {
+    let mut file = File::open(path).map_err(|e| io_error(path, &e))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer).map_err(|e| io_error(path, &e))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    let hex: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(format!("sha256:{hex}"))
 }
 
 /// Writes a temporary file in the same folder, then renames it. A rename on one volume is atomic.
@@ -132,7 +145,7 @@ fn replace_file(path: &Path, contents: &[u8]) -> Result<(), DomainError> {
     })
 }
 
-fn io_error(path: &Path, err: &io::Error) -> DomainError {
+pub(crate) fn io_error(path: &Path, err: &io::Error) -> DomainError {
     let error = if err.kind() == io::ErrorKind::PermissionDenied {
         DomainError::new(ErrorCode::FileAccessDenied, "Datara cannot access a file.")
     } else {
@@ -166,6 +179,19 @@ mod tests {
         assert!(!path.exists());
         // A second delete finds no folder and is not an error.
         storage.delete_project_directory(id).unwrap();
+    }
+
+    #[test]
+    fn only_the_temporary_files_are_removed() {
+        let (dir, storage) = provider();
+        let root = storage.create_project_directory(ProjectId::new()).unwrap();
+        fs::create_dir_all(root.join("tmp/web-1")).unwrap();
+        fs::write(root.join("tmp/web-1/a.csv"), "a").unwrap();
+        fs::write(root.join("data.parquet"), "a").unwrap();
+        storage.clear_temporary_files();
+        assert!(!root.join("tmp").exists());
+        assert!(root.join("data.parquet").exists());
+        drop(dir);
     }
 
     #[test]

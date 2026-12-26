@@ -2,8 +2,10 @@
 
 pub mod ai;
 pub mod excel;
+mod json;
 mod layout;
 pub mod plugins;
 pub mod polars;
 pub mod python;
 mod sqlite;
+mod web;

@@ -8,6 +8,7 @@ mod error;
 mod logging;
 
 use datara_shared::redact::redact_home;
+use datara_storage::archive::ProjectArchive;
 use datara_storage::local::LocalStorageProvider;
 use datara_storage::sqlite::SqliteProjectRepository;
 use tauri::Manager;
@@ -50,12 +51,16 @@ pub fn run() {
 
             let data_dir = app.path().app_data_dir()?;
             let db_path = data_dir.join("app").join("metadata.db");
-            let pool = tauri::async_runtime::block_on(datara_storage::sqlite::open(&db_path))
-                .inspect_err(|err| {
-                    let detail = err.detail().unwrap_or_else(|| err.message());
-                    let detail = redact_home(detail, std::env::home_dir().as_deref());
-                    tracing::error!(%detail, "the metadata database could not be opened");
-                })?;
+            let opened = datara_storage::sqlite::open_with_copies(&db_path);
+            let (pool, restored) = tauri::async_runtime::block_on(opened).inspect_err(|err| {
+                let detail = err.detail().unwrap_or_else(|| err.message());
+                let detail = redact_home(detail, std::env::home_dir().as_deref());
+                tracing::error!(%detail, "the metadata database could not be opened");
+            })?;
+            if let Some(date) = &restored {
+                tracing::error!(%date, "the metadata database was damaged, a copy took its place");
+            }
+            app.manage(commands::app::Restored(restored));
             let jobs = Jobs::new(
                 SqliteJobRepository::new(pool.clone()),
                 EventNotifier::new(app.handle().clone()),
@@ -75,6 +80,8 @@ pub fn run() {
             }
             app.manage(jobs.clone());
             let storage = LocalStorageProvider::new(data_dir.clone());
+            storage.clear_temporary_files();
+            app.manage(ProjectArchive::new(pool.clone(), storage.clone()));
             let plugins = WasmPlugins::new(data_dir.join("plugins"));
             let imports = Imports::new(
                 SqliteProjectRepository::new(pool.clone()),
@@ -139,7 +146,11 @@ pub fn run() {
             commands::projects::project_get,
             commands::projects::project_update,
             commands::projects::project_delete,
+            commands::projects::project_save_file,
+            commands::projects::project_open_file,
+            commands::projects::project_save_all,
             commands::imports::import_list_sheets,
+            commands::imports::import_web,
             commands::imports::import_layout,
             commands::imports::import_preview,
             commands::imports::import_dataset,

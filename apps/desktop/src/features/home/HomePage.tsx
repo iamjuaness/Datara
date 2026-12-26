@@ -1,4 +1,4 @@
-import { EllipsisVertical, FileChartColumn, FolderOpen, Moon, Pencil, Sun, Trash2 } from "lucide-react";
+import { Copy, EllipsisVertical, FileChartColumn, FolderInput, FolderOpen, Moon, Pencil, Save, Sun, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Button, Dialog, DialogClose, DialogContent, Menu } from "../../components/ui";
@@ -6,7 +6,18 @@ import { setTheme, useTheme } from "../../lib/theme";
 import { useAppInfo } from "../app/app-info";
 import { useDatasets } from "../datasets/api";
 import { PluginsCard } from "../plugins/PluginsCard";
-import { useCreateProject, useDeleteProject, useProjects, useUpdateProject, type Project } from "../projects/api";
+import {
+  askProjectFile,
+  PROJECT_FILE,
+  useCreateProject,
+  useDeleteProject,
+  useOpenProjectFile,
+  useProjects,
+  useSaveAllProjects,
+  useSaveProject,
+  useUpdateProject,
+  type Project,
+} from "../projects/api";
 import { NewProjectDialog } from "../projects/NewProjectDialog";
 import { ProjectForm } from "../projects/ProjectForm";
 import { useFiles } from "../workspace/getData";
@@ -16,23 +27,42 @@ function fileStem(path: string): string {
   return path.slice(Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) + 1).replace(/\.[^.]+$/, "").slice(0, 100);
 }
 
+const PROJECT_FILES = [PROJECT_FILE];
+
 /** The start page: open a data file, make a report or continue a project. */
 export function HomePage() {
   const projects = useProjects();
   const appInfo = useAppInfo();
   const theme = useTheme();
   const navigate = useNavigate();
-  const files = useFiles();
-  const { mutate: create, error } = useCreateProject();
+  const files = useFiles([], PROJECT_FILES);
+  const { mutate: create, error: createError } = useCreateProject();
+  const { mutate: openFile, isPending: opening, error: openError } = useOpenProjectFile();
+  const saveProject = useSaveProject();
+  const saveAll = useSaveAllProjects();
+  const error = createError ?? openError ?? saveProject.error ?? saveAll.error;
+  const working = opening ? "Opening the project…" : saveProject.isPending || saveAll.isPending ? "Saving…" : null;
+  const [saved, setSaved] = useState<string | null>(null);
   const [editing, setEditing] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
 
-  // A data file makes a project with the name of the file and starts the import there.
-  const { paths } = files;
+  // A project file opens as a new project. A data file makes a project with the name of the file and
+  // starts the import there.
+  const { paths, next } = files;
   const opened = useRef(false);
   useEffect(() => {
     if (paths.length === 0 || opened.current) return;
     opened.current = true;
+    if (paths[0].toLowerCase().endsWith(`.${PROJECT_FILE}`)) {
+      openFile(paths[0], {
+        onSuccess: (project) => void navigate(`/projects/${project.id}`),
+        onError: () => {
+          opened.current = false;
+          next();
+        },
+      });
+      return;
+    }
     create(
       { name: fileStem(paths[0]) || "New project", description: null },
       {
@@ -40,7 +70,7 @@ export function HomePage() {
         onError: () => (opened.current = false),
       },
     );
-  }, [paths, create, navigate]);
+  }, [paths, next, create, openFile, navigate]);
 
   return (
     <main className="mx-auto flex h-full max-w-5xl flex-col gap-8 overflow-y-auto p-8">
@@ -64,7 +94,7 @@ export function HomePage() {
         <FileChartColumn size={36} aria-hidden className="text-accent" />
         <div className="min-w-60 flex-1">
           <h2 className="text-base font-semibold">Start with your data</h2>
-          <p className="text-text-muted">Select a CSV, Excel, Parquet or SQLite file, or drop it on this window.</p>
+          <p className="text-text-muted">Select a CSV, Excel, JSON, Parquet or SQLite file, or drop it on this window.</p>
         </div>
         <Button onClick={() => void files.select()}>
           <FolderOpen size={16} aria-hidden />
@@ -72,14 +102,50 @@ export function HomePage() {
         </Button>
         <NewProjectDialog />
       </section>
+      {appInfo.data?.restored && (
+        <p role="alert" className="rounded-md border border-danger bg-surface px-4 py-3">
+          The list of projects was damaged. Datara opened its copy of {appInfo.data.restored}. The changes after that copy are not there. The
+          damaged file stays in the folder of the application.
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-danger-text">
           {error.message}
         </p>
       )}
+      {(working ?? saved) && <p role="status">{working ?? saved}</p>}
 
       <section aria-label="Projects">
-        <h2 className="mb-2 text-base font-semibold">Recent projects</h2>
+        <div className="mb-2 flex items-center gap-2">
+          <h2 className="mr-auto text-base font-semibold">Recent projects</h2>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={opening}
+            title="A project file has the extension .dtr"
+            onClick={() => void askProjectFile().then((path) => path && files.add(path))}
+          >
+            <FolderInput size={16} aria-hidden />
+            Open a project file
+          </Button>
+          {!!projects.data?.length && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={saveAll.isPending}
+              title="Save each project as a file in a folder, for example on another disk"
+              onClick={() => {
+                setSaved(null);
+                saveAll.mutate(undefined, {
+                  onSuccess: (count) => count !== null && setSaved(count === 1 ? "Datara saved 1 project." : `Datara saved ${count} projects.`),
+                });
+              }}
+            >
+              <Copy size={16} aria-hidden />
+              Copy all the projects
+            </Button>
+          )}
+        </div>
         {projects.isPending && <p className="text-text-muted">Loading projects…</p>}
         {projects.isError && (
           <p role="alert" className="text-danger-text">
@@ -101,6 +167,14 @@ export function HomePage() {
                   align="end"
                   items={[
                     { label: "Rename", icon: Pencil, onSelect: () => setEditing(project) },
+                    {
+                      label: "Save as a file",
+                      icon: Save,
+                      onSelect: () => {
+                        setSaved(null);
+                        saveProject.mutate(project, { onSuccess: (path) => path && setSaved(`The project is in ${path}.`) });
+                      },
+                    },
                     { label: "Delete", icon: Trash2, danger: true, onSelect: () => setDeleting(project) },
                   ]}
                 >

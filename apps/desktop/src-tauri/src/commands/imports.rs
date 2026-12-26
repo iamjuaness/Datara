@@ -35,6 +35,9 @@ pub struct ImportOptionsDto {
     pub sheet_name: Option<String>,
     #[serde(default)]
     pub area: Option<Area>,
+    /// The web address of a file that `import_web` read.
+    #[serde(default)]
+    pub address: Option<String>,
 }
 
 impl From<ImportOptionsDto> for ImportInput {
@@ -46,6 +49,7 @@ impl From<ImportOptionsDto> for ImportInput {
             null_values: dto.null_values,
             sheet_name: dto.sheet_name,
             area: dto.area,
+            address: dto.address,
         }
     }
 }
@@ -109,6 +113,16 @@ pub async fn import_list_sheets(
     path: PathBuf,
 ) -> Result<Vec<String>, IpcError> {
     Ok(imports.list_sheets(&path).await?)
+}
+
+/// Reads the file at a web address into the project, and returns its path for the import dialog.
+#[tauri::command]
+pub async fn import_web(
+    imports: State<'_, Imports>,
+    project_id: ProjectId,
+    address: String,
+) -> Result<PathBuf, IpcError> {
+    Ok(imports.download(project_id, &address).await?)
 }
 
 /// Finds the tables in a workbook or in a text file that the user selected (spec 11.21).
@@ -280,14 +294,22 @@ mod tests {
                     data.path().join("packages"),
                 ),
             ))
+            .manage(datara_storage::archive::ProjectArchive::new(
+                pool.clone(),
+                storage.clone(),
+            ))
             .manage(Projects::new(SqliteProjectRepository::new(pool), storage))
             .invoke_handler(tauri::generate_handler![
                 projects::project_create,
                 projects::project_list,
                 projects::project_delete,
+                projects::project_save_file,
+                projects::project_open_file,
+                projects::project_save_all,
                 crate::commands::notebook::notebook_state,
                 crate::commands::notebook::notebook_run,
                 import_list_sheets,
+                import_web,
                 import_layout,
                 import_preview,
                 import_dataset,
@@ -515,6 +537,84 @@ mod tests {
         assert_eq!(err["code"], "DATASET_NOT_FOUND");
     }
 
+    /// A web service that gives the next answer to each request, and then the last one.
+    fn service(answers: Vec<&'static str>) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for (index, stream) in listener.incoming().enumerate() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let body = answers[index.min(answers.len() - 1)];
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+                let length = body.len();
+                let _ = write!(stream, "{head}\r\nContent-Length: {length}\r\n\r\n{body}");
+            }
+        });
+        format!("http://{address}/api/sales?year=2024")
+    }
+
+    #[test]
+    fn a_web_address_refreshes_and_its_project_goes_to_another_computer() {
+        let app = app();
+        let input = json!({ "input": { "name": "Web", "description": null } });
+        let project = invoke(&app, "project_create", input).unwrap();
+        let address = service(vec![
+            r#"{"page": 1, "items": [{"code": "05001", "shop": {"city": " Cali "}, "total": 5}]}"#,
+            r#"{"page": 1, "items": [{"code": "05001", "shop": {"city": " Cali "}, "total": 5}, {"code": "11001", "shop": {"city": "Bogotá "}, "total": 7}]}"#,
+        ]);
+        let args = json!({ "projectId": project["id"], "address": address });
+        let path = invoke(&app, "import_web", args).unwrap();
+        assert!(path.as_str().unwrap().ends_with("sales.json"), "{path}");
+        let lists = invoke(&app, "import_list_sheets", json!({ "path": path })).unwrap();
+        assert_eq!(lists, json!(["items"]));
+        let options = json!({
+            "delimiter": null, "hasHeader": true, "decimalComma": false, "nullValues": [], "address": address
+        });
+        let path = std::path::PathBuf::from(path.as_str().unwrap());
+        let dataset = import(&app, project["id"].as_str().unwrap(), &path, options);
+        assert_eq!(dataset["name"], "sales");
+        let steps = json!([{ "op": "trim", "column": "shop.city" }]);
+        let args = json!({ "datasetId": dataset["id"], "steps": steps });
+        let job = invoke(&app, "dataset_apply_recipe", args).unwrap();
+        assert_eq!(finished(&app, &job)["status"], "completed");
+
+        // The refresh reads the address, not the file of the import.
+        fs::remove_file(&path).unwrap();
+        let args = json!({ "datasetId": dataset["id"] });
+        let job = finished(
+            &app,
+            &invoke(&app, "dataset_refresh", args.clone()).unwrap(),
+        );
+        assert_eq!(job["status"], "completed", "{job}");
+        let expected = json!([["05001", "Cali", "5"], ["11001", "Bogotá", "7"]]);
+        assert_eq!(rows(&app, &dataset), expected);
+        let detail = invoke(&app, "dataset_get", args).unwrap();
+        assert_eq!(detail["source"]["source_type"], "web");
+
+        // Another computer has another data folder and another database.
+        let file = app.data.path().join("web.dtr");
+        let args = json!({ "projectId": project["id"], "path": file });
+        invoke(&app, "project_save_file", args).unwrap();
+        let other = self::app();
+        let copy = invoke(&other, "project_open_file", json!({ "path": file })).unwrap();
+        assert_eq!(copy["name"], "Web");
+        let list = invoke(&other, "dataset_list", json!({ "projectId": copy["id"] })).unwrap();
+        assert_eq!(rows(&other, &list[0]), expected);
+        let args = json!({ "datasetId": list[0]["id"] });
+        let versions = invoke(&other, "dataset_versions", args.clone()).unwrap();
+        assert_eq!(versions.as_array().unwrap().len(), 4);
+        let job = finished(&other, &invoke(&other, "dataset_refresh", args).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        assert_eq!(rows(&other, &list[0]), expected);
+
+        let folder = other.data.path().join("copies");
+        fs::create_dir(&folder).unwrap();
+        let saved = invoke(&other, "project_save_all", json!({ "folder": folder })).unwrap();
+        assert_eq!(saved, 1);
+    }
+
     #[test]
     fn lists_sheets_and_imports_the_selected_sheet() {
         let app = app();
@@ -595,11 +695,11 @@ mod tests {
         .unwrap();
         let project_id = project["id"].as_str().unwrap();
 
-        let json_file = app.data.path().join("a.json");
+        let unknown = app.data.path().join("a.doc");
         let err = invoke(
             &app,
             "import_preview",
-            json!({ "path": json_file, "options": options() }),
+            json!({ "path": unknown, "options": options() }),
         )
         .unwrap_err();
         assert_eq!(err["code"], "INVALID_FILE_FORMAT");
@@ -1197,7 +1297,7 @@ mod tests {
     fn a_plugin_adds_a_file_type() {
         let app = app();
         let project_id = create_project(&app);
-        let data = app.data.path().join("notes.txt");
+        let data = app.data.path().join("notes.words");
         fs::write(&data, "word,count\nhello,3\n").unwrap();
         let preview = |app: &TestApp| {
             invoke(
@@ -1210,7 +1310,7 @@ mod tests {
 
         // A plugin in the text format of WebAssembly. It returns the file as it is.
         let manifest =
-            r#"{"abi":1,"id":"text","name":"Text","version":"1.0.0","extensions":["txt"]}"#;
+            r#"{"abi":1,"id":"text","name":"Text","version":"1.0.0","extensions":["words"]}"#;
         let plugin = app.data.path().join("text.wasm");
         fs::write(
             &plugin,
@@ -1226,7 +1326,7 @@ mod tests {
         )
         .unwrap();
         let installed = invoke(&app, "plugin_install", json!({ "path": plugin })).unwrap();
-        assert_eq!(installed["extensions"], json!(["txt"]));
+        assert_eq!(installed["extensions"], json!(["words"]));
         let list = invoke(&app, "plugin_list", json!({})).unwrap();
         assert_eq!(list, json!([installed]));
 
@@ -1372,17 +1472,19 @@ mod tests {
             .join("tmp");
         assert_eq!(fs::read_dir(tmp).unwrap().count(), 0, "no file stays");
 
-        // The table stays without its connection, and a refresh tells the reason.
+        // The table stays without its connection, and a refresh tells the reason. A project file of
+        // another computer has the same case, and a connection with the same name solves it.
         invoke(&app, "connection_delete", json!({ "connectionId": id })).unwrap();
-        let args = json!({ "datasetId": job["result_ref"] });
-        let refresh = finished(&app, &invoke(&app, "dataset_refresh", args).unwrap());
-        assert!(
-            refresh["message"]
-                .as_str()
-                .unwrap()
-                .contains("connection of this table"),
-            "{refresh}"
-        );
+        let refresh = || {
+            let args = json!({ "datasetId": job["result_ref"] });
+            finished(&app, &invoke(&app, "dataset_refresh", args).unwrap())
+        };
+        let missing = "Make one connection with the name \"Shop\"";
+        assert!(refresh()["message"].as_str().unwrap().contains(missing));
+        save("test-1").unwrap();
+        assert_eq!(refresh()["status"], "completed");
+        save("test-1").unwrap();
+        assert!(refresh()["message"].as_str().unwrap().contains(missing));
         assert_eq!(get()["row_count"], 3);
     }
 

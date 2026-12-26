@@ -83,3 +83,26 @@ describe("the database dialog", () => {
     expect(await dialog.findByRole("button", { name: "Connect" })).toBeInTheDocument();
   });
 });
+
+it("reads a web address and imports one of its lists", async () => {
+  const calls = mockBackend();
+  renderApp(`/projects/${project.id}/data`);
+  fireEvent.click(await screen.findByRole("button", { name: "Read a web address" }));
+  const field = await screen.findByLabelText("Address");
+  fireEvent.change(field, { target: { value: "sales.json" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Enter a full address.");
+
+  const address = "https://example.com/api/sales?year=2024";
+  fireEvent.change(field, { target: { value: ` ${address} ` } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Import file" }));
+  expect(dialog.getByText(address)).toBeInTheDocument();
+  await dialog.findByRole("option", { name: "Sales" });
+  fireEvent.change(dialog.getByLabelText("List of records"), { target: { value: "Sales" } });
+  await waitFor(() => expect(dialog.getByRole("button", { name: "Import" })).toBeEnabled());
+  fireEvent.click(dialog.getByRole("button", { name: "Import" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  const sent = calls.find((c) => c.cmd === "import_dataset")?.args;
+  expect(sent).toMatchObject({ path: "C:\\data\\tmp\\sales.json", options: { address, sheetName: "Sales" } });
+});

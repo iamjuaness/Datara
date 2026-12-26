@@ -5,7 +5,7 @@ This guide takes you from a CSV file to a dashboard with goals. You need no acco
 ## Make your first dashboard
 
 1. Open Datara.
-2. Drop a CSV or Excel file on the start page. Datara finds the encoding, the delimiter and the column types.
+2. Drop a CSV, Excel or JSON file on the start page. Datara finds the encoding, the delimiter and the column types.
 3. Look at the preview, then select **Import**.
 4. In the quick report window, look at the measure, the date and the groups that Datara selected.
 5. Type a goal for each month, quarter or year.
@@ -81,6 +81,59 @@ Ask the owner of the database for a user that can only read.
 Datara does not see the rows that the server deleted. To remove them, open the menu of the table and select **Refresh all the rows**.
 
 If the connection fails because of a certificate, ask the owner of the server for a correct one. On a network that you trust, you can select another option in **Security**.
+
+## Read a web address
+
+Datara reads the file at an address and refreshes it as any other source.
+
+1. In the **Data** view, select **Web**. In an empty project, select **Read a web address**.
+2. Paste the address and select **Continue**.
+3. Look at the preview, then select **Import**.
+
+| Address | Example |
+| --- | --- |
+| A data file | `https://example.com/sales.csv` |
+| A service that answers with JSON | `https://example.com/api/sales?year=2024` |
+| A Google sheet or a file of Google Drive | Copy the link of the browser. Share it first with all the persons who have the link. |
+| A file of GitHub or Dropbox | Copy the link of the page of the file |
+
+A refresh reads the address again and applies the same steps. The **Flow** view can repeat it.
+
+**Caution:** Datara saves the complete address in the project. Do not use an address that contains a key.
+For a service with a key or a session, use Python in the notebook and save the result as a table.
+
+### JSON files
+
+Datara makes one column for each value. A value inside another record gets a name with a dot, for example `client.city`.
+A list inside a record stays as text in one cell. If the file has more than one list of records, select one in **List of records**.
+A code such as `05001` keeps its zeros.
+
+## Move a project to another computer
+
+A project file has the extension `.dtr`. It has the tables with all their versions, the steps, the model, the report, the notebook, the rules and the dictionary.
+
+1. Open the project and select the **Save the project as a file** button at the top left. On the start page, use the menu of the project.
+2. Copy the `.dtr` file to the other computer.
+3. On the start page, select **Open a project file**. You can also drop the file on the window.
+
+Datara always makes a new project. It never changes another project.
+
+These parts are not in the file:
+
+- **The connections and their passwords.** Make a connection with the same name on the new computer. The refresh then uses it.
+- **The files that you imported.** The data are there, but a refresh needs the file in the same folder.
+- **The files of the notebook.** Run the cells again before you refresh a table that the notebook made.
+- **The trained models.** Their results are there. To use a model again, train it again, because a saved model can run code.
+- **The schedule and the record of the refreshes.**
+
+**Caution:** the file has all the versions of the tables, also the values before **Hide personal data**. To share only the results, export the report.
+
+### Keep a copy of your work
+
+On the start page, select **Copy all the projects** and select a folder, for example on another disk. Datara makes one `.dtr` file for each project, with the date in its name.
+
+Datara also copies its list of projects one time each day and keeps the last seven copies. If the list is damaged, Datara opens the last copy and tells you its date.
+**Caution:** this daily copy does not have the data of the tables. Use **Copy all the projects** to protect the data.
 
 ## Set quality rules
 
@@ -193,7 +246,7 @@ To export only the pages, remove the two check marks.
 
 ## Refresh the tables without your help
 
-The **Flow** view shows where the data come from. The files and the servers are at the left. Each table is at the right of the tables that it reads.
+The **Flow** view shows where the data come from. The files, the servers and the web addresses are at the left. Each table is at the right of the tables that it reads.
 
 1. Open the **Flow** view.
 2. Select **Refresh all**. Datara reads each source, applies the steps, and calculates the tables in the correct order.
