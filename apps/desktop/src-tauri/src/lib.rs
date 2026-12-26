@@ -97,10 +97,12 @@ pub fn run() {
                 PolarsDatasetReader::default(),
             );
             // The worker files are read-only resources. The environment goes to the data folder.
+            let packages = data_dir.join("python").join("notebook-packages");
             let worker = PythonWorker::new(
                 app.path().resource_dir()?.join("worker"),
                 data_dir.join("python").join("worker-env"),
-            );
+            )
+            .with_packages(packages.clone());
             let connections = commands::connections::service(
                 SqliteConnectionRepository::new(pool.clone()),
                 worker.clone(),
@@ -121,10 +123,7 @@ pub fn run() {
             app.manage(commands::ai::service(datasets.clone()));
             app.manage(Notebooks::new(
                 datasets.clone(),
-                PythonNotebooks::new(
-                    worker.clone(),
-                    data_dir.join("python").join("notebook-packages"),
-                ),
+                PythonNotebooks::new(worker.clone(), packages),
             ));
             app.manage(Models::new(
                 datasets.clone(),

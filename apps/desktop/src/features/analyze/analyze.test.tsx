@@ -166,7 +166,7 @@ describe("the Analyze view", () => {
         datasetId: dataset.id,
         versionId: null,
         steps: [],
-        threshold: null,
+        options: { threshold: null, outOfFold: false },
       }),
     );
     fireEvent.click(list.getByRole("button", { name: "Check with this table" }));
@@ -175,6 +175,30 @@ describe("the Analyze view", () => {
     );
     fireEvent.click(list.getByRole("button", { name: "Delete Price model" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Models" })).not.toBeInTheDocument());
+  });
+
+  it("trains with the score, the groups and the event that the user selects", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Machine learning");
+    const form = within(await screen.findByRole("form", { name: "Train a model" }));
+    const select = (label: string, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
+    select("Score to improve", "rmsle");
+    select("Algorithm", "xgboost");
+    expect(form.getByText(/install xgboost/)).toBeInTheDocument();
+    fireEvent.click(form.getByRole("button", { name: "Train the model" }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "model_train")?.args.spec).toEqual({ task: "regression", algorithm: "xgboost", target: "precio", features: ["producto"], metric: "rmsle" }),
+    );
+
+    // The group and the event are not features, and a score of another task does not stay.
+    select("Rows for the test", "group:producto");
+    expect(form.queryByLabelText("producto")).not.toBeInTheDocument();
+    select("Rows for the test", "");
+    select("Task", "survival");
+    expect(form.queryByLabelText("Score to improve")).not.toBeInTheDocument();
+    expect(form.getByLabelText("Time until the event")).toHaveValue("precio");
+    select("Did the event happen?", "producto");
+    expect(form.queryByLabelText("producto")).not.toBeInTheDocument();
   });
 
   it("computes the profile at the first visit and shows it", async () => {

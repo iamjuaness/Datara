@@ -88,11 +88,14 @@ def test_the_search_uses_better_settings_only(tmp_path, random, monkeypatch):
     frame = pd.DataFrame({"a": x[:, 0], "b": x[:, 1], "y": np.sin(x[:, 0]) * 10 + x[:, 1] ** 2 + random.normal(0, 0.5, 400)})
     result, _ = fit(tmp_path, frame, "y", ["a", "b"], task="regression", algorithm="auto", tune=True)
     candidates = {c["algorithm"]: c for c in result["report"]["candidates"]}
-    assert list(candidates) == ["baseline", "linear", "linear:tuned", "gradient_boosting", "gradient_boosting:tuned", "random_forest", "random_forest:tuned"]
+    assert list(candidates)[:3] == ["baseline", "linear", "neighbors"] and list(candidates)[-1] == "blend"
+    # The search takes only the best algorithms.
+    assert sum(":tuned" in name for name in candidates) == 3 and "linear:tuned" not in candidates
     chosen = next(c for c in candidates.values() if c["chosen"])
     best = max(candidates.values(), key=lambda c: c["score"])
     assert chosen["score"] >= best["score"] - best["spread"]
     assert result["report"]["algorithm"] == chosen["algorithm"].split(":")[0] != "linear"
+    assert all(c["train"] >= c["score"] for name, c in candidates.items() if name not in ("baseline", "blend"))
     # A straight line has no better settings.
     line = pd.DataFrame({"a": x[:, 0], "y": 3 * x[:, 0] + random.normal(0, 1, 400)})
     result, _ = fit(tmp_path, line, "y", ["a"], task="regression", tune=True)

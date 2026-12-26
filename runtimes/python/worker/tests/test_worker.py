@@ -153,7 +153,7 @@ def test_the_automatic_mode_compares_models_and_explains_the_best(people):
     assert fit["status"] == "completed", fit
     json.dumps(fit, allow_nan=False)
     result, report = fit["result"], fit["result"]["report"]
-    assert [c["algorithm"] for c in report["candidates"]] == ["baseline", "linear", "gradient_boosting", "random_forest"]
+    assert [c["algorithm"] for c in report["candidates"]] == ["baseline", "linear", "naive_bayes", "neighbors", "gradient_boosting", "random_forest", "extra_trees", "svm", "blend"]
     chosen = [c for c in report["candidates"] if c["chosen"]]
     assert [c["algorithm"] for c in chosen] == [report["algorithm"]]
     assert chosen[0]["score"] > report["candidates"][0]["score"]

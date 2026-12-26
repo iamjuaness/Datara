@@ -1,4 +1,5 @@
 import type { Curve, Model } from "./api";
+import { lowerIsBetter } from "./goals";
 
 /** The four counts of the test rows with a limit of the curve. */
 export function countsAt({ positives, negatives, points }: Curve, index: number) {
@@ -45,5 +46,12 @@ export function experiments(models: Model[]): Model[][] {
     const key = JSON.stringify([dataset_id, spec.target, score_name, rows]);
     groups.set(key, [...(groups.get(key) ?? []), model]);
   }
-  return [...groups.values()].map((group) => group.toSorted((a, b) => (scoreOf(b) ?? -Infinity) - (scoreOf(a) ?? -Infinity)));
+  return [...groups.values()].map((group) => {
+    const sign = lowerIsBetter(group[0].result.report?.score_name ?? "") ? -1 : 1;
+    const value = (model: Model) => {
+      const score = scoreOf(model);
+      return score === null ? -Infinity : sign * score;
+    };
+    return group.toSorted((a, b) => value(b) - value(a));
+  });
 }

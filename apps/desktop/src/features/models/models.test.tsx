@@ -45,6 +45,12 @@ describe("experiments", () => {
       const m = variant(id, score, { version_id });
       return { ...m, result: { ...m.result, report: { ...m.result.report!, test_rows } } };
     };
+    // A lower log loss is better.
+    const loss = (id: string, score: number) => {
+      const m = variant(id, score);
+      return { ...m, result: { ...m.result, report: { ...m.result.report!, score_name: "Log loss" } } };
+    };
+    expect(experiments([loss("a", 0.7), loss("b", 0.4)])[0].map((m) => m.id)).toEqual(["b", "a"]);
     // Two versions can have the same test rows.
     expect(experiments([marked("a", 0.7, "1f", "v1"), marked("b", 0.9, "1f", "v2"), marked("c", 0.8, "2a", "v2")]).map((g) => g.map((m) => m.id))).toEqual([["b", "a"], ["c"]]);
   });
@@ -77,7 +83,7 @@ describe("ModelItem", () => {
     const onPredict = show(churn);
     const add = screen.getByRole("button", { name: "Add predictions to the table" });
     fireEvent.click(add);
-    expect(onPredict).toHaveBeenLastCalledWith(null);
+    expect(onPredict).toHaveBeenLastCalledWith(null, false);
     const part = within(screen.getByRole("region", { name: "Decision of Churn" }));
     expect(part.getByText("70% of the real ones")).toBeInTheDocument();
     fireEvent.change(part.getByLabelText("Cost of a missed row"), { target: { value: "100" } });
@@ -86,7 +92,9 @@ describe("ModelItem", () => {
     expect(part.getByText("Cost with this limit: 40")).toBeInTheDocument();
     expect(part.getByRole("slider")).toHaveValue("1");
     fireEvent.click(add);
-    expect(onPredict).toHaveBeenLastCalledWith(0.2);
+    expect(onPredict).toHaveBeenLastCalledWith(0.2, false);
+    fireEvent.click(screen.getByRole("button", { name: "Add predictions out of fold" }));
+    expect(onPredict).toHaveBeenLastCalledWith(0.2, true);
   });
 
   it("shows the newest check with the columns that changed", () => {

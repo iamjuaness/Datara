@@ -15,6 +15,8 @@ from typing import Any
 
 # The app starts Python with `-I`, which leaves out the folder of the script.
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
+# The app gives the folder of the packages of the user. The last place keeps the versions of Datara.
+sys.path += sys.argv[1:] if __name__ == "__main__" else []
 
 import databases  # noqa: E402
 import models  # noqa: E402

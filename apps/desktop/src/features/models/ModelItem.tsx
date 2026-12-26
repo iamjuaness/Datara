@@ -10,7 +10,7 @@ import { predictionOption } from "./chart";
 import { Checks } from "./Checks";
 import { countsAt, settingsText, usualPoint } from "./decide";
 import { Decision } from "./Decision";
-import { ALGORITHMS, hasTarget } from "./goals";
+import { ALGORITHMS, hasTarget, lowerIsBetter } from "./goals";
 
 /** The name of a model in the comparison. The segments have their number as the name. */
 const candidateName = (name: string) => {
@@ -27,6 +27,7 @@ const LEVELS = {
 const APPLY: Record<ModelSpec["task"], { label: string; title: string }> = {
   regression: { label: "Add predictions to the table", title: "Adds the column prediction and saves a new version" },
   classification: { label: "Add predictions to the table", title: "Adds the columns prediction, prediction_confidence and, with two classes, prediction_chance, and saves a new version" },
+  survival: { label: "Add the risk to the table", title: "Adds the column risk and saves a new version. The usual row has a risk of 1" },
   segments: { label: "Add the segment to the table", title: "Adds the column segment and saves a new version" },
   anomalies: { label: "Mark the unusual rows", title: "Adds the columns unusual and unusual_score, and saves a new version" },
 };
@@ -43,7 +44,7 @@ export function ModelItem({
   model: Model;
   open: boolean;
   /** `threshold` is the limit of the user, or `null` for the usual decision of the model. */
-  onPredict: (threshold: number | null) => void;
+  onPredict: (threshold: number | null, outOfFold: boolean) => void;
   onCheck: () => void;
   onDelete: () => void;
   onFinding: () => void;
@@ -53,6 +54,7 @@ export function ModelItem({
   const [point, setPoint] = useState<number | null>(null);
   const curve = report?.curve;
   const algorithm = report?.algorithm ?? (spec.algorithm === "auto" ? null : spec.algorithm);
+  const predict = (outOfFold: boolean) => onPredict(curve && point !== null ? countsAt(curve, point).limit : null, outOfFold);
   const level = report?.level ? LEVELS[report.level] : null;
   return (
     <li className="flex flex-col gap-3 rounded-md border border-border p-3">
@@ -60,13 +62,23 @@ export function ModelItem({
         <h3 className="min-w-48 flex-1 font-medium">
           {model.name}{" "}
           <span className="font-normal text-text-muted">
-            {hasTarget(spec.task) && !model.name.includes(spec.target) && `Predicts ${spec.target}. `}
+            {hasTarget(spec.task) && !model.name.includes(spec.target) && (spec.event ? `Predicts the risk of ${spec.event}. ` : `Predicts ${spec.target}. `)}
             {algorithm && ALGORITHMS[algorithm]}
           </span>
         </h3>
-        <Button variant="secondary" size="sm" title={APPLY[spec.task].title} onClick={() => onPredict(curve && point !== null ? countsAt(curve, point).limit : null)}>
+        <Button variant="secondary" size="sm" title={APPLY[spec.task].title} onClick={() => predict(false)}>
           {APPLY[spec.task].label}
         </Button>
+        {hasTarget(spec.task) && report && (
+          <Button
+            variant="secondary"
+            size="sm"
+            title="A model that did not learn from a row predicts it. Use these columns with the training table, to measure the model or to join some models. Adds columns that start with fold_"
+            onClick={() => predict(true)}
+          >
+            Add predictions out of fold
+          </Button>
+        )}
         {hasTarget(spec.task) && report && (
           <Button variant="secondary" size="sm" title="Compares the selected table with the training data, and tells if the model still works" onClick={onCheck}>
             Check with this table
@@ -153,6 +165,7 @@ function Bar({ value, most, text }: { value: number; most: number; text: string 
 const TITLES: Record<ModelSpec["task"], { title: string; text: string }> = {
   regression: { title: "The columns that help", text: "The importance is the loss of the score when Datara mixes the values of the column." },
   classification: { title: "The columns that help", text: "The importance is the loss of the score when Datara mixes the values of the column." },
+  survival: { title: "The columns that help", text: "The importance is the loss of the score when Datara mixes the values of the column. The effect is on the risk." },
   segments: { title: "The segments", text: "What is different in each segment, compared with all rows." },
   anomalies: { title: "The most unusual rows", text: "The row is the position in the table. A score near 1 is very unusual." },
 };
@@ -201,12 +214,14 @@ function ResultTable({ model: { name, spec, result }, wide }: { model: Model; wi
 function Comparison({ report, name }: { report: ModelReport; name: string }) {
   const most = Math.max(...report.candidates.map((c) => c.score));
   const timed = report.candidates.some((c) => c.seconds !== null);
+  const own = report.candidates.some((c) => c.train != null);
+  const lower = lowerIsBetter(report.score_name);
   return (
     <Part
       title="Why this model"
       text={
         timed
-          ? "Datara trained and scored each model some times, each time with different rows. It uses the simplest model with a score near the best one."
+          ? `Datara trained and scored each model some times, each time with different rows. It uses the simplest model with a score near the best one.${lower ? " A lower score is better." : ""}${own ? " A model with a much better score on its own rows learned them by heart." : ""}`
           : "Datara tried different numbers of segments. It uses the one with the best separation."
       }
     >
@@ -215,6 +230,7 @@ function Comparison({ report, name }: { report: ModelReport; name: string }) {
           <tr>
             <th className={HEAD}>Model</th>
             <th className={HEAD}>{report.score_name}</th>
+            {own && <th className={HEAD}>On its own rows</th>}
             {timed && <th className={HEAD}>Seconds</th>}
           </tr>
         </thead>
@@ -228,6 +244,7 @@ function Comparison({ report, name }: { report: ModelReport; name: string }) {
               <td className="px-2 py-1" title={c.spread === null ? undefined : `± ${formatMetric(c.spread)}`}>
                 <Bar value={c.score} most={most} text={formatMetric(c.score)} />
               </td>
+              {own && <td className="px-2 py-1 font-mono">{c.train == null ? "—" : formatMetric(c.train)}</td>}
               {timed && <td className="px-2 py-1 font-mono">{c.seconds}</td>}
             </tr>
           ))}
@@ -347,7 +364,7 @@ function TryIt({ model, inputs }: { model: Model; inputs: ModelReport["inputs"] 
             </output>
           )}
         </div>
-        {predict.data?.table && <Reasons rows={predict.data.table.rows} regression={model.spec.task === "regression"} />}
+        {predict.data?.table && <Reasons rows={predict.data.table.rows} regression={model.spec.task !== "classification"} />}
       </form>
     </details>
   );
@@ -398,7 +415,9 @@ function Reasons({ rows: [[, , start], ...parts], regression }: { rows: string[]
 function Answer({ model: { spec }, conclusion, metrics }: { model: Model; conclusion: string; metrics: Model["result"]["metrics"] }) {
   const [first] = metrics;
   const more =
-    first?.value == null
+    spec.task === "survival"
+      ? "The usual row has a risk of 1."
+      : first?.value == null
       ? ""
       : spec.task === "regression"
         ? `The usual error is ${formatMetric(first.value)}.`
@@ -408,8 +427,8 @@ function Answer({ model: { spec }, conclusion, metrics }: { model: Model; conclu
             .join(" · ");
   return (
     <>
-      {hasTarget(spec.task) && `${spec.target}: `}
-      <strong className="text-lg">{spec.task === "regression" ? formatMetric(Number(conclusion)) : conclusion}</strong>
+      {spec.task === "survival" ? "Risk: " : hasTarget(spec.task) && `${spec.target}: `}
+      <strong className="text-lg">{spec.task === "regression" || spec.task === "survival" ? formatMetric(Number(conclusion)) : conclusion}</strong>
       {" "}
       {more && <span className="ml-3 text-text-muted">{more}</span>}
     </>

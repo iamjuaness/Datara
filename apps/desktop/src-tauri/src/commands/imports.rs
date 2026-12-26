@@ -2298,7 +2298,7 @@ mod tests {
         let job = invoke(
             &app,
             "model_predict",
-            json!({ "modelId": models[0]["id"], "datasetId": dataset["id"], "versionId": null, "steps": [] }),
+            json!({ "modelId": models[0]["id"], "datasetId": dataset["id"], "versionId": null, "steps": [], "options": { "threshold": null, "outOfFold": false } }),
         )
         .unwrap();
         let job = worker_job(&app, &job);

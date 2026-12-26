@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use datara_domain::connection::{DatabaseReader, RemoteRead, RemoteTable, Server};
 use datara_domain::error::{DomainError, ErrorCode};
-use datara_domain::model::{CheckResult, ModelSpec};
+use datara_domain::model::{CheckResult, ModelSpec, PredictOptions};
 use datara_domain::statistics::{EngineStatus, StatResult, StatTest, StatisticsEngine};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -34,8 +34,9 @@ const SYNC_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The time limit of one request. A model training can take some minutes.
 const RUN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// The time limit of a read of a database. The server and the network can be slow.
-const READ_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// The time limit of a read of a database or of a training. The server can be slow, and a
+/// comparison of many models with many columns needs more time. The user can cancel the job.
+const LONG_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 /// The maximum size of a response. A larger response is an error.
 const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -49,6 +50,8 @@ pub struct PythonWorker {
     worker_dir: PathBuf,
     /// The folder of the Python environment. The app can write to it.
     env_dir: PathBuf,
+    /// The folder of the packages that the user installed, for the optional algorithms.
+    packages: Option<PathBuf>,
     /// The `uv` program and its version, after the first check that finds it.
     uv: Arc<OnceCell<(PathBuf, String)>>,
     /// Set after the environment agrees with `uv.lock`.
@@ -71,10 +74,18 @@ impl PythonWorker {
         Self {
             worker_dir,
             env_dir,
+            packages: None,
             uv: Arc::default(),
             synced: Arc::default(),
             idle: Arc::default(),
         }
+    }
+
+    /// Lets the models use the packages of this folder.
+    #[must_use]
+    pub fn with_packages(mut self, packages: PathBuf) -> Self {
+        self.packages = Some(packages);
+        self
     }
 
     /// The `uv` program. A user can install it while the app runs, so only a success stays.
@@ -192,8 +203,9 @@ impl PythonWorker {
         data: &Path,
         parameters: serde_json::Value,
     ) -> Result<T, DomainError> {
-        let limit = if operation == "databases.read" {
-            READ_TIMEOUT
+        let long = ["databases.read", "models.train", "models.predict"];
+        let limit = if long.contains(&operation) {
+            LONG_TIMEOUT
         } else {
             RUN_TIMEOUT
         };
@@ -212,7 +224,8 @@ impl PythonWorker {
         {
             return parse_response(&line);
         }
-        let process = self.launch("worker.py", &[]).await?;
+        let packages: Vec<&Path> = self.packages.iter().map(PathBuf::as_path).collect();
+        let process = self.launch("worker.py", &packages).await?;
         match self.answer(process, &request, limit).await? {
             Some(line) => parse_response(&line),
             None => Err(internal().with_detail("the worker stopped without a response")),
@@ -317,9 +330,9 @@ impl StatisticsEngine for PythonWorker {
         data: &Path,
         model: &Path,
         output: &Path,
-        threshold: Option<f64>,
+        options: PredictOptions,
     ) -> Result<(), DomainError> {
-        let parameters = serde_json::json!({ "model_path": model, "output_path": output, "threshold": threshold });
+        let parameters = serde_json::json!({ "model_path": model, "output_path": output, "threshold": options.threshold, "out_of_fold": options.out_of_fold });
         self.call::<StatResult>("models.predict", data, parameters)
             .await
             .map(|_| ())
