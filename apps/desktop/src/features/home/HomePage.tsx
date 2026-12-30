@@ -1,14 +1,14 @@
-import { Copy, EllipsisVertical, FileChartColumn, FolderInput, FolderOpen, Moon, Pencil, Save, Sun, Trash2 } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { Copy, FileChartColumn, FlaskConical, FolderInput, FolderOpen, Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
-import { Button, Dialog, DialogClose, DialogContent, Menu } from "../../components/ui";
-import { setTheme, useTheme } from "../../lib/theme";
-import { AssistantCard } from "../assistant/AssistantCard";
+import { useNavigate } from "react-router";
+import { Button, Dialog, DialogClose, DialogContent } from "../../components/ui";
 import { useAppInfo } from "../app/app-info";
+import { useAssistantActions } from "../assistant/api";
 import { useDatasets } from "../datasets/api";
-import { PluginsCard } from "../plugins/PluginsCard";
 import {
   askProjectFile,
+  importSample,
   PROJECT_FILE,
   useCreateProject,
   useDeleteProject,
@@ -22,6 +22,8 @@ import {
 import { NewProjectDialog } from "../projects/NewProjectDialog";
 import { ProjectForm } from "../projects/ProjectForm";
 import { useFiles } from "../workspace/getData";
+import { ProjectList } from "./ProjectList";
+import { SettingsDialog } from "./SettingsDialog";
 
 /** `C:\data\ventas.csv` gives `ventas`. */
 function fileStem(path: string): string {
@@ -34,14 +36,23 @@ const PROJECT_FILES = [PROJECT_FILE];
 export function HomePage() {
   const projects = useProjects();
   const appInfo = useAppInfo();
-  const theme = useTheme();
   const navigate = useNavigate();
   const files = useFiles([], PROJECT_FILES);
-  const { mutate: create, error: createError } = useCreateProject();
+  const { mutate: create, mutateAsync: createAsync, error: createError } = useCreateProject();
   const { mutate: openFile, isPending: opening, error: openError } = useOpenProjectFile();
   const saveProject = useSaveProject();
   const saveAll = useSaveAllProjects();
-  const error = createError ?? openError ?? saveProject.error ?? saveAll.error;
+  const sample = useMutation({
+    mutationFn: async () => {
+      const project = await createAsync({ name: "Sample: shop orders", description: "The orders of a shop with errors to correct", private: false });
+      return { project, path: await importSample(project.id) };
+    },
+    onSuccess: ({ project, path }) => void navigate(`/projects/${project.id}`, { state: { files: [path] } }),
+  });
+  // The assistant can make a project while this page is open.
+  useAssistantActions();
+  const [settings, setSettings] = useState(false);
+  const error = sample.error ?? createError ?? openError ?? saveProject.error ?? saveAll.error;
   const working = opening ? "Opening the project…" : saveProject.isPending || saveAll.isPending ? "Saving…" : null;
   const [saved, setSaved] = useState<string | null>(null);
   const [editing, setEditing] = useState<Project | null>(null);
@@ -74,20 +85,15 @@ export function HomePage() {
   }, [paths, next, create, openFile, navigate]);
 
   return (
-    <main className="mx-auto flex h-full max-w-5xl flex-col gap-8 overflow-y-auto p-8">
+    <main className="mx-auto flex h-full max-w-5xl flex-col gap-6 overflow-y-auto p-8">
       <header className="flex items-start gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Datara</h1>
           <p className="mt-1 text-text-muted">Open a data file, find what it says and build a report with goals.</p>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto"
-          aria-label={theme === "dark" ? "Use the light theme" : "Use the dark theme"}
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-        >
-          {theme === "dark" ? <Sun size={16} aria-hidden /> : <Moon size={16} aria-hidden />}
+        <Button variant="ghost" size="sm" className="ml-auto" title="The theme, the assistant and the plugins" onClick={() => setSettings(true)}>
+          <Settings size={16} aria-hidden />
+          Settings
         </Button>
       </header>
 
@@ -102,6 +108,13 @@ export function HomePage() {
           Open a data file
         </Button>
         <NewProjectDialog />
+        <p className="flex w-full items-center gap-2 border-t border-border pt-3 text-text-muted">
+          <FlaskConical size={16} aria-hidden className="shrink-0" />
+          <span>No data now? Try the orders of a shop, with the usual problems.</span>
+          <Button variant="ghost" size="sm" className="ml-auto shrink-0" disabled={sample.isPending} onClick={() => sample.mutate()}>
+            Open the sample project
+          </Button>
+        </p>
       </section>
       {appInfo.data?.restored && (
         <p role="alert" className="rounded-md border border-danger bg-surface px-4 py-3">
@@ -155,42 +168,17 @@ export function HomePage() {
         )}
         {projects.data?.length === 0 && <p className="text-text-muted">No projects yet. Open a data file to start.</p>}
         {!!projects.data?.length && (
-          <ul className="overflow-hidden rounded-lg border border-border bg-surface">
-            {projects.data.map((project) => (
-              <li key={project.id} className="flex items-center border-t border-border pr-2 first:border-t-0 hover:bg-surface-raised">
-                <Link to={`/projects/${project.id}`} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3">
-                  <FileChartColumn size={18} aria-hidden className="shrink-0 text-accent" />
-                  <span className="truncate font-medium">{project.name}</span>
-                  <span className="min-w-0 flex-1 truncate text-text-muted">{project.description}</span>
-                  <span className="shrink-0 text-xs text-text-muted">{formatDate(project.updated_at)}</span>
-                </Link>
-                <Menu
-                  align="end"
-                  items={[
-                    { label: "Rename", icon: Pencil, onSelect: () => setEditing(project) },
-                    {
-                      label: "Save as a file",
-                      icon: Save,
-                      onSelect: () => {
-                        setSaved(null);
-                        saveProject.mutate(project, { onSuccess: (path) => path && setSaved(`The project is in ${path}.`) });
-                      },
-                    },
-                    { label: "Delete", icon: Trash2, danger: true, onSelect: () => setDeleting(project) },
-                  ]}
-                >
-                  <button type="button" aria-label={`Actions for ${project.name}`} className="rounded p-1.5 text-text-muted hover:text-text">
-                    <EllipsisVertical size={16} aria-hidden />
-                  </button>
-                </Menu>
-              </li>
-            ))}
-          </ul>
+          <ProjectList
+            projects={projects.data}
+            onEdit={setEditing}
+            onDelete={setDeleting}
+            onSave={(project) => {
+              setSaved(null);
+              saveProject.mutate(project, { onSuccess: (path) => path && setSaved(`The project is in ${path}.`) });
+            }}
+          />
         )}
       </section>
-
-      <AssistantCard />
-      <PluginsCard />
 
       <footer className="mt-auto text-xs text-text-muted">
         {appInfo.isSuccess && (
@@ -209,6 +197,7 @@ export function HomePage() {
           Drop the file to start a project
         </div>
       )}
+      {settings && <SettingsDialog onClose={() => setSettings(false)} />}
       {editing && <EditProjectDialog project={editing} onClose={() => setEditing(null)} />}
       {deleting && <DeleteProjectDialog project={deleting} onClose={() => setDeleting(null)} />}
     </main>
@@ -256,8 +245,4 @@ function DeleteProjectDialog({ project, onClose }: { project: Project; onClose: 
       </DialogContent>
     </Dialog>
   );
-}
-
-function formatDate(value: string): string {
-  return new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
