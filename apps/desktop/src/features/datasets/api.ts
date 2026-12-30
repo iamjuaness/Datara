@@ -103,7 +103,13 @@ export const stepSchema = z.discriminatedUnion("op", [
     value: z.string().nullable().optional(),
     values: z.array(z.string().nullable()).optional(),
   }),
-  z.object({ op: z.literal("sort"), column: z.string(), descending: z.boolean() }),
+  z.object({
+    op: z.literal("sort"),
+    column: z.string(),
+    descending: z.boolean(),
+    /** The next columns, for the rows with equal values. */
+    then: z.array(z.object({ column: z.string(), descending: z.boolean() })).optional(),
+  }),
   z.object({ op: z.literal("dedupe"), columns: z.array(z.string()) }),
   z.object({
     op: z.literal("aggregate"),
@@ -120,7 +126,7 @@ export const stepSchema = z.discriminatedUnion("op", [
     op: z.literal("join"),
     dataset_id: z.string(),
     version_id: z.string().nullable().optional(),
-    how: z.enum(["inner", "left"]),
+    how: z.enum(["inner", "left", "full", "semi", "anti"]),
     on: z.array(z.object({ left: z.string(), right: z.string() })),
     prefix: z.string().nullable().optional(),
     /** The steps that change the other dataset before the join. */
@@ -128,19 +134,46 @@ export const stepSchema = z.discriminatedUnion("op", [
       return z.array(stepSchema).optional();
     },
   }),
-  z.object({ op: z.literal("union"), dataset_id: z.string(), version_id: z.string().nullable().optional() }),
+  z.object({
+    op: z.literal("union"),
+    dataset_id: z.string(),
+    version_id: z.string().nullable().optional(),
+    /** A column that only one of the tables has is blank in the rows of the other. */
+    fill: z.boolean().optional(),
+    /** A text column with the origin of each row. */
+    source: z.object({ name: z.string(), this: z.string(), other: z.string() }).nullish(),
+  }),
   z.object({
     op: z.literal("fill_null"),
     column: z.string(),
-    strategy: z.enum(["value", "mean", "median", "mode", "forward", "backward"]),
+    strategy: z.enum(["value", "mean", "median", "mode", "forward", "backward", "interpolate"]),
     value: z.string().nullable().optional(),
+    /** The rows with equal values in these columns are a group with its own value. */
+    by: z.array(z.string()).optional(),
+    /** More groups: number columns that the edges cut into ranges. An edge belongs to the upper range. */
+    bands: z.array(z.object({ column: z.string(), edges: z.array(z.string()) })).optional(),
+    /** What a group without a value gets. No value is `overall`. */
+    fallback: z.enum(["overall", "blank"]).nullish(),
+    /** A new True/False column that is true where Datara filled a cell. */
+    flag: z.string().nullish(),
   }),
   z.object({ op: z.literal("drop_nulls"), columns: z.array(z.string()) }),
   z.object({ op: z.literal("trim"), column: z.string() }),
   z.object({ op: z.literal("change_case"), column: z.string(), case: z.enum(["lower", "upper"]) }),
   z.object({ op: z.literal("mask"), column: z.string(), how: z.enum(["code", "partial"]), key: z.string().nullable().optional() }),
   z.object({ op: z.literal("replace"), column: z.string(), from: z.string(), to: z.string().nullable().optional() }),
-  z.object({ op: z.literal("remove_outliers"), column: z.string() }),
+  z.object({
+    op: z.literal("remove_outliers"),
+    column: z.string(),
+    /** No value is `iqr`. */
+    method: z.enum(["iqr", "zscore", "mad", "percentile"]).nullish(),
+    limit: z.string().nullish(),
+    /** No value is `remove`. */
+    action: z.enum(["remove", "cap", "blank", "flag"]).nullish(),
+    by: z.array(z.string()).optional(),
+    /** The new column of the action `flag`. */
+    name: z.string().nullish(),
+  }),
   z.object({
     op: z.literal("split"),
     column: z.string(),
@@ -161,7 +194,53 @@ export const stepSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("promote_header") }),
   z.object({ op: z.literal("unify"), column: z.string() }),
   z.object({ op: z.literal("remove_totals"), column: z.string() }),
-  z.object({ op: z.literal("sample"), rows: z.number() }),
+  z.object({ op: z.literal("sample"), rows: z.number(), seed: z.number().nullish(), by: z.array(z.string()).optional() }),
+  /** A random part of the rows. Parts with the same seed and the same `by` never share a row. */
+  z.object({ op: z.literal("partition"), from: z.number(), to: z.number(), seed: z.number(), by: z.array(z.string()).optional() }),
+  z.object({
+    op: z.literal("pivot"),
+    rows: z.array(z.string()),
+    column: z.string(),
+    /** The values of `column` that become columns. */
+    values: z.array(z.string()),
+    value: z.string(),
+    function: functionSchema,
+  }),
+  z.object({
+    op: z.literal("window"),
+    name: z.string(),
+    function: z.enum([
+      "rank",
+      "dense_rank",
+      "row_number",
+      "lag",
+      "lead",
+      "difference",
+      "percent_change",
+      "running_total",
+      "moving_average",
+      "moving_sum",
+      "share_of_total",
+    ]),
+    column: z.string().nullish(),
+    by: z.array(z.string()).optional(),
+    order_by: z.string().nullish(),
+    descending: z.boolean().optional(),
+    size: z.number().nullish(),
+  }),
+  z.object({
+    op: z.literal("bin"),
+    column: z.string(),
+    name: z.string(),
+    method: z.enum(["width", "quantile", "edges"]),
+    count: z.number().nullish(),
+    edges: z.array(z.string()).optional(),
+    labels: z.array(z.string()).optional(),
+  }),
+  z.object({ op: z.literal("encode"), column: z.string(), how: z.enum(["one_hot", "ordinal"]), values: z.array(z.string()), remove: z.boolean().optional() }),
+  z.object({ op: z.literal("scale"), column: z.string(), how: z.enum(["standard", "min_max", "robust", "log"]), name: z.string().nullish() }),
+  z.object({ op: z.literal("extract"), column: z.string(), pattern: z.string(), name: z.string() }),
+  z.object({ op: z.literal("replace_pattern"), column: z.string(), pattern: z.string(), to: z.string() }),
   z.object({
     op: z.literal("sql"),
     query: z.string(),

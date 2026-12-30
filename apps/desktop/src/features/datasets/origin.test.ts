@@ -33,6 +33,22 @@ describe("the origin of a column", () => {
   });
 });
 
+describe("the origin of a column of the preparation steps", () => {
+  it("includes the groups and the new columns", () => {
+    const fill: Step = { op: "fill_null", column: "weight", strategy: "mean", by: ["sex"], bands: [{ column: "age", edges: ["18"] }], flag: "filled" };
+    expect(originOf([fill], "weight").columns.sort()).toEqual(["age", "sex", "weight"]);
+    expect(originOf([fill], "filled").steps).toEqual([fill]);
+    const of = (step: Step, column: string) => originOf([step], column).columns.sort();
+    expect(of({ op: "pivot", rows: ["city"], column: "month", values: ["Jan"], value: "sales", function: "sum" }, "Jan")).toEqual(["month", "sales"]);
+    expect(of({ op: "window", name: "w", function: "lag", column: "n", by: ["g"], order_by: "day" }, "w")).toEqual(["day", "g", "n"]);
+    expect(of({ op: "encode", column: "city", how: "one_hot", values: ["Cali"] }, "city_Cali")).toEqual(["city"]);
+    expect(of({ op: "bin", column: "age", name: "ages", method: "width", count: 3 }, "ages")).toEqual(["age"]);
+    expect(of({ op: "remove_outliers", column: "n", action: "flag" }, "n_outlier")).toEqual(["n"]);
+    // A step that removes rows does not change the values.
+    expect(originOf([{ op: "remove_outliers", column: "n" }], "n").steps).toEqual([]);
+  });
+});
+
 describe("the uses of a column", () => {
   it("finds the measures, the charts and the relationships", () => {
     const table: Table = { id: "a", name: "Sales", columns: [{ name: "amount", data_type: "Float64" }] };

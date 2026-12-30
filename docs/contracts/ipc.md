@@ -155,17 +155,17 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `parse_date` | `column`, `format` | Reads text as dates with a strftime format, for example `%d/%m/%Y`. A format with hours makes a `Datetime` column. A value that does not fit becomes null. |
 | `parse_number` | `column`, `decimal_comma`, `unit` | Reads text as numbers. It ignores currency symbols, spaces, thousands separators and the optional `unit`, for example `kg`. `45%` becomes 0.45 and `(12)` becomes -12. Other text becomes null. |
 | `filter` | `column`, `condition`, `value`, `values` | Keeps the rows that meet the condition. `condition` is `equals`, `not_equals`, `greater`, `greater_or_equal`, `less`, `less_or_equal`, `contains`, `not_contains`, `starts_with`, `ends_with`, `in`, `not_in`, `is_null` or `is_not_null`. `in` and `not_in` use the list `values`, with a maximum of 5 000 values. A `null` in the list matches the null cells. The other conditions use `value`, except `is_null` and `is_not_null`. A null cell does not meet a comparison. The text conditions ignore case. |
-| `sort` | `column`, `descending` | Sorts the rows. Nulls go last. Equal rows keep their order. |
+| `sort` | `column`, `descending`, `then: [{ column, descending }]` | Sorts the rows. The optional `then` sorts the rows with equal values, with a maximum of 20 columns. Nulls go last. Equal rows keep their order. |
 | `dedupe` | `columns: string[]` | Removes duplicate rows and keeps the first one. An empty list compares all columns. |
 | `aggregate` | `by: string[]`, `aggregations: [{ function, column }]`, `measures: [{ name, formula }]` | Makes one row for each group of the `by` columns, in the order of the first row of each group. An empty `by` makes one row for all rows. `function` is `count`, `distinct`, `sum`, `mean`, `median`, `min`, `max`, `std`, `q1`, `q3` or `measure`. With `measure`, `column` is the name of a formula in `measures`, and the result column has that name. `count` counts the rows and does not use `column`. The result columns are the `by` columns, then `count` or `<column>_<function>`, for example `price_sum`. `distinct`, `min` and `max` accept all types. The other functions need a number column. Nulls do not count. |
-| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]`, `prefix`, `steps` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match) or `left` (all rows; no match gives nulls). The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. With a `prefix`, each added column gets the name `<prefix><column>`, and the key columns are added too. The optional `steps` change the other dataset before the join. They cannot be `join`, `union` or `sql`. |
-| `fill_null` | `column`, `strategy`, `value` | Replaces the null cells of the column. `strategy` is `value` (the `value` field), `mean`, `median`, `mode` (the most frequent value), `forward` (the last value above) or `backward` (the first value below). `mean` and `median` need a number column. The column keeps its type: an integer column gets the mean rounded toward zero. |
+| `join` | `dataset_id`, `version_id`, `how`, `on: [{ left, right }]`, `prefix`, `steps` | Adds the columns of another dataset of the same project to the rows with equal keys. `how` is `inner` (only rows with a match), `left` (all rows; no match gives nulls), `full` (all rows of the two datasets), `semi` (only rows with a match, no new columns) or `anti` (only rows without a match, no new columns). The rows keep the order of this dataset. In a `full` join, the rows that only the other dataset has come last, with their key. The key columns must have the same type. The keys of the other dataset are not added. A duplicate column name gets the suffix `_right`. With a `prefix`, each added column gets the name `<prefix><column>`, and the key columns are added too. The optional `steps` change the other dataset before the join. They cannot be `join`, `union` or `sql`. |
+| `fill_null` | `column`, `strategy`, `value`, `by: string[]`, `bands: [{ column, edges }]`, `fallback`, `flag` | Replaces the null cells of the column. `strategy` is `value` (the `value` field), `mean`, `median`, `mode` (the most frequent value), `forward` (the last value above), `backward` (the first value below) or `interpolate` (a straight line between the near values; number and date columns only; the blanks at the ends stay). `mean` and `median` need a number column. The column keeps its type: an integer column gets the mean rounded toward zero, and an interpolated value rounded to the nearest integer. See "Groups of `fill_null`". |
 | `drop_nulls` | `columns: string[]` | Removes the rows with a null cell in one or more of the columns. An empty list checks all columns. |
 | `trim` | `column` | Removes the white space at the start and the end of each text value. A text column only. |
 | `change_case` | `column`, `case`: `lower` or `upper` | Changes each text value to lowercase or uppercase. A text column only. |
 | `mask` | `column`, `how`, `key` | Hides the values of a column. The result is text, and a null cell stays null. `how` is `code` or `partial`. `code` gives `#` and 12 characters from the SHA-256 hash of `key` and the value. The case and the spaces at the ends do not change the code. `partial` gives asterisks and the last 4 characters, or the first character and the host of an email. Do not send `key`: Datara uses the ID of the project, so all its tables get the same codes. |
 | `replace` | `column`, `from`, `to` | Replaces the cells equal to `from` with `to`. A `null` `to` makes the cells null. The values must convert to the column type. |
-| `remove_outliers` | `column` | Removes the rows with a finite value below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Rows with null, NaN or infinity stay. A number column only. |
+| `remove_outliers` | `column`, `method`, `limit`, `action`, `by: string[]`, `name` | Finds the values that are far from the others, and changes them. Without the optional fields, it removes the rows with a value below Q1 - 1.5 IQR or above Q3 + 1.5 IQR. Null, NaN and infinity are never outliers. A number column only. See "Methods of `remove_outliers`". |
 | `split` | `column`, `separator`, `parts`, `mode`, `names`, `remove` | Splits the text into `parts` new columns, from 2 to 20. An empty `names` gives the names `<column>_1` to `<column>_<parts>`. With `remove`, the new columns take the position of the old column. `mode` is `first` (default: the last column holds the rest of the text), `last` (the first column holds the rest), `one_surname` or `two_surnames`. The two last modes read the names of persons and do not use `separator`. With 2 parts, they give the first names and the surnames. With 3 parts, the title comes first. |
 | `split_rows` | `column`, `separator` | Makes one row for each part of the text. The other values repeat. Empty parts give no row. A row without a text stays. |
 | `blank_values` | `column`, `values: string[]` | Makes the cells with one of these texts null. The comparison ignores case and the white space at the two ends. |
@@ -173,14 +173,55 @@ In a workbook, empty cells and Excel errors are null. Date cells make a `Date` c
 | `unpivot` | `columns`, `name`, `value` | Makes one row for each cell of `columns`, with the column name in `name` and the cell in `value`. The other columns repeat. |
 | `add_index` | `name` | Adds the row number, from 1, as the first column. |
 | `limit` | `rows` | Keeps the first rows. |
-| `sample` | `rows` | Keeps at most `rows` rows with an equal distance between them. The result is always the same. |
+| `sample` | `rows`, `seed`, `by: string[]` | Keeps at most `rows` rows with an equal distance between them. With `seed`, the rows are random, and the same seed gives the same rows. With `by`, each group has the same share in the sample. The rows keep their order. |
+| `partition` | `from`, `to`, `seed`, `by: string[]` | Puts the rows in a random order and keeps the part from `from` to `to`, in percent. Parts with the same `seed` and the same `by` never share a row. The parts 0-80 and 80-100 make the complete table. With `by`, each group has the same share in each part. The rows keep their order. |
+| `pivot` | `rows: string[]`, `column`, `values: string[]`, `value`, `function` | Makes one row for each group of `rows`, and one column for each value in `values`. A cell has the `function` of `value`, with the functions of `aggregate` except `measure`. A value of `column` that is not in `values` has no column. Maximum 200 values. |
+| `window` | `name`, `function`, `column`, `by: string[]`, `order_by`, `descending`, `size` | Adds a column that reads the near rows. See "Functions of `window`". The rows keep their order. |
+| `bin` | `column`, `name`, `method`, `count`, `edges: string[]`, `labels: string[]` | Adds a text column with the range of each number. `method` is `width` (`count` ranges with the same width), `quantile` (`count` ranges with the same number of rows) or `edges`. An edge belongs to the range above it. The usual names are, for example, `Under 18`, `18-30` and `60 or more`. `labels` gives other names, one for each range. Maximum 100 ranges. |
+| `encode` | `column`, `how`, `values: string[]`, `remove` | `one_hot` adds the column `<column>_<value>` for each value, with 1 or 0. `ordinal` adds `<column>_code` with the position of the value in `values`, from 0. For `ordinal`, a value that is not in the list becomes null. `remove` removes the first column. |
+| `scale` | `column`, `how`, `name` | Changes the scale of a number column. `how` is `standard` (mean 0, sample standard deviation 1), `min_max` (from 0 to 1), `robust` (median 0, IQR 1) or `log` (natural logarithm; 0 or less becomes null). A column with equal values becomes 0. Without `name`, the column changes. |
+| `extract` | `column`, `pattern`, `name` | Adds a text column with the part of the text that fits a regular expression. If the pattern has a group, the result is the first group. No match gives null. Maximum 1 000 characters. |
+| `replace_pattern` | `column`, `pattern`, `to` | Replaces all the parts of the text that fit a regular expression. `$1` in `to` is the first group. |
 | `remove_rows` | `rows: number[]` | Removes the rows at these positions. The first row has the position 1. Maximum 10 000 positions. |
 | `skip_rows` | `first`, `last` | Removes the first `first` rows and the last `last` rows. |
 | `promote_header` | None | Uses the values of the first row as the column names and removes the row. The columns keep their types. |
 | `unify` | `column` | Gives one spelling to the text values that differ only in case, accents and white space. The most frequent spelling stays. A text column only. |
 | `remove_totals` | `column` | Removes the rows where the text starts with a word for a total, for example `Total` or `Subtotal`. A text column only. |
 | `sql` | `query`, `tables` | Runs one SELECT query with Polars SQL. The table `data` has the rows of the previous steps. `tables` is an optional list of `{ "name", "dataset_id", "version_id" }`: the query reads these datasets with their names. The query cannot use table functions such as `read_csv`. Maximum 20 000 characters. |
-| `union` | `dataset_id`, `version_id` | Adds the rows of another dataset of the same project. The two datasets must have the same column names. The result keeps the column order of this dataset. Different types become a common type. |
+| `union` | `dataset_id`, `version_id`, `fill`, `source: { name, this, other }` | Adds the rows of another dataset of the same project. The two datasets must have the same column names. With `fill`, they can have different columns: the missing cells are null. `source` adds a text column with `this` in the rows of this dataset and `other` in the added rows. The result keeps the column order of this dataset. Different types become a common type. |
+
+The new fields of a step are optional. A recipe without them gives the same result as before.
+
+**Groups of `fill_null`.** The rows with equal values in the `by` columns are a group.
+Each item of `bands` cuts a number column into ranges at its `edges`, and a range is also a part of the group. An edge belongs to the range above it.
+The values below the first edge and from the last edge are ranges too. The blank cells make their own group.
+A group without a value uses the value of the complete column. With `fallback: "blank"`, it stays blank. The strategy `value` does not use the groups.
+`flag` is the name of a new `Boolean` column. It is true in the rows where the step filled a cell.
+
+**Methods of `remove_outliers`.** `limit` is a decimal number as text.
+
+| `method` | An outlier is | Usual `limit` |
+| --- | --- | --- |
+| `iqr` | More than `limit` interquartile ranges below Q1 or above Q3 | 1.5 |
+| `zscore` | More than `limit` sample standard deviations from the mean | 3 |
+| `mad` | A value with a modified z-score of more than `limit`: 0.6745 × the distance from the median / MAD | 3.5 |
+| `percentile` | Below the percentile `limit` or above the percentile 100 - `limit` | 1 |
+
+`action` is `remove` (the row), `cap` (the value becomes the nearest limit), `blank` or `flag`. An integer column gets the nearest integer inside the limits.
+`flag` adds a `Boolean` column with the name `name`, or `<column>_outlier`. With `by`, each group has its own limits.
+If the MAD or the standard deviation is 0, there are no outliers.
+
+**Functions of `window`.** The step uses the order of the table, or the order of `order_by`. With `by`, each group starts again.
+
+| `function` | Result |
+| --- | --- |
+| `rank`, `dense_rank` | The position of the value of `column`, from 1. With `descending`, the largest value is 1. `dense_rank` has no gaps after equal values. |
+| `row_number` | The position of the row. It does not use `column`. |
+| `lag`, `lead` | The value `size` rows before or after. The usual `size` is 1. |
+| `difference`, `percent_change` | The change from the value `size` rows before. `percent_change` is a fraction: 0.25 is 25%. A date gives the number of days. |
+| `running_total` | The sum of the values until this row. |
+| `moving_average`, `moving_sum` | The result for this row and the `size` - 1 rows before it. The usual `size` is 3. The first rows use the rows that exist. |
+| `share_of_total` | The value divided by the sum of the group. |
 
 A formula uses the common part of DAX and Excel formulas (spec 11.20), for example `DIVIDE(SUM([Profit]), SUM([Sales]))` or `=IF([Age] >= 18; "Adult"; "Child")`. `[Column]` and `Table[Column]` read a column. `Table[Column]` first reads the column `Table.Column`, which a join with the prefix `Table.` makes. The arguments are separated by `,` or `;`. Excel function names in Spanish also work. A division by zero gives null. A bad formula gives `VALIDATION_FAILED` with the cause.
 

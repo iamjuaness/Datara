@@ -5,15 +5,15 @@
 use std::borrow::Cow;
 
 use datara_domain::dataset::transform::{
-    AggregateFunction, ColumnType, Condition, FillStrategy, JoinKind, MaskMode, Step, StepInputs,
-    TextCase, split_names,
+    AggregateFunction, ColumnType, Condition, JoinKind, MaskMode, Step, StepInputs, TextCase,
+    split_names,
 };
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_shared::ids::DatasetVersionId;
 use polars::prelude::*;
 
 use super::formula::Related;
-use super::{detect, mask, split};
+use super::{detect, mask, prepare, split};
 
 /// The temporary column with the position of each row.
 const ROW: &str = "__datara_row";
@@ -42,25 +42,9 @@ pub(super) fn apply(
             DomainError::new(ErrorCode::ValidationFailed, "The recipe is not valid.")
                 .with_detail(e.to_string())
         })?;
-        let dtype = |name: &str| {
-            schema
-                .get(name)
-                .cloned()
-                .ok_or_else(|| invalid(format!("the column `{name}` does not exist.")))
-        };
-        let text = |name: &str| match dtype(name)? {
-            DataType::String => Ok(()),
-            _ => Err(invalid(format!(
-                "the column `{name}` is not a text column."
-            ))),
-        };
-        let free = |name: &str| {
-            if schema.contains(name) {
-                Err(invalid(format!("the column `{name}` already exists.")))
-            } else {
-                Ok(())
-            }
-        };
+        let dtype = |name: &str| prepare::dtype(&schema, name).map_err(invalid);
+        let text = |name: &str| prepare::is_text(&schema, name).map_err(invalid);
+        let free = |name: &str| prepare::is_free(&schema, name).map_err(invalid);
         frame = match step {
             Step::Select { columns } => {
                 for (i, name) in columns.iter().enumerate() {
@@ -160,12 +144,22 @@ pub(super) fn apply(
                 };
                 frame.filter(predicate)
             }
-            Step::Sort { column, descending } => {
-                dtype(column)?;
+            Step::Sort {
+                column,
+                descending,
+                then,
+            } => {
+                let mut columns = vec![column.as_str()];
+                columns.extend(then.iter().map(|key| key.column.as_str()));
+                for name in &columns {
+                    dtype(name)?;
+                }
+                let mut order = vec![*descending];
+                order.extend(then.iter().map(|key| key.descending));
                 frame.sort(
-                    [column.as_str()],
+                    columns,
                     SortMultipleOptions::default()
-                        .with_order_descending(*descending)
+                        .with_order_descending_multi(order)
                         .with_nulls_last(true)
                         .with_maintain_order(true),
                 )
@@ -220,38 +214,8 @@ pub(super) fn apply(
                             .map_err(|e| invalid(format!("the measure `{measure}`: {e}")))?
                         }
                         (function, Some(column)) => {
-                            let column_type = dtype(column)?;
-                            let cell = col(column.as_str());
-                            match function {
-                                AggregateFunction::Sum
-                                | AggregateFunction::Mean
-                                | AggregateFunction::Median
-                                | AggregateFunction::Std
-                                | AggregateFunction::Q1
-                                | AggregateFunction::Q3
-                                    if !column_type.is_primitive_numeric() =>
-                                {
-                                    return Err(invalid(format!(
-                                        "`{}` needs a number column. `{column}` is {column_type:?}.",
-                                        function.as_str()
-                                    )));
-                                }
-                                AggregateFunction::Sum => cell.sum(),
-                                AggregateFunction::Mean => cell.mean(),
-                                AggregateFunction::Median => cell.median(),
-                                AggregateFunction::Std => cell.std(1),
-                                AggregateFunction::Q1 => {
-                                    cell.quantile(lit(0.25), QuantileMethod::Linear)
-                                }
-                                AggregateFunction::Q3 => {
-                                    cell.quantile(lit(0.75), QuantileMethod::Linear)
-                                }
-                                AggregateFunction::Distinct => {
-                                    cell.drop_nulls().n_unique().cast(DataType::Int64)
-                                }
-                                AggregateFunction::Min => cell.min(),
-                                _ => cell.max(),
-                            }
+                            prepare::can_summarize(&schema, function, column).map_err(invalid)?;
+                            prepare::summarize(col(column.as_str()), function)
                         }
                         (function, None) => {
                             return Err(invalid(format!(
@@ -304,7 +268,9 @@ pub(super) fn apply(
                         )));
                     }
                 }
-                if let Some(prefix) = prefix {
+                // These joins add no columns.
+                let only_rows = matches!(how, JoinKind::Semi | JoinKind::Anti);
+                if let Some(prefix) = prefix.as_ref().filter(|_| !only_rows) {
                     // The key columns keep their names for the join, so the prefixed keys are copies.
                     let mut columns: Vec<Expr> = on.iter().map(|k| col(k.right.as_str())).collect();
                     for name in other_schema.iter_names() {
@@ -319,7 +285,7 @@ pub(super) fn apply(
                     }
                     other = other.select(columns);
                 }
-                if let ([key], Some(prefix)) = (on.as_slice(), prefix) {
+                if let ([key], Some(prefix), false) = (on.as_slice(), prefix, only_rows) {
                     related.push(Related {
                         prefix: prefix.clone(),
                         key: format!("{prefix}{}", key.right),
@@ -330,15 +296,24 @@ pub(super) fn apply(
                 let kind = match how {
                     JoinKind::Inner => JoinType::Inner,
                     JoinKind::Left => JoinType::Left,
+                    JoinKind::Full => JoinType::Full,
+                    JoinKind::Semi => JoinType::Semi,
+                    JoinKind::Anti => JoinType::Anti,
                 };
-                frame.join(
-                    other,
-                    left_on,
-                    right_on,
-                    JoinArgs::new(kind).with_coalesce(JoinCoalesce::CoalesceColumns),
-                )
+                let mut join = JoinArgs::new(kind);
+                if !only_rows {
+                    join = join.with_coalesce(JoinCoalesce::CoalesceColumns);
+                    // Some later steps use the position of the rows, for example a random part.
+                    join.maintain_order = MaintainOrderJoin::LeftRight;
+                }
+                frame.join(other, left_on, right_on, join)
             }
-            Step::Union { version_id, .. } => {
+            Step::Union {
+                version_id,
+                fill,
+                source,
+                ..
+            } => {
                 let mut other = input(*version_id, inputs)?;
                 let other_schema = other.collect_schema().map_err(|e| {
                     DomainError::new(
@@ -347,21 +322,42 @@ pub(super) fn apply(
                     )
                     .with_detail(e.to_string())
                 })?;
-                let names: Vec<&str> = schema.iter_names().map(|n| n.as_str()).collect();
-                let mut other_names: Vec<&str> =
-                    other_schema.iter_names().map(|n| n.as_str()).collect();
-                let mut sorted = names.clone();
-                sorted.sort_unstable();
-                other_names.sort_unstable();
-                if sorted != other_names {
+                let mut names: Vec<&PlSmallStr> = schema.iter_names().collect();
+                let new = other_schema.iter_names().filter(|n| !schema.contains(n));
+                names.extend(new);
+                let same = names.len() == schema.len() && names.len() == other_schema.len();
+                if !same && !fill {
+                    let own: Vec<&str> = schema.iter_names().map(|n| n.as_str()).collect();
                     return Err(invalid(format!(
                         "the other dataset must have the same columns: {}.",
-                        names.join(", ")
+                        own.join(", ")
                     )));
                 }
-                let other = other.select(names.iter().map(|n| col(*n)).collect::<Vec<_>>());
+                if let Some(name) = source.as_ref().map(|s| s.name.as_str())
+                    && names.iter().any(|n| n.as_str() == name)
+                {
+                    return Err(invalid(format!("the column `{name}` already exists.")));
+                }
+                // The columns of the result. A column that the table does not have is null.
+                let columns = |own: &Schema, all: &Schema, origin: Option<&String>| {
+                    let mut columns: Vec<Expr> = names
+                        .iter()
+                        .map(|name| match all.get(name.as_str()) {
+                            Some(column_type) if !own.contains(name) => {
+                                lit(NULL).cast(column_type.clone()).alias((*name).clone())
+                            }
+                            _ => col((*name).clone()),
+                        })
+                        .collect();
+                    if let (Some(source), Some(text)) = (source, origin) {
+                        columns.push(lit(text.as_str()).alias(source.name.as_str()));
+                    }
+                    columns
+                };
+                let own = columns(&schema, &other_schema, source.as_ref().map(|s| &s.this));
+                let others = columns(&other_schema, &schema, source.as_ref().map(|s| &s.other));
                 concat(
-                    [frame, other],
+                    [frame.select(own), other.select(others)],
                     UnionArgs {
                         to_supertypes: true,
                         ..UnionArgs::default()
@@ -373,47 +369,21 @@ pub(super) fn apply(
                 column,
                 strategy,
                 value,
+                by,
+                bands,
+                fallback,
+                flag,
             } => {
-                let column_type = dtype(column)?;
-                let cell = col(column.as_str());
-                let numeric = || {
-                    if column_type.is_primitive_numeric() {
-                        Ok(())
-                    } else {
-                        Err(invalid(format!(
-                            "the column `{column}` is not a number column."
-                        )))
-                    }
+                let options = prepare::Fill {
+                    column,
+                    strategy: *strategy,
+                    value: value.as_deref(),
+                    by,
+                    bands,
+                    fallback: *fallback,
+                    flag: flag.as_deref(),
                 };
-                if let FillStrategy::Forward | FillStrategy::Backward = strategy {
-                    let near = if *strategy == FillStrategy::Forward {
-                        FillNullStrategy::Forward(None)
-                    } else {
-                        FillNullStrategy::Backward(None)
-                    };
-                    frame = frame.with_column(cell.fill_null_with_strategy(near));
-                    continue;
-                }
-                let fill = match strategy {
-                    FillStrategy::Value => {
-                        let value = value.clone().unwrap_or_default();
-                        literal(&value, &column_type).ok_or_else(|| {
-                            invalid(format!(
-                                "the value `{value}` is not a valid {column_type:?}."
-                            ))
-                        })?
-                    }
-                    FillStrategy::Mean => {
-                        numeric()?;
-                        cell.clone().mean()
-                    }
-                    FillStrategy::Median => {
-                        numeric()?;
-                        cell.clone().median()
-                    }
-                    _ => cell.clone().drop_nulls().mode(true).first(),
-                };
-                frame.with_column(cell.fill_null(fill.cast(column_type)))
+                prepare::fill(frame, &schema, &options).map_err(invalid)?
             }
             Step::DropNulls { columns } => {
                 for name in columns {
@@ -467,26 +437,23 @@ pub(super) fn apply(
                         .alias(column.as_str()),
                 )
             }
-            Step::RemoveOutliers { column } => {
-                if !dtype(column)?.is_primitive_numeric() {
-                    return Err(invalid(format!(
-                        "the column `{column}` is not a number column."
-                    )));
-                }
-                let x = col(column.as_str()).cast(DataType::Float64);
-                let finite = x.clone().filter(x.clone().is_finite());
-                let quartile = |q: f64| finite.clone().quantile(lit(q), QuantileMethod::Linear);
-                let iqr = quartile(0.75) - quartile(0.25);
-                let low = quartile(0.25) - lit(1.5) * iqr.clone();
-                let high = quartile(0.75) + lit(1.5) * iqr;
-                // Keep the same rule as the outlier count of the profile.
-                let outlier = x
-                    .clone()
-                    .lt(low)
-                    .or(x.clone().gt(high))
-                    .and(x.is_finite())
-                    .fill_null(lit(false));
-                frame.filter(outlier.not())
+            Step::RemoveOutliers {
+                column,
+                method,
+                limit,
+                action,
+                by,
+                name,
+            } => {
+                let options = prepare::Outliers {
+                    column,
+                    method: method.unwrap_or_default(),
+                    limit: limit.as_deref(),
+                    action: action.unwrap_or_default(),
+                    by,
+                    name: name.as_deref(),
+                };
+                prepare::outliers(frame, &schema, &options).map_err(invalid)?
             }
             Step::Split {
                 column,
@@ -498,25 +465,9 @@ pub(super) fn apply(
             } => {
                 text(column)?;
                 let names = split_names(column, *parts, names);
-                for (i, name) in names.iter().enumerate() {
-                    // The name of the removed column is free.
-                    if !*remove || name != column {
-                        free(name)?;
-                    }
-                    if names[..i].contains(name) {
-                        return Err(invalid(format!("two new columns have the name `{name}`.")));
-                    }
-                }
+                prepare::are_free(&schema, &names, remove.then_some(column)).map_err(invalid)?;
                 let columns = split::split(column, separator, *parts, *mode, &names);
-                if *remove {
-                    let at = schema.index_of(column).unwrap_or(0);
-                    let old = |n: PlSmallStr| col(n);
-                    let mut all: Vec<Expr> = schema.iter_names_cloned().map(old).collect();
-                    all.splice(at..=at, columns);
-                    frame.select(all)
-                } else {
-                    frame.with_columns(columns)
-                }
+                prepare::put(frame, &schema, column, columns, *remove)
             }
             Step::SplitRows { column, separator } => {
                 text(column)?;
@@ -625,7 +576,78 @@ pub(super) fn apply(
                     .with_column(col(name.as_str()).cast(DataType::Int64))
             }
             Step::Limit { rows } => frame.limit(*rows),
-            Step::Sample { rows } => {
+            Step::Sample { rows, seed, by } if seed.is_some() || !by.is_empty() => {
+                prepare::sample(frame, &schema, *rows, *seed, by).map_err(invalid)?
+            }
+            Step::Partition { from, to, seed, by } => {
+                prepare::partition(frame, &schema, (*from, *to), *seed, by).map_err(invalid)?
+            }
+            Step::Pivot {
+                rows,
+                column,
+                values,
+                value,
+                function,
+            } => {
+                let shape = (rows.as_slice(), column.as_str(), values.as_slice());
+                prepare::pivot(frame, &schema, shape, value, *function).map_err(invalid)?
+            }
+            Step::Window {
+                name,
+                function,
+                column,
+                by,
+                order_by,
+                descending,
+                size,
+            } => {
+                let options = prepare::Window {
+                    name,
+                    function: *function,
+                    column: column.as_deref(),
+                    by,
+                    order_by: order_by.as_deref(),
+                    descending: *descending,
+                    size: *size,
+                };
+                prepare::window(frame, &schema, &options).map_err(invalid)?
+            }
+            Step::Bin {
+                column,
+                name,
+                method,
+                count,
+                edges,
+                labels,
+            } => {
+                let options = prepare::Bins {
+                    method: *method,
+                    count: *count,
+                    edges,
+                    labels,
+                };
+                prepare::bin(frame, &schema, (column, name), &options).map_err(invalid)?
+            }
+            Step::Encode {
+                column,
+                how,
+                values,
+                remove,
+            } => prepare::encode(frame, &schema, column, *how, values, *remove).map_err(invalid)?,
+            Step::Scale { column, how, name } => {
+                prepare::scale(frame, &schema, column, *how, name.as_deref()).map_err(invalid)?
+            }
+            Step::Extract {
+                column,
+                pattern,
+                name,
+            } => prepare::extract(frame, &schema, column, pattern, name).map_err(invalid)?,
+            Step::ReplacePattern {
+                column,
+                pattern,
+                to,
+            } => prepare::replace_pattern(frame, &schema, column, pattern, to).map_err(invalid)?,
+            Step::Sample { rows, .. } => {
                 let distance = (len() + lit(*rows - 1)).floor_div(lit(*rows));
                 frame
                     .with_row_index(ROW, None)
@@ -830,6 +852,9 @@ mod tests {
 
     use super::*;
 
+    /// The first rows of the last 20% of 1000 rows with the seed 42.
+    const SEED_42: [i32; 5] = [0; 5];
+
     fn sales() -> LazyFrame {
         df!(
             "product" => ["Coffee", "Tea", "coffee beans", "Tea", "Cocoa"],
@@ -866,16 +891,28 @@ mod tests {
                 column: "name".into(),
                 strategy: FillStrategy::Mode,
                 value: None,
+                by: vec![],
+                bands: vec![],
+                fallback: None,
+                flag: None,
             },
             Step::FillNull {
                 column: "amount".into(),
                 strategy: FillStrategy::Mean,
                 value: None,
+                by: vec![],
+                bands: vec![],
+                fallback: None,
+                flag: None,
             },
             Step::FillNull {
                 column: "price".into(),
                 strategy: FillStrategy::Value,
                 value: Some("9.5".into()),
+                by: vec![],
+                bands: vec![],
+                fallback: None,
+                flag: None,
             },
         ];
         let df = apply(frame.clone(), &steps, &StepInputs::new())
@@ -899,9 +936,7 @@ mod tests {
             .unwrap();
         assert_eq!(df.height(), 3);
         // Q1 = 1 and Q3 = 3 for 1, 3, 1, 100, so 100 is above the fence 6. The null row stays.
-        let outliers = [Step::RemoveOutliers {
-            column: "amount".into(),
-        }];
+        let outliers = [read(r#"{"op":"remove_outliers","column":"amount"}"#)];
         let df = apply(frame.clone(), &outliers, &StepInputs::new())
             .unwrap()
             .collect()
@@ -916,6 +951,10 @@ mod tests {
                 column: "name".into(),
                 strategy: FillStrategy::Median,
                 value: None,
+                by: vec![],
+                bands: vec![],
+                fallback: None,
+                flag: None,
             },
             Step::Replace {
                 column: "amount".into(),
@@ -1165,8 +1204,24 @@ mod tests {
         let err = error(&[Step::SkipRows { first: 9, last: 0 }, Step::PromoteHeader]);
         assert_eq!(err.message(), "Step 2: the table has no rows.");
 
-        assert_eq!(run(&[Step::Sample { rows: 2 }]).height(), 2);
-        assert_eq!(run(&[Step::Sample { rows: 9 }]).height(), 5);
+        assert_eq!(
+            run(&[Step::Sample {
+                rows: 2,
+                seed: None,
+                by: vec![]
+            }])
+            .height(),
+            2
+        );
+        assert_eq!(
+            run(&[Step::Sample {
+                rows: 9,
+                seed: None,
+                by: vec![]
+            }])
+            .height(),
+            5
+        );
         let err = error(&[Step::AddIndex {
             name: "product".into(),
         }]);
@@ -1199,6 +1254,10 @@ mod tests {
                 column: "shop".into(),
                 strategy: FillStrategy::Forward,
                 value: None,
+                by: vec![],
+                bands: vec![],
+                fallback: None,
+                flag: None,
             },
         ];
         let df = apply(frame, &steps, &StepInputs::new())
@@ -1226,6 +1285,7 @@ mod tests {
             Step::Sort {
                 column: "quantity".into(),
                 descending: false,
+                then: vec![],
             },
         ]);
         assert_eq!(
@@ -1576,6 +1636,8 @@ mod tests {
         let union = Step::Union {
             dataset_id: datara_shared::ids::DatasetId::new(),
             version_id: Some(version),
+            fill: false,
+            source: None,
         };
         let df = apply(sales(), std::slice::from_ref(&union), &inputs)
             .unwrap()
@@ -1619,6 +1681,7 @@ mod tests {
             Step::Sort {
                 column: "product".into(),
                 descending: false,
+                then: vec![],
             },
         ]);
         assert_eq!(err.code(), ErrorCode::ValidationFailed);
@@ -1728,5 +1791,594 @@ mod tests {
             .unwrap();
         let cali = Some("Cali".to_owned());
         assert_eq!(texts(&df, "city"), [cali.clone(), None, None, cali, None]);
+    }
+
+    /// A step from its JSON text, as the frontend sends it.
+    fn read(json: &str) -> Step {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn after(frame: &DataFrame, json: &str) -> DataFrame {
+        let steps: Vec<Step> = if json.starts_with('[') {
+            serde_json::from_str(json).unwrap()
+        } else {
+            vec![read(json)]
+        };
+        datara_domain::dataset::transform::validate(&steps).unwrap();
+        apply(frame.clone().lazy(), &steps, &StepInputs::new())
+            .unwrap()
+            .collect()
+            .unwrap_or_else(|e| panic!("{json}: {e}"))
+    }
+
+    fn message(frame: &DataFrame, json: &str) -> String {
+        let steps = [read(json)];
+        let result = apply(frame.clone().lazy(), &steps, &StepInputs::new());
+        result.err().unwrap().message().to_owned()
+    }
+
+    fn list(df: &DataFrame, name: &str) -> Vec<String> {
+        let blank = || "-".to_owned();
+        let cells = texts(df, name).into_iter();
+        cells.map(|c| c.unwrap_or_else(blank)).collect()
+    }
+
+    fn patients() -> DataFrame {
+        df!(
+            "age" => [Some(10_i64), Some(17), Some(18), Some(29), Some(18), None, Some(80), Some(12)],
+            "sex" => ["F", "F", "F", "F", "M", "F", "M", "F"],
+            "weight" => [Some(30.0), Some(50.0), Some(60.0), None, None, None, None, None],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_mean_by_age_and_gender_fills_each_blank_with_its_group() {
+        let bands = r#""bands":[{"column":"age","edges":["0","18","60"]}]"#;
+        let step = |rest: &str| {
+            format!(
+                r#"{{"op":"fill_null","column":"weight","strategy":"mean","by":["sex"],{bands}{rest}}}"#
+            )
+        };
+        // Women under 18: (30 + 50) / 2 = 40. Women from 18 to 60: 60. The other groups have no
+        // value, so they get the mean of the column: (30 + 50 + 60) / 3.
+        let all = 140.0 / 3.0;
+        let df = after(&patients(), &step(r#","flag":"filled""#));
+        let weight = df.column("weight").unwrap().f64().unwrap();
+        let expected = [30.0, 50.0, 60.0, 60.0, all, all, all, 40.0];
+        for (found, expected) in weight.iter().zip(expected) {
+            assert!((found.unwrap() - expected).abs() < 1e-12);
+        }
+        let flags = [
+            "false", "false", "false", "true", "true", "true", "true", "true",
+        ];
+        assert_eq!(list(&df, "filled"), flags);
+
+        let df = after(&patients(), &step(r#","fallback":"blank","flag":"filled""#));
+        assert_eq!(
+            list(&df, "weight"),
+            ["30.0", "50.0", "60.0", "60.0", "-", "-", "-", "40.0"]
+        );
+        // A cell that stays blank has no mark.
+        assert_eq!(list(&df, "filled")[4], "false");
+        assert_eq!(
+            message(
+                &patients(),
+                r#"{"op":"fill_null","column":"sex","strategy":"interpolate"}"#
+            ),
+            "Step 1: the column `sex` is not a number or date column."
+        );
+    }
+
+    #[test]
+    fn the_other_fill_strategies_stay_in_their_group() {
+        let df = df!(
+            "g" => ["a", "b", "a", "b", "a", "b", "c", "a"],
+            "n" => [Some(1_i64), Some(10), None, None, Some(4), Some(13), None, None],
+            "t" => [Some("x"), Some("y"), None, None, Some("x"), Some("z"), None, Some("w")],
+        )
+        .unwrap();
+        let fill = |column: &str, strategy: &str, rest: &str| {
+            let step = format!(
+                r#"{{"op":"fill_null","column":"{column}","strategy":"{strategy}","by":["g"]{rest}}}"#
+            );
+            list(&after(&df, &step), column)
+        };
+        let blank = r#","fallback":"blank""#;
+        assert_eq!(
+            fill("n", "forward", blank),
+            ["1", "10", "1", "10", "4", "13", "-", "4"]
+        );
+        assert_eq!(
+            fill("n", "backward", blank),
+            ["1", "10", "4", "13", "4", "13", "-", "-"]
+        );
+        // Between 1 and 4 there is 2.5, and the nearest integer is 3. Between 10 and 13, 11.5.
+        assert_eq!(
+            fill("n", "interpolate", blank),
+            ["1", "10", "3", "12", "4", "13", "-", "-"]
+        );
+        // The group `c` has no value. The value above in the complete column is 13.
+        assert_eq!(fill("n", "forward", "")[6], "13");
+        assert_eq!(fill("n", "median", "")[2..4], ["2", "11"]);
+        assert_eq!(fill("t", "mode", blank)[2], "x");
+        assert_eq!(fill("t", "mode", blank)[6], "-");
+        // The mean of the column is 7, and an old recipe rounds toward zero.
+        assert_eq!(fill("n", "mean", "")[6], "7");
+
+        let days = df!("d" => ["2026-01-01", "", "", "2026-01-04", ""]).unwrap();
+        let steps = r#"[{"op":"parse_date","column":"d","format":"%Y-%m-%d"},
+            {"op":"fill_null","column":"d","strategy":"interpolate"}]"#;
+        assert_eq!(
+            list(&after(&days, steps), "d"),
+            ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "-"]
+        );
+        // 49 equal parts between 0 and 1 end at exactly 1.
+        let mut far: Vec<Option<i64>> = vec![None; 50];
+        (far[0], far[49]) = (Some(0), Some(49));
+        let far = df!("n" => far).unwrap();
+        let df = after(
+            &far,
+            r#"{"op":"fill_null","column":"n","strategy":"interpolate"}"#,
+        );
+        let expected: Vec<String> = (0..50).map(|n| n.to_string()).collect();
+        assert_eq!(list(&df, "n"), expected);
+    }
+
+    #[test]
+    fn outliers_have_four_methods_and_four_actions() {
+        // Mean 26 and sample standard deviation 54.80, median 2, and a median distance of 1.
+        let df = df!(
+            "n" => [Some(1.0), Some(2.0), Some(3.0), Some(1.0), Some(123.0), None, Some(f64::NAN)],
+            "g" => ["a", "a", "a", "a", "b", "b", "a"],
+        )
+        .unwrap();
+        let run = |rest: &str| {
+            after(
+                &df,
+                &format!(r#"{{"op":"remove_outliers","column":"n"{rest}}}"#),
+            )
+        };
+        // The rows with null and NaN stay.
+        assert_eq!(run("").height(), 6);
+        assert_eq!(run(r#","method":"zscore""#).height(), 7);
+        assert_eq!(run(r#","method":"zscore","limit":"1.7""#).height(), 6);
+        // The limits are 2 +- 3.5 / 0.6745 = 7.19.
+        let capped = run(r#","method":"mad","action":"cap""#);
+        let top = capped.column("n").unwrap().f64().unwrap().get(4).unwrap();
+        assert!((top - (2.0 + 3.5 / 0.6745)).abs() < 1e-9);
+        // The percentiles 25 and 75 of the 5 values are 1 and 3.
+        let capped = run(r#","method":"percentile","limit":"25","action":"cap""#);
+        assert_eq!(
+            list(&capped, "n"),
+            ["1.0", "2.0", "3.0", "1.0", "3.0", "-", "NaN"]
+        );
+        assert_eq!(
+            list(&run(r#","action":"blank""#), "n")[3..6],
+            ["1.0", "-", "-"]
+        );
+        let flags = run(r#","action":"flag""#);
+        assert_eq!(
+            list(&flags, "n_outlier"),
+            ["false", "false", "false", "false", "true", "false", "false"]
+        );
+        // In its own group, 123 is the only value.
+        for method in ["iqr", "zscore", "mad", "percentile"] {
+            let own = run(&format!(
+                r#","method":"{method}","limit":"9","by":["g"],"action":"flag""#
+            ));
+            assert_eq!(list(&own, "n_outlier")[4], "false", "{method}");
+        }
+        // An integer column keeps its type, and the new value is inside the limits.
+        let whole = df!("n" => [1_i64, 2, 3, 4, 50]).unwrap();
+        let df = after(
+            &whole,
+            r#"{"op":"remove_outliers","column":"n","method":"mad","action":"cap"}"#,
+        );
+        // 3 + 3.5 / 0.6745 = 8.19.
+        assert_eq!(list(&df, "n"), ["1", "2", "3", "4", "8"]);
+        // The mean of equal decimals has a small error. It must not make an outlier.
+        let equal = df!("n" => [0.1_f64; 7]).unwrap();
+        for method in ["iqr", "zscore", "mad", "percentile"] {
+            let step = format!(r#"{{"op":"remove_outliers","column":"n","method":"{method}"}}"#);
+            assert_eq!(after(&equal, &step).height(), 7, "{method}");
+        }
+    }
+
+    #[test]
+    fn rows_sort_by_more_than_one_column() {
+        let df = df!("a" => [2, 1, 2, 1], "b" => [Some(1), Some(1), None, Some(9)]).unwrap();
+        let df = after(
+            &df,
+            r#"{"op":"sort","column":"a","descending":false,"then":[{"column":"b","descending":true}]}"#,
+        );
+        assert_eq!(list(&df, "a"), ["1", "1", "2", "2"]);
+        assert_eq!(list(&df, "b"), ["9", "1", "1", "-"]);
+    }
+
+    fn months() -> DataFrame {
+        df!(
+            "city" => ["Cali", "Pasto", "Cali", "Cali", "Pasto"],
+            "month" => [Some("Jan"), Some("Feb"), Some("Jan"), Some("Mar"), None],
+            "sales" => [Some(10_i64), Some(5), Some(20), Some(7), Some(1)],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_pivot_makes_one_column_for_each_value() {
+        let pivot = |function: &str, value: &str| {
+            format!(
+                r#"{{"op":"pivot","rows":["city"],"column":"month","values":["Feb","Jan"],"value":"{value}","function":"{function}"}}"#
+            )
+        };
+        let df = after(&months(), &pivot("mean", "sales"));
+        // March is not in the list, so it has no column.
+        assert_eq!(df.get_column_names(), ["city", "Feb", "Jan"]);
+        assert_eq!(list(&df, "city"), ["Cali", "Pasto"]);
+        assert_eq!(list(&df, "Jan"), ["15.0", "-"]);
+        assert_eq!(list(&df, "Feb"), ["-", "5.0"]);
+        let df = after(&months(), &pivot("count", ""));
+        assert_eq!(list(&df, "Jan"), ["2", "0"]);
+        assert_eq!(
+            message(&months(), &pivot("sum", "city")),
+            "Step 1: `sum` needs a number column. `city` is String."
+        );
+    }
+
+    #[test]
+    fn calculations_on_near_rows_keep_the_order_of_the_table() {
+        let df = df!(
+            "g" => ["a", "b", "a", "a", "b"],
+            "day" => [3, 1, 1, 2, 2],
+            "n" => [Some(30_i64), Some(5), Some(10), None, Some(5)],
+        )
+        .unwrap();
+        let run = |function: &str, rest: &str| {
+            let step = format!(
+                r#"{{"op":"window","name":"w","function":"{function}","column":"n"{rest}}}"#
+            );
+            let result = after(&df, &step);
+            assert_eq!(list(&result, "n"), ["30", "5", "10", "-", "5"]);
+            list(&result, "w")
+        };
+        let own = r#","by":["g"],"order_by":"day""#;
+        assert_eq!(run("lag", own), ["-", "-", "-", "10", "5"]);
+        assert_eq!(run("lead", own), ["-", "5", "-", "30", "-"]);
+        assert_eq!(run("lag", r#","size":2"#), ["-", "-", "30", "5", "10"]);
+        assert_eq!(run("row_number", own), ["3", "1", "1", "2", "2"]);
+        assert_eq!(run("row_number", ""), ["1", "2", "3", "4", "5"]);
+        assert_eq!(
+            run(
+                "row_number",
+                r#","by":["g"],"order_by":"day","descending":true"#
+            ),
+            ["1", "2", "3", "2", "1"]
+        );
+        assert_eq!(run("difference", ""), ["-", "-25", "5", "-", "-"]);
+        assert_eq!(
+            run("percent_change", r#","by":["g"],"order_by":"day","size":2"#),
+            ["2.0", "-", "-", "-", "-"]
+        );
+        assert_eq!(run("running_total", own), ["40", "5", "10", "10", "10"]);
+        assert_eq!(
+            run("moving_average", own),
+            ["20.0", "5.0", "10.0", "10.0", "5.0"]
+        );
+        assert_eq!(
+            run("moving_sum", r#","size":2"#),
+            ["30", "35", "15", "10", "5"]
+        );
+        assert_eq!(run("rank", ""), ["4", "1", "3", "-", "1"]);
+        assert_eq!(run("dense_rank", ""), ["3", "1", "2", "-", "1"]);
+        assert_eq!(
+            run("rank", r#","by":["g"],"descending":true"#),
+            ["1", "1", "2", "-", "1"]
+        );
+        assert_eq!(run("share_of_total", ""), ["0.6", "0.1", "0.2", "-", "0.1"]);
+        assert_eq!(
+            run("share_of_total", r#","by":["g"]"#),
+            ["0.75", "0.5", "0.25", "-", "0.5"]
+        );
+        let days = df!("d" => ["2026-01-31", "2026-03-01"]).unwrap();
+        let steps = r#"[{"op":"parse_date","column":"d","format":"%Y-%m-%d"},
+            {"op":"window","name":"w","function":"difference","column":"d"}]"#;
+        assert_eq!(list(&after(&days, steps), "w"), ["-", "29"]);
+    }
+
+    #[test]
+    fn numbers_become_ranges_with_readable_names() {
+        let df =
+            df!("age" => [Some(10_i64), Some(18), Some(29), Some(30), Some(95), None]).unwrap();
+        let bin = |rest: &str| {
+            let step = format!(r#"{{"op":"bin","column":"age","name":"range",{rest}}}"#);
+            list(&after(&df, &step), "range")
+        };
+        assert_eq!(
+            bin(r#""method":"edges","edges":["18","30","60"]"#),
+            ["Under 18", "18-30", "18-30", "30-60", "60 or more", "-"]
+        );
+        assert_eq!(
+            bin(r#""method":"edges","edges":["18"],"labels":["minor","adult"]"#),
+            ["minor", "adult", "adult", "adult", "adult", "-"]
+        );
+        // The width is 85 / 3 = 28.33. For integers, the edge 38.33 is the edge 39.
+        assert_eq!(
+            bin(r#""method":"width","count":3"#),
+            ["10-39", "10-39", "10-39", "10-39", "67-95", "-"]
+        );
+        assert_eq!(
+            bin(r#""method":"quantile","count":2"#),
+            ["10-29", "10-29", "29-95", "29-95", "29-95", "-"]
+        );
+        let small = df!("n" => [-1.0, 0.0, 0.5, 1.0, f64::NAN]).unwrap();
+        let df = after(
+            &small,
+            r#"{"op":"bin","column":"n","name":"r","method":"width","count":3}"#,
+        );
+        assert_eq!(
+            list(&df, "r"),
+            ["-1 to -0.333", "-0.333 to 0.333", "0.333-1", "0.333-1", "-"]
+        );
+        // Equal values are always in the same range, and their name is the value.
+        let equal = df!("n" => [5, 5, 5, 5, 8]).unwrap();
+        let df = after(
+            &equal,
+            r#"{"op":"bin","column":"n","name":"r","method":"quantile","count":4}"#,
+        );
+        assert_eq!(list(&df, "r"), ["5-8"; 5]);
+    }
+
+    #[test]
+    fn categories_become_codes() {
+        let one_hot = r#"{"op":"encode","column":"month","how":"one_hot","values":["Jan","Mar"],"remove":true}"#;
+        let df = after(&months(), one_hot);
+        assert_eq!(
+            df.get_column_names(),
+            ["city", "month_Jan", "month_Mar", "sales"]
+        );
+        // The cells without a value have 0 in all the columns.
+        assert_eq!(list(&df, "month_Jan"), ["1", "0", "1", "0", "0"]);
+        assert_eq!(list(&df, "month_Mar"), ["0", "0", "0", "1", "0"]);
+        let ordinal = r#"{"op":"encode","column":"month","how":"ordinal","values":["Jan","Feb"]}"#;
+        assert_eq!(
+            list(&after(&months(), ordinal), "month_code"),
+            ["0", "1", "0", "-", "-"]
+        );
+        let numbers = r#"{"op":"encode","column":"sales","how":"ordinal","values":["20","10"]}"#;
+        assert_eq!(
+            list(&after(&months(), numbers), "sales_code")[..3],
+            ["1", "-", "0"]
+        );
+        assert_eq!(
+            message(
+                &months(),
+                r#"{"op":"encode","column":"sales","how":"ordinal","values":["x"]}"#
+            ),
+            "Step 1: a value of the list is not a valid Int64."
+        );
+    }
+
+    #[test]
+    fn numbers_change_their_scale() {
+        let df = df!("n" => [Some(1.0), Some(2.0), Some(3.0), Some(6.0), None], "k" => [4_i64; 5])
+            .unwrap();
+        let scale = |column: &str, how: &str| {
+            let step = format!(r#"{{"op":"scale","column":"{column}","how":"{how}","name":"s"}}"#);
+            let df = after(&df, &step);
+            let s = df.column("s").unwrap().f64().unwrap().clone();
+            s.iter().map(|x| x.unwrap_or(-99.0)).collect::<Vec<_>>()
+        };
+        let close = |found: Vec<f64>, expected: [f64; 5]| {
+            for (a, b) in found.iter().zip(expected) {
+                assert!((a - b).abs() < 1e-12, "{found:?} {expected:?}");
+            }
+        };
+        // Mean 3, sample variance (4 + 1 + 0 + 9) / 3.
+        let sd = (14.0_f64 / 3.0).sqrt();
+        close(
+            scale("n", "standard"),
+            [-2.0 / sd, -1.0 / sd, 0.0, 3.0 / sd, -99.0],
+        );
+        close(scale("n", "min_max"), [0.0, 0.2, 0.4, 1.0, -99.0]);
+        // Median 2.5, quartiles 1.75 and 3.75.
+        close(scale("n", "robust"), [-0.75, -0.25, 0.25, 1.75, -99.0]);
+        close(
+            scale("n", "log"),
+            [0.0, 2.0_f64.ln(), 3.0_f64.ln(), 6.0_f64.ln(), -99.0],
+        );
+        close(scale("k", "standard"), [0.0; 5]);
+        let df = after(&df, r#"{"op":"scale","column":"k","how":"min_max"}"#);
+        assert_eq!(df.get_column_names(), ["n", "k"]);
+    }
+
+    #[test]
+    fn patterns_take_and_change_parts_of_a_text() {
+        let df = df!("code" => [Some("AB-120"), Some("x"), None], "n" => [1, 2, 3]).unwrap();
+        let extract = |pattern: &str| {
+            let step = serde_json::json!({"op": "extract", "column": "code", "pattern": pattern, "name": "part"});
+            list(&after(&df, &step.to_string()), "part")
+        };
+        assert_eq!(extract(r"\d+"), ["120", "-", "-"]);
+        assert_eq!(extract(r"^(\w+)-"), ["AB", "-", "-"]);
+        assert_eq!(extract(r"(?:AB)-(?P<n>\d)"), ["1", "-", "-"]);
+        assert_eq!(extract(r"[(A]B"), ["AB", "-", "-"]);
+        let change =
+            r#"{"op":"replace_pattern","column":"code","pattern":"(\\w+)-(\\d+)","to":"$2 $1"}"#;
+        assert_eq!(list(&after(&df, change), "code"), ["120 AB", "x", "-"]);
+        assert_eq!(
+            message(
+                &df,
+                r#"{"op":"extract","column":"code","pattern":"(a","name":"p"}"#
+            ),
+            "Step 1: the pattern `(a` is not correct: unclosed group."
+        );
+        assert_eq!(
+            message(
+                &df,
+                r#"{"op":"replace_pattern","column":"n","pattern":"a","to":""}"#
+            ),
+            "Step 1: the column `n` is not a text column."
+        );
+    }
+
+    /// 1000 rows with the row number and a group: `a` has 900 rows, `b` 90 and `c` 10.
+    fn thousand() -> DataFrame {
+        let group = |n: i32| match n {
+            0..900 => "a",
+            900..990 => "b",
+            _ => "c",
+        };
+        df!(
+            "id" => (0..1000).collect::<Vec<i32>>(),
+            "g" => (0..1000).map(group).collect::<Vec<_>>(),
+        )
+        .unwrap()
+    }
+
+    fn ids(df: &DataFrame) -> Vec<i32> {
+        let ids = df.column("id").unwrap().i32().unwrap();
+        ids.iter().flatten().collect()
+    }
+
+    #[test]
+    fn the_parts_of_a_table_share_no_rows_and_make_the_complete_table() {
+        let part = |from: u32, to: u32, seed: u32, by: &str| {
+            let step = format!(
+                r#"{{"op":"partition","from":{from},"to":{to},"seed":{seed},"by":[{by}]}}"#
+            );
+            after(&thousand(), &step)
+        };
+        for by in ["", r#""g""#] {
+            let (train, test) = (part(0, 80, 42, by), part(80, 100, 42, by));
+            let (mut all, check) = (ids(&train), ids(&test));
+            assert_eq!((all.len(), check.len()), (800, 200), "{by}");
+            // The rows keep their order, and they are not the first ones.
+            assert!(check.is_sorted() && check[0] < 100);
+            all.extend(&check);
+            all.sort_unstable();
+            assert_eq!(all, (0..1000).collect::<Vec<_>>());
+            assert_eq!(
+                ids(&part(80, 100, 42, by)),
+                check,
+                "the seed repeats the rows"
+            );
+            assert_ne!(ids(&part(80, 100, 43, by)), check);
+        }
+        // The seed must give the same rows in each version of Datara.
+        assert_eq!(ids(&part(80, 100, 42, ""))[..5], SEED_42);
+        let groups = |df: &DataFrame| {
+            let g = list(df, "g");
+            ["a", "b", "c"].map(|name| g.iter().filter(|x| *x == name).count())
+        };
+        assert_eq!(groups(&part(80, 100, 7, r#""g""#)), [180, 18, 2]);
+
+        // Each part gets rows of the small groups too.
+        let pairs = df!("id" => (0..1000).collect::<Vec<i32>>(), "g" => (0..1000).map(|n| n / 2).collect::<Vec<i32>>()).unwrap();
+        let test = after(
+            &pairs,
+            r#"{"op":"partition","from":80,"to":100,"seed":1,"by":["g"]}"#,
+        );
+        assert!((150..250).contains(&test.height()), "{}", test.height());
+    }
+
+    #[test]
+    fn a_random_sample_is_repeatable_and_keeps_the_shares() {
+        let sample = |rest: &str| after(&thousand(), &format!(r#"{{"op":"sample"{rest}}}"#));
+        let random = sample(r#","rows":100,"seed":5"#);
+        assert_eq!(random.height(), 100);
+        assert_eq!(ids(&random), ids(&sample(r#","rows":100,"seed":5"#)));
+        assert_ne!(ids(&random), ids(&sample(r#","rows":100,"seed":6"#)));
+        assert!(ids(&random).is_sorted());
+        assert_eq!(sample(r#","rows":5000,"seed":5"#).height(), 1000);
+        for seed in [r#","seed":5"#, ""] {
+            let df = sample(&format!(r#","rows":100,"by":["g"]{seed}"#));
+            let g = list(&df, "g");
+            let count = |name: &str| g.iter().filter(|x| *x == name).count();
+            assert_eq!((count("a"), count("b"), count("c")), (90, 9, 1));
+        }
+    }
+
+    #[test]
+    fn joins_keep_all_the_rows_or_only_the_rows_with_or_without_a_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let prices = df!("name" => ["Tea", "Tea", "Juice"], "price" => [2.0, 3.0, 1.0]).unwrap();
+        let (version, inputs) = input_file(&dir, prices);
+        let run = |how, prefix: Option<&str>| {
+            let mut step = join(version, how, "name");
+            if let Step::Join { prefix: p, .. } = &mut step {
+                *p = prefix.map(Into::into);
+            }
+            let frame = apply(sales(), &[step], &inputs).unwrap();
+            frame.collect().unwrap()
+        };
+        let full = run(JoinKind::Full, None);
+        assert_eq!(
+            full.get_column_names(),
+            ["product", "quantity", "sold_on", "price"]
+        );
+        // The two prices of the tea repeat the two sales. The juice has no sale.
+        let products = [
+            "Coffee",
+            "Tea",
+            "Tea",
+            "coffee beans",
+            "Tea",
+            "Tea",
+            "Cocoa",
+            "Juice",
+        ];
+        assert_eq!(list(&full, "product"), products);
+        let prices = ["-", "2.0", "3.0", "-", "2.0", "3.0", "-", "1.0"];
+        assert_eq!(list(&full, "price"), prices);
+        assert_eq!(
+            list(&run(JoinKind::Inner, None), "price"),
+            ["2.0", "3.0", "2.0", "3.0"]
+        );
+
+        for prefix in [None, Some("Prices.")] {
+            let semi = run(JoinKind::Semi, prefix);
+            assert_eq!(semi.get_column_names(), ["product", "quantity", "sold_on"]);
+            assert_eq!(list(&semi, "product"), ["Tea", "Tea"]);
+            let anti = run(JoinKind::Anti, prefix);
+            assert_eq!(list(&anti, "product"), ["Coffee", "coffee beans", "Cocoa"]);
+        }
+    }
+
+    #[test]
+    fn a_union_accepts_other_columns_and_tells_the_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let more = df!("product" => ["Juice"], "shop" => ["North"]).unwrap();
+        let (version, inputs) = input_file(&dir, more);
+        let union = |rest: &str| {
+            let id = datara_shared::ids::DatasetId::new();
+            read(&format!(
+                r#"{{"op":"union","dataset_id":"{id}","version_id":"{version}"{rest}}}"#
+            ))
+        };
+        let source = r#","source":{"name":"origin","this":"2025","other":"2026"}"#;
+        let step = union(&format!(r#","fill":true{source}"#));
+        let df = apply(sales(), &[step], &inputs).unwrap().collect().unwrap();
+        assert_eq!(
+            df.get_column_names(),
+            ["product", "quantity", "sold_on", "shop", "origin"]
+        );
+        assert_eq!(list(&df, "quantity")[4..], ["5", "-"]);
+        assert_eq!(list(&df, "shop")[4..], ["-", "North"]);
+        assert_eq!(list(&df, "origin")[4..], ["2025", "2026"]);
+        assert_eq!(df.column("quantity").unwrap().dtype(), &DataType::Int64);
+        for (rest, error) in [
+            (
+                "",
+                "the other dataset must have the same columns: product, quantity, sold_on.",
+            ),
+            (
+                r#","fill":true,"source":{"name":"shop","this":"","other":""}"#,
+                "the column `shop` already exists.",
+            ),
+        ] {
+            let err = apply(sales(), &[union(rest)], &inputs).err().unwrap();
+            assert_eq!(err.message(), format!("Step 1: {error}"));
+        }
     }
 }
