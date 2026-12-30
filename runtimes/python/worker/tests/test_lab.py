@@ -26,7 +26,7 @@ from test_models import call, clients, fit, random, save  # noqa: F401
 
 def prices(random, n=300):
     frame = pd.DataFrame({"size": random.gamma(4, 20, n), "city": random.choice(["Cali", "Pasto", "Neiva"], n), "age": random.uniform(0, 50, n)})
-    frame["price"] = 5 * frame["size"] + np.where(frame["city"] == "Cali", 80, 0) - frame["age"] + random.normal(0, 10, n) + 100
+    frame["price"] = 5 * frame["size"] + np.where(frame["city"] == "Cali", 80, 0) - 2 * frame["age"] + random.normal(0, 10, n) + 200
     return frame
 
 
@@ -50,7 +50,7 @@ def test_the_comparison_has_only_the_selected_algorithms(tmp_path, random):
     path, base = tmp_path / "training.parquet", {"target": "price", "features": FEATURES, "model_path": str(tmp_path / "m")}
     assert "two or more" in call("models.train", path, **spec, **base, algorithms=["linear", "stack"])
     assert "does not fit this task" in call("models.train", path, **spec, **base, algorithms=["linear", "naive_bayes"])
-    assert "does not keep the groups" in call("models.train", path, **{**spec, "algorithm": "stack"}, **base, group="city")
+    assert "does not keep the groups" in call("models.train", path, **{**spec, "algorithm": "stack"}, **{**base, "features": ["size", "age"]}, group="city")
 
 
 def test_a_setting_by_hand_is_in_the_model_and_in_the_result(tmp_path, random):
@@ -259,7 +259,7 @@ def test_a_slow_algorithm_learns_from_some_rows_and_says_so(tmp_path, random, mo
     result, model = fit(tmp_path, frame, "left", ["age", "plan"], algorithm="svm")
     assert joblib.load(model)["pipeline"]["model"].rows == 100
     assert "`Support vector machine` learned from 100 of the 320 training rows, because it is slow with more." in result["report"]["notes"]
-    assert call("models.predict_one", "", model_path=model, values={"age": "90", "plan": "basic"})["conclusion"] == "gone"
+    assert call("models.predict_one", "", model_path=model, values={"age": "65", "plan": "basic"})["conclusion"] == "gone"
     monkeypatch.setattr(models, "ALGORITHMS", ("linear", "svm"))
     result, _ = fit(tmp_path, frame, "left", ["age", "plan"], algorithm="auto")
     assert names_of(result) == ["baseline", "linear"] and any("did not compare `Support vector machine`" in n for n in result["report"]["notes"])
@@ -268,7 +268,8 @@ def test_a_slow_algorithm_learns_from_some_rows_and_says_so(tmp_path, random, mo
 
 
 def groups(random):
-    centers = {"small": (0, 0), "large": (60, 0), "far": (0, 60)}
+    # Far from 0, because the scale of the numbers makes small differences near 0 larger.
+    centers = {"small": (100, 100), "large": (160, 100), "far": (100, 160)}
     frames = [pd.DataFrame({"x": random.normal(a, 2, n), "y": random.normal(b, 2, n), "kind": name}) for (name, (a, b)), n in zip(centers.items(), (60, 90, 120))]
     return pd.concat(frames, ignore_index=True)
 
@@ -294,7 +295,7 @@ def test_each_method_finds_the_segments(tmp_path, random, algorithm):
 
 def test_the_rows_that_are_far_have_no_segment(tmp_path, random):
     frame = groups(random)
-    away = pd.DataFrame({"x": [30.0, 200.0], "y": [30.0, -90.0], "kind": "away"})
+    away = pd.DataFrame({"x": [130.0, 300.0], "y": [130.0, 10.0], "kind": "away"})
     path, model, out = save(tmp_path, pd.concat([frame, away])), str(tmp_path / "m.joblib"), str(tmp_path / "out.parquet")
     spec = {"task": "segments", "features": ["x", "y"], "model_path": model, "algorithm": "hdbscan"}
     result = call("models.train", path, **spec, settings={"hdbscan": {"min_cluster_size": "20", "min_samples": "3"}})
