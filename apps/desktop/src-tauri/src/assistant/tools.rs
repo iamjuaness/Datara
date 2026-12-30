@@ -11,7 +11,7 @@ use datara_application::models::TRAIN_OPERATION;
 use datara_application::notebook::Cell;
 use datara_application::statistics::TEST_OPERATION;
 use datara_domain::dataset::ExportFormat;
-use datara_domain::dataset::transform::{SqlTable, Step};
+use datara_domain::dataset::transform::{FillStrategy, SqlTable, Step};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::import::Area;
 use datara_domain::job::{Job, JobStatus};
@@ -300,6 +300,7 @@ pub(super) async fn run<R: Runtime>(
             steps,
             new_table: Some(name),
         } => {
+            let steps = rounded(steps);
             let job =
                 datasets::dataset_derive(app.state(), app.state(), table_id, name, steps).await?;
             wait.result(&job.id).await?
@@ -307,6 +308,7 @@ pub(super) async fn run<R: Runtime>(
         Tool::ApplySteps {
             table_id, steps, ..
         } => {
+            let steps = rounded(steps);
             let job =
                 datasets::dataset_apply_recipe(app.state(), app.state(), table_id, None, steps)
                     .await?;
@@ -500,6 +502,22 @@ impl<R: Runtime> Wait<'_, R> {
         table["dictionary"] = json!(catalog);
         Ok(table)
     }
+}
+
+/// The assistant does not send a fraction to a whole-number column: a mean of 3.99 is 4, not 3.
+/// The engine ignores `round` for the other columns.
+fn rounded(mut steps: Vec<Step>) -> Vec<Step> {
+    for step in &mut steps {
+        if let Step::FillNull {
+            strategy: FillStrategy::Mean | FillStrategy::Median,
+            round,
+            ..
+        } = step
+        {
+            *round = true;
+        }
+    }
+    steps
 }
 
 fn page(
@@ -771,6 +789,18 @@ fn contents(outputs: Vec<CellOutput>) -> Vec<Content> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mean_or_median_fill_of_the_assistant_rounds() {
+        let steps: Vec<Step> = serde_json::from_value(json!([
+            {"op": "fill_null", "column": "a", "strategy": "mean"},
+            {"op": "fill_null", "column": "a", "strategy": "mode"},
+        ]))
+        .unwrap();
+        let steps = serde_json::to_value(rounded(steps)).unwrap();
+        assert_eq!(steps[0]["round"], true);
+        assert_eq!(steps[1].get("round"), None);
+    }
 
     /// The examples of `tools.json` are the only description of the steps and the tests that the
     /// assistant has, so each one must be a call that Datara reads.

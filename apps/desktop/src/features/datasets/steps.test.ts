@@ -73,3 +73,11 @@ describe("suggestSteps", () => {
     expect(steps.map((s) => describeStep(s))).toEqual(['Make "N/A" blank in day', 'Change "Calli" to "Cali" in day']);
   });
 });
+
+it("rounds a new fill of a whole-number column only", () => {
+  const numeric = { mean: 4, median: 4, std: 1, q1: 3, q3: 5 };
+  const best = (data_type: string) =>
+    suggestSteps({ kind: "nulls", column: "n", count: 1, severity: "low" } as never, { row_count: 10, columns: [{ name: "n", data_type, numeric } as never] })[0];
+  expect(best("Int64")).toMatchObject({ strategy: "mean", round: true });
+  expect(best("Float64")).not.toHaveProperty("round");
+});

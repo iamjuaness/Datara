@@ -1,10 +1,10 @@
 import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Select, TextField } from "../../components/ui";
 import { useValues, ValuePicker } from "../data/ValuePicker";
 import { FormulaInput } from "../formulas/FormulaInput";
 import { candidates } from "../model/detect";
-import { isDateType, isNumberType } from "../report/query";
+import { isDateType, isNumberType, isWholeType } from "../report/query";
 import { useRows } from "../report/engine";
 import { useDataset, type Step } from "./api";
 import {
@@ -39,6 +39,7 @@ import {
   type AggregateFunction,
   type Aggregation,
   type StepColumns,
+  roundFill,
 } from "./steps";
 
 /** The rows before the step: `steps` on a version of a table. */
@@ -455,6 +456,14 @@ function FillFields({ step, column, columns, onChange }: Context & { step: StepO
   const names = columns.map((c) => c.name);
   const numbers = columnsFor("bin", columns);
   const grouped = (step.by?.length ?? 0) + (step.bands?.length ?? 0) > 0;
+  const average = step.strategy === "mean" || step.strategy === "median";
+  // A change of the column also sets the usual rounding. A saved step stays as it is.
+  const previous = useRef(step.column);
+  useEffect(() => {
+    if (previous.current === step.column) return;
+    previous.current = step.column;
+    onChange({ ...step, round: roundFill(step.strategy, type).round });
+  });
   return (
     <>
       <div className={row}>
@@ -463,9 +472,10 @@ function FillFields({ step, column, columns, onChange }: Context & { step: StepO
           label="Fill with"
           value={step.strategy}
           options={Object.fromEntries(strategies)}
-          onChange={(strategy) => onChange({ ...step, strategy, value: strategy === "value" ? (step.value ?? "") : null })}
+          onChange={(strategy) => onChange({ ...step, strategy, value: strategy === "value" ? (step.value ?? "") : null, round: roundFill(strategy, type).round })}
         />
         {step.strategy === "value" && <TextField label="Value" value={step.value ?? ""} onChange={(e) => onChange({ ...step, value: e.target.value })} className="w-40" />}
+        {average && isWholeType(type) && <Check label="Round to a whole number" checked={step.round ?? false} onChange={(round) => onChange({ ...step, round: round || undefined })} />}
         <TextField
           label="Column that marks the filled cells"
           placeholder="None"

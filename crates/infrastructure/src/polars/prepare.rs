@@ -82,6 +82,7 @@ fn quantile(values: &Expr, share: f64) -> Expr {
 pub(super) struct Fill<'a> {
     pub column: &'a str,
     pub strategy: FillStrategy,
+    pub round: bool,
     pub value: Option<&'a str>,
     pub by: &'a [String],
     pub bands: &'a [Band],
@@ -137,6 +138,13 @@ pub(super) fn fill(frame: LazyFrame, schema: &Schema, options: &Fill) -> Result<
                 ));
             }
         }
+    };
+    let average = matches!(options.strategy, FillStrategy::Mean | FillStrategy::Median);
+    // The cast to a whole-number type removes the decimals, so round before it.
+    let candidate = if options.round && average && column_type.is_integer() {
+        candidate.round(0, RoundMode::HalfAwayFromZero)
+    } else {
+        candidate
     };
     let mut new = within(candidate.clone(), &groups)?;
     if !groups.is_empty() && options.fallback != Some(Fallback::Blank) {

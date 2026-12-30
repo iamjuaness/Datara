@@ -329,6 +329,7 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
         Step::FillNull {
             column,
             strategy,
+            round,
             value: new,
             by,
             bands,
@@ -338,7 +339,9 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
             let kind = kind(column)?;
             let x = cell(column);
             let whole = |code: String| {
-                if kind == Kind::Int {
+                if kind == Kind::Int && *round {
+                    format!("round_half({code}, 0)")
+                } else if kind == Kind::Int {
                     format!("trunc({code})")
                 } else {
                     code

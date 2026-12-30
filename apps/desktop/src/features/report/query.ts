@@ -299,6 +299,11 @@ export function isNumberType(type: string): boolean {
   return NUMBERS.test(type);
 }
 
+/** `true` for a column of whole numbers. */
+export function isWholeType(type: string): boolean {
+  return /^U?Int/.test(type);
+}
+
 export function isDateType(type: string): boolean {
   return /^Date/.test(type);
 }

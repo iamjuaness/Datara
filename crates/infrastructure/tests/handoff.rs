@@ -207,6 +207,15 @@ async fn script_and_engine() {
             ]}),
         ),
     ];
+    // The means of the groups are 3.67, -3.67 and 3.5.
+    let halves = df!(
+        "g" => ["a", "a", "a", "a", "b", "b", "b", "b", "c", "c", "c"],
+        "n" => [Some(3_i64), Some(4), Some(4), None, Some(-3), Some(-4), Some(-4), None, Some(3), Some(4), None],
+    )
+    .unwrap();
+    let rounded = vec![step(
+        json!({"op": "fill_null", "column": "n", "strategy": "mean", "by": ["g"], "round": true}),
+    )];
     let mut project = Project {
         name: "Shop".into(),
         file_name: "Shop".into(),
@@ -214,6 +223,7 @@ async fn script_and_engine() {
         tables: vec![
             table(root, "sales", sales(), rows, &inputs).await,
             table(root, "groups", sales(), groups, &StepInputs::new()).await,
+            table(root, "rounded", halves, rounded, &StepInputs::new()).await,
         ],
         inputs: HashMap::new(),
         relationships: vec![],
@@ -254,6 +264,7 @@ async fn script_and_engine() {
     if python(&target, &["analysis.py"]) {
         assert!(target.join("results/sales.parquet").is_file());
         assert!(target.join("results/groups.parquet").is_file());
+        assert!(target.join("results/rounded.parquet").is_file());
     }
 }
 

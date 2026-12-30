@@ -360,6 +360,7 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
         Step::FillNull {
             column,
             strategy,
+            round,
             value: new,
             by,
             bands,
@@ -373,14 +374,19 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
             } else {
                 ""
             };
+            let nearest = if *round && kind == Kind::Int {
+                ", nearest=True"
+            } else {
+                ""
+            };
             let filled = |x: &str| {
                 Ok::<_, Reason>(match strategy {
                     FillStrategy::Value => {
                         let new = value(new.as_deref().unwrap_or_default(), kind)?;
                         format!("{x}.fillna({new})")
                     }
-                    FillStrategy::Mean => format!("fill({x}, {x}.mean(){whole})"),
-                    FillStrategy::Median => format!("fill({x}, {x}.median(){whole})"),
+                    FillStrategy::Mean => format!("fill({x}, {x}.mean(){whole}{nearest})"),
+                    FillStrategy::Median => format!("fill({x}, {x}.median(){whole}{nearest})"),
                     FillStrategy::Mode => format!("fill({x}, most_frequent({x}))"),
                     FillStrategy::Forward => format!("{x}.ffill()"),
                     FillStrategy::Backward => format!("{x}.bfill()"),

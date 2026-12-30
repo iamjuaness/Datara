@@ -1,5 +1,5 @@
 import { isKey } from "../report/fields";
-import { isNumberType } from "../report/query";
+import { isNumberType, isWholeType } from "../report/query";
 import type { ColumnProfile, Profile, QualityIssue, Step } from "./api";
 
 // Keep in sync with crates/domain/src/dataset/transform.rs.
@@ -298,7 +298,8 @@ export function describe(step: Step, names?: Map<string, string>): string {
         step.strategy === "value"
           ? `Fill the blanks of ${step.column} with "${step.value ?? ""}"`
           : `Fill the blanks of ${step.column} with ${FILL_STRATEGIES[step.strategy].toLowerCase()}${groups}${groups && step.fallback === "blank" ? ". A group without values stays blank" : ""}`;
-      return step.flag ? `${text}. Mark them in ${step.flag}` : text;
+      const rounded = step.round ? `${text}. Round for a whole-number column` : text;
+      return step.flag ? `${rounded}. Mark them in ${step.flag}` : rounded;
     }
     case "drop_nulls":
       return step.columns.length
@@ -626,12 +627,17 @@ export function splitStep(column: string, hint: NonNullable<ColumnProfile["split
   return { op: "split", column, separator, mode, parts: hint.names.length, names: freeNames(hint.names, columns, column), remove: true };
 }
 
+/** A new mean or median fill of a whole-number column rounds. An old step keeps its result. */
+export function roundFill(strategy: FillStrategy, type: string | undefined): { round?: true } {
+  return (strategy === "mean" || strategy === "median") && isWholeType(type ?? "") ? { round: true } : {};
+}
+
 /** The share of blanks from which a column has too little data to fill. */
 const MOST_BLANKS = 0.6;
 
 /** The steps for the blanks of a column, the best for its data first. */
 function blankSteps(column: ColumnProfile | undefined, name: string, blanks: number, rows: number): Step[] {
-  const fill = (strategy: FillStrategy, value: string | null = null): Step => ({ op: "fill_null", column: name, strategy, value });
+  const fill = (strategy: FillStrategy, value: string | null = null): Step => ({ op: "fill_null", column: name, strategy, value, ...roundFill(strategy, column?.data_type) });
   const remove: Step = { op: "drop_nulls", columns: [name] };
   const drop: Step = { op: "drop", columns: [name] };
   if (blanks === rows) return [drop];
