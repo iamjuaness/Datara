@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Button, Select, TextField } from "../../components/ui";
 import type { Preparation } from "./api";
 import { CATALOG, defaultOf, NAMES, settingsOf, type AlgorithmName } from "./catalog";
-import { automaticOf, changesOf, chosenOf, GROUP, groupOf, misfitOf, RECOMMENDED, USUAL_SHARE, type Design, type Facts } from "./design";
+import { automaticOf, changesOf, chosenOf, GROUP, misfitOf, RECOMMENDED, USUAL_SHARE, type Design, type Facts } from "./design";
 import { hasTarget, type ModelTask } from "./goals";
 
 const BLANKS: Record<NonNullable<Preparation["blanks"]> | "", string> = {
