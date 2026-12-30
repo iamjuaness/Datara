@@ -1,30 +1,17 @@
 import { taskOf, type Roles } from "../analyze/roles";
 import type { ModelMetric, ModelSpec } from "./api";
+import { CATALOG } from "./catalog";
 
 export type ModelTask = ModelSpec["task"];
 
-export const ALGORITHMS: Record<ModelSpec["algorithm"], string> = {
-  auto: "The best one (recommended)",
-  linear: "Linear",
-  naive_bayes: "Naive Bayes",
-  neighbors: "Nearest neighbors",
-  random_forest: "Random forest",
-  extra_trees: "Extra trees",
-  gradient_boosting: "Gradient boosting",
-  svm: "Support vector machine",
-  lightgbm: "LightGBM",
-  xgboost: "XGBoost",
-  catboost: "CatBoost",
-  blend: "Blend of the best ones",
+/** The names of the algorithms. */
+export const ALGORITHMS = { auto: "Automatic", ...Object.fromEntries(Object.entries(CATALOG).map(([name, a]) => [name, a.name])) } as Record<ModelSpec["algorithm"], string>;
+
+/** The name of a model in the comparison. The segments have their number as the name. */
+export const candidateName = (name: string) => {
+  const [algorithm, tuned] = name.split(":");
+  return name === "baseline" ? "Simple rule" : `${ALGORITHMS[algorithm as ModelSpec["algorithm"]] ?? name}${tuned ? ", with a search" : ""}`;
 };
-
-/** The algorithms that a task cannot use. Keep in sync with `NOT_FOR` in runtimes/python/worker/models.py. */
-const NOT_FOR: Partial<Record<ModelTask, ModelSpec["algorithm"][]>> = { regression: ["naive_bayes"], survival: ["naive_bayes", "neighbors", "svm"] };
-
-export const algorithmsOf = (task: ModelTask) => Object.fromEntries(Object.entries(ALGORITHMS).filter(([name]) => !NOT_FOR[task]?.some((n) => n === name))) as typeof ALGORITHMS;
-
-/** The algorithms of a package that the user installs in the notebook. */
-export const PACKAGES: ModelSpec["algorithm"][] = ["lightgbm", "xgboost", "catboost"];
 
 const METRICS: Partial<Record<ModelTask, Partial<Record<ModelMetric, string>>>> = {
   regression: { r2: "R²", mae: "Mean absolute error", rmse: "RMSE", rmsle: "RMSLE, for amounts that grow by a percent" },

@@ -1,0 +1,289 @@
+{
+  "linear": {
+    "name": "Linear",
+    "tasks": ["regression", "classification", "survival"],
+    "automatic": true,
+    "good": "Simple relations. It is fast and easy to explain.",
+    "limits": "It does not see curves, or two columns that work together.",
+    "settings": [
+      { "name": "alpha", "label": "Penalty", "kind": "decimal", "low": 0.0001, "high": 1000, "default": { "regression": "1", "classification": "1", "survival": "0.01" }, "text": "A higher value makes a simpler model. Use it when you have many columns." }
+    ]
+  },
+  "lasso": {
+    "name": "Lasso",
+    "tasks": ["regression", "classification"],
+    "good": "Many columns when only some of them help. It leaves out the others.",
+    "limits": "Of two similar columns, it keeps only one, almost by chance.",
+    "settings": [
+      { "name": "alpha", "label": "Penalty", "kind": "decimal", "low": 0.0001, "high": 1000, "default": { "regression": "0.01", "classification": "1" }, "text": "A higher value leaves out more columns." }
+    ]
+  },
+  "elastic_net": {
+    "name": "Elastic Net",
+    "tasks": ["regression", "classification"],
+    "good": "Many columns that change together. It is between the linear model and the Lasso.",
+    "limits": "It does not see curves, or two columns that work together.",
+    "settings": [
+      { "name": "alpha", "label": "Penalty", "kind": "decimal", "low": 0.0001, "high": 1000, "default": { "regression": "0.01", "classification": "1" }, "text": "A higher value makes a simpler model." },
+      { "name": "l1_ratio", "label": "Part of Lasso", "kind": "decimal", "low": 0, "high": 1, "default": "0.5", "text": "With 1, it is a Lasso. With 0, it keeps all the columns." }
+    ]
+  },
+  "naive_bayes": {
+    "name": "Naive Bayes",
+    "tasks": ["classification"],
+    "automatic": true,
+    "good": "Few rows. It is very fast.",
+    "limits": "It reads each column alone, so its chances are often too high or too low.",
+    "settings": [
+      { "name": "var_smoothing", "label": "Smoothing", "kind": "decimal", "low": 0.0000000001, "high": 1, "default": "0.000000001", "text": "A higher value makes the model less sure." }
+    ]
+  },
+  "linear_discriminant": {
+    "name": "Linear discriminant",
+    "tasks": ["classification"],
+    "good": "Classes that a line can separate. It is stable with some hundreds of rows.",
+    "limits": "It does not see curves, and it gives no more weight to a rare class.",
+    "settings": [
+      { "name": "shrinkage", "label": "Shrinkage", "kind": "decimal", "low": 0, "high": 1, "default": null, "text": "A higher value is more stable with few rows. Blank lets the data decide." }
+    ]
+  },
+  "decision_tree": {
+    "name": "Decision tree",
+    "tasks": ["regression", "classification", "survival"],
+    "reads_blanks": true,
+    "good": "Rules that a person can read.",
+    "limits": "Its score is usually lower, and a few other rows can change the complete tree.",
+    "settings": [
+      { "name": "max_depth", "label": "Levels of the tree", "kind": "integer", "low": 1, "high": 100, "default": "5", "text": "More levels see more details, but they can learn the rows by heart." },
+      { "name": "min_samples_leaf", "label": "Smallest leaf", "kind": "integer", "low": 1, "high": 1000, "default": { "regression": "10", "classification": "10", "survival": "20" }, "text": "The smallest number of rows of a rule. A higher value gives a simpler tree." }
+    ]
+  },
+  "neighbors": {
+    "name": "Nearest neighbors",
+    "tasks": ["regression", "classification"],
+    "automatic": true,
+    "good": "Rows that are similar have similar answers.",
+    "limits": "It does not work well with many columns, and it is slow to predict many rows.",
+    "settings": [
+      { "name": "n_neighbors", "label": "Neighbors", "kind": "integer", "low": 1, "high": 200, "default": "15", "text": "The number of similar rows that decide. A higher value gives a smoother answer." },
+      { "name": "weights", "label": "Weight of a neighbor", "kind": "choice", "options": { "distance": "Near rows count more", "uniform": "All count the same" }, "default": "distance", "text": "How much each similar row counts." }
+    ]
+  },
+  "ada_boost": {
+    "name": "AdaBoost",
+    "tasks": ["regression", "classification"],
+    "good": "Clean data. Each small tree corrects the errors of the last one.",
+    "limits": "Wrong values and unusual rows change it much.",
+    "settings": [
+      { "name": "n_estimators", "label": "Trees", "kind": "integer", "low": 10, "high": 1000, "default": "100", "text": "More trees need more time." },
+      { "name": "learning_rate", "label": "Learning rate", "kind": "decimal", "low": 0.01, "high": 2, "default": "0.5", "text": "The size of each correction. A lower value needs more trees." },
+      { "name": "max_depth", "label": "Levels of each tree", "kind": "integer", "low": 1, "high": 6, "default": { "regression": "3", "classification": "1" }, "text": "With 1, each tree reads only one column." }
+    ]
+  },
+  "gradient_boosting": {
+    "name": "Gradient boosting",
+    "tasks": ["regression", "classification", "survival"],
+    "reads_blanks": true,
+    "automatic": true,
+    "good": "Most tables. It sees curves and columns that work together, and it reads blanks.",
+    "limits": "It is not easy to explain, and it can learn a small table by heart.",
+    "settings": [
+      { "name": "learning_rate", "label": "Learning rate", "kind": "decimal", "low": 0.01, "high": 1, "default": { "regression": "0.1", "classification": "0.1", "survival": "0.05" }, "text": "The size of each correction. A lower value needs more trees." },
+      { "name": "max_iter", "label": "Trees", "kind": "integer", "low": 10, "high": 2000, "default": "100", "text": "More trees learn more details and need more time." },
+      { "name": "max_leaf_nodes", "label": "Leaves of each tree", "kind": "integer", "low": 2, "high": 255, "default": { "regression": "31", "classification": "31", "survival": "8" }, "text": "Fewer leaves give a simpler model." },
+      { "name": "min_samples_leaf", "label": "Smallest leaf", "kind": "integer", "low": 1, "high": 1000, "default": "20", "text": "The smallest number of rows of a rule. Use a higher value if the model learns the rows by heart." },
+      { "name": "loss", "label": "Kind of number", "kind": "choice", "tasks": ["regression"], "options": { "squared_error": "Any number (mean)", "absolute_error": "With extreme values (median)", "poisson": "A count, from 0", "gamma": "An amount larger than 0" }, "default": "squared_error", "text": "What the model tries to predict. A count is, for example, the visits of a client." },
+      { "name": "l2_regularization", "label": "Penalty", "kind": "decimal", "low": 0, "high": 1000, "default": "0", "search_only": true, "text": "A higher value makes a simpler model." }
+    ]
+  },
+  "random_forest": {
+    "name": "Random forest",
+    "tasks": ["regression", "classification", "survival"],
+    "reads_blanks": true,
+    "automatic": true,
+    "good": "Most tables. It works well with its usual settings, also with unusual rows.",
+    "limits": "It cannot predict a number out of the range of the training.",
+    "settings": [
+      { "name": "n_estimators", "label": "Trees", "kind": "integer", "low": 10, "high": 1000, "default": "100", "text": "More trees give a more stable answer and need more time." },
+      { "name": "max_depth", "label": "Levels of each tree", "kind": "integer", "low": 1, "high": 100, "default": null, "text": "Blank means no limit. A low value gives a simpler model." },
+      { "name": "min_samples_leaf", "label": "Smallest leaf", "kind": "integer", "low": 1, "high": 1000, "default": { "regression": "2", "classification": "2", "survival": "20" }, "text": "The smallest number of rows of a rule. With more than 20,000 rows, the usual value is 5." },
+      { "name": "max_features", "label": "Part of the columns", "kind": "decimal", "low": 0.05, "high": 1, "default": { "regression": "1", "classification": null, "survival": "0.3" }, "text": "The part of the columns that each rule can use. A low value makes the trees more different." }
+    ]
+  },
+  "extra_trees": {
+    "name": "Extra trees",
+    "tasks": ["regression", "classification", "survival"],
+    "reads_blanks": true,
+    "automatic": true,
+    "good": "Data with noise. Its rules are more random than the ones of a random forest.",
+    "limits": "It cannot predict a number out of the range of the training.",
+    "settings": [
+      { "name": "n_estimators", "label": "Trees", "kind": "integer", "low": 10, "high": 1000, "default": "100", "text": "More trees give a more stable answer and need more time." },
+      { "name": "max_depth", "label": "Levels of each tree", "kind": "integer", "low": 1, "high": 100, "default": null, "text": "Blank means no limit. A low value gives a simpler model." },
+      { "name": "min_samples_leaf", "label": "Smallest leaf", "kind": "integer", "low": 1, "high": 1000, "default": { "regression": "2", "classification": "2", "survival": "20" }, "text": "The smallest number of rows of a rule. With more than 20,000 rows, the usual value is 5." },
+      { "name": "max_features", "label": "Part of the columns", "kind": "decimal", "low": 0.05, "high": 1, "default": { "regression": "1", "classification": null, "survival": "0.3" }, "text": "The part of the columns that each rule can use. A low value makes the trees more different." }
+    ]
+  },
+  "neural_network": {
+    "name": "Small neural network",
+    "tasks": ["regression", "classification"],
+    "max_rows": 20000,
+    "min_rows": 500,
+    "good": "Smooth curves with many rows.",
+    "limits": "It needs some thousands of rows, and it is not easy to explain.",
+    "settings": [
+      { "name": "hidden_layer_sizes", "label": "Neurons", "kind": "integer", "low": 2, "high": 500, "default": "50", "text": "The size of its one layer. More neurons see more details." },
+      { "name": "alpha", "label": "Penalty", "kind": "decimal", "low": 0.00001, "high": 100, "default": "0.0001", "text": "A higher value makes a simpler model." },
+      { "name": "learning_rate_init", "label": "Learning rate", "kind": "decimal", "low": 0.0001, "high": 0.1, "default": "0.001", "text": "The size of each correction. A lower value needs more rounds." },
+      { "name": "max_iter", "label": "Rounds", "kind": "integer", "low": 10, "high": 2000, "default": "300", "text": "The most times that it reads all the rows. It stops before if it does not improve." }
+    ]
+  },
+  "svm": {
+    "name": "Support vector machine",
+    "tasks": ["regression", "classification"],
+    "automatic": true,
+    "automatic_rows": 3000,
+    "max_rows": 10000,
+    "good": "Small tables with curves.",
+    "limits": "It is slow with many rows, and it is not easy to explain.",
+    "settings": [
+      { "name": "C", "label": "Cost of an error", "kind": "decimal", "low": 0.01, "high": 1000, "default": "1", "text": "A higher value follows the training rows more." },
+      { "name": "gamma", "label": "Reach of a row", "kind": "decimal", "low": 0.0001, "high": 10, "default": null, "text": "A higher value lets each row change only its near rows. Blank lets the data decide." }
+    ]
+  },
+  "lightgbm": {
+    "name": "LightGBM",
+    "tasks": ["regression", "classification", "survival"],
+    "reads_blanks": true,
+    "automatic": true,
+    "package": true,
+    "good": "Large tables. It is a fast gradient boosting that many competitions use.",
+    "limits": "It needs its package, and it can learn a small table by heart.",
+    "settings": [
+      { "name": "learning_rate", "label": "Learning rate", "kind": "decimal", "low": 0.001, "high": 1, "default": "0.05", "text": "The size of each correction. A lower value needs more trees." },
+      { "name": "n_estimators", "label": "Trees", "kind": "integer", "low": 10, "high": 3000, "default": "200", "text": "More trees learn more details and need more time." },
+      { "name": "num_leaves", "label": "Leaves of each tree", "kind": "integer", "low": 2, "high": 255, "default": "15", "text": "Fewer leaves give a simpler model." },
+      { "name": "min_child_samples", "label": "Smallest leaf", "kind": "integer", "low": 1, "high": 1000, "default": "20", "text": "The smallest number of rows of a rule." },
+      { "name": "colsample_bytree", "label": "Part of the columns", "kind": "decimal", "low": 0.05, "high": 1, "default": "1", "search_only": true, "text": "The part of the columns that each tree can use." },
+      { "name": "reg_lambda", "label": "Penalty", "kind": "decimal", "low": 0, "high": 1000, "default": "0", "search_only": true, "text": "A higher value makes a simpler model." }
+    ]
+  },
+  "xgboost": {
+    "name": "XGBoost",
+    "tasks": ["regression", "classification", "survival"],
+    "reads_blanks": true,
+    "automatic": true,
+    "package": true,
+    "good": "Most tables. It is a gradient boosting that many competitions use.",
+    "limits": "It needs its package, and it can learn a small table by heart.",
+    "settings": [
+      { "name": "learning_rate", "label": "Learning rate", "kind": "decimal", "low": 0.001, "high": 1, "default": "0.05", "text": "The size of each correction. A lower value needs more trees." },
+      { "name": "n_estimators", "label": "Trees", "kind": "integer", "low": 10, "high": 3000, "default": "200", "text": "More trees learn more details and need more time." },
+      { "name": "max_depth", "label": "Levels of each tree", "kind": "integer", "low": 1, "high": 20, "default": "4", "text": "Fewer levels give a simpler model." },
+      { "name": "min_child_weight", "label": "Smallest leaf", "kind": "decimal", "low": 0, "high": 1000, "default": null, "search_only": true, "text": "A higher value gives a simpler model." },
+      { "name": "subsample", "label": "Part of the rows", "kind": "decimal", "low": 0.05, "high": 1, "default": "0.8", "search_only": true, "text": "The part of the rows that each tree reads." },
+      { "name": "colsample_bytree", "label": "Part of the columns", "kind": "decimal", "low": 0.05, "high": 1, "default": "0.8", "search_only": true, "text": "The part of the columns that each tree can use." },
+      { "name": "reg_lambda", "label": "Penalty", "kind": "decimal", "low": 0, "high": 1000, "default": null, "search_only": true, "text": "A higher value makes a simpler model." }
+    ]
+  },
+  "catboost": {
+    "name": "CatBoost",
+    "tasks": ["regression", "classification", "survival"],
+    "reads_blanks": true,
+    "automatic": true,
+    "package": true,
+    "good": "Tables of different sizes. It works well with its usual settings.",
+    "limits": "It needs its package, and its training is slower.",
+    "settings": [
+      { "name": "learning_rate", "label": "Learning rate", "kind": "decimal", "low": 0.001, "high": 1, "default": "0.05", "text": "The size of each correction. A lower value needs more trees." },
+      { "name": "iterations", "label": "Trees", "kind": "integer", "low": 10, "high": 3000, "default": "300", "text": "More trees learn more details and need more time." },
+      { "name": "depth", "label": "Levels of each tree", "kind": "integer", "low": 1, "high": 10, "default": "6", "text": "Fewer levels give a simpler model." },
+      { "name": "l2_leaf_reg", "label": "Penalty", "kind": "decimal", "low": 0, "high": 1000, "default": null, "text": "A higher value makes a simpler model." }
+    ]
+  },
+  "blend": {
+    "name": "Blend of the best ones",
+    "tasks": ["regression", "classification", "survival"],
+    "automatic": true,
+    "joins": true,
+    "good": "A more stable answer. It is the mean of the three best models.",
+    "limits": "It needs two or more models, and it is not easy to explain.",
+    "settings": []
+  },
+  "stack": {
+    "name": "Stack of the models",
+    "tasks": ["regression", "classification"],
+    "joins": true,
+    "good": "Models that make different errors. A small linear model learns how much to trust each one.",
+    "limits": "It needs much more time and two or more models. It does not work with complete groups in the test.",
+    "settings": []
+  },
+  "kmeans": {
+    "name": "K-means",
+    "tasks": ["segments"],
+    "automatic": true,
+    "good": "Round segments of a similar size. It is fast.",
+    "limits": "It puts each row in a segment, also the unusual ones.",
+    "settings": []
+  },
+  "gaussian_mixture": {
+    "name": "Gaussian mixture",
+    "tasks": ["segments"],
+    "good": "Long segments, and segments of different sizes.",
+    "limits": "It needs more rows than K-means, and it puts each row in a segment.",
+    "settings": [
+      { "name": "covariance_type", "label": "Form of a segment", "kind": "choice", "options": { "full": "Each one has its own form", "tied": "All have the same form", "diag": "Long only along the columns", "spherical": "Round" }, "default": "full", "text": "A simpler form needs fewer rows." }
+    ]
+  },
+  "hierarchical": {
+    "name": "Hierarchical",
+    "tasks": ["segments"],
+    "max_rows": 5000,
+    "good": "Small segments that join in larger ones.",
+    "limits": "It is slow with many rows, and it puts each row in a segment.",
+    "settings": [
+      { "name": "linkage", "label": "Distance of two segments", "kind": "choice", "options": { "ward": "Compact segments", "complete": "The farthest rows", "average": "The mean of the rows" }, "default": "ward", "text": "How the method decides which segments to join." }
+    ]
+  },
+  "hdbscan": {
+    "name": "HDBSCAN",
+    "tasks": ["segments"],
+    "max_rows": 5000,
+    "good": "Segments of any form. It leaves out the rows that are far from all of them.",
+    "limits": "You cannot select the number of segments, and it can leave out many rows.",
+    "settings": [
+      { "name": "min_cluster_size", "label": "Smallest segment", "kind": "integer", "low": 2, "high": 5000, "default": null, "text": "The smallest number of rows of a segment. Blank tries some sizes." },
+      { "name": "min_samples", "label": "Rows near a row", "kind": "integer", "low": 1, "high": 500, "default": null, "text": "A higher value leaves out more rows. Blank uses the smallest segment." }
+    ]
+  },
+  "isolation_forest": {
+    "name": "Isolation forest",
+    "tasks": ["anomalies"],
+    "automatic": true,
+    "good": "Most tables, also with many rows and columns.",
+    "limits": "It can miss a row that is unusual only for its own group.",
+    "settings": [
+      { "name": "n_estimators", "label": "Trees", "kind": "integer", "low": 10, "high": 1000, "default": "100", "text": "More trees give a more stable score and need more time." }
+    ]
+  },
+  "outlier_factor": {
+    "name": "Local outlier factor",
+    "tasks": ["anomalies"],
+    "max_rows": 20000,
+    "good": "Rows that are unusual for the rows near them.",
+    "limits": "It does not work well with many columns, or with groups of equal rows.",
+    "settings": [
+      { "name": "n_neighbors", "label": "Neighbors", "kind": "integer", "low": 2, "high": 500, "default": "20", "text": "The number of near rows to compare with. Use more than the size of a small group." }
+    ]
+  },
+  "one_class_svm": {
+    "name": "One-class SVM",
+    "tasks": ["anomalies"],
+    "max_rows": 10000,
+    "good": "Small tables where the usual rows have a clear form.",
+    "limits": "It is slow with many rows, and its settings change the result much.",
+    "settings": [
+      { "name": "gamma", "label": "Reach of a row", "kind": "decimal", "low": 0.0001, "high": 10, "default": null, "text": "A higher value follows the rows more. Blank lets the data decide." }
+    ]
+  }
+}

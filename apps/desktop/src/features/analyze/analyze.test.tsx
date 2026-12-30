@@ -183,8 +183,11 @@ describe("the Analyze view", () => {
     const form = within(await screen.findByRole("form", { name: "Train a model" }));
     const select = (label: string, value: string) => fireEvent.change(form.getByLabelText(label), { target: { value } });
     select("Score to improve", "rmsle");
-    select("Algorithm", "xgboost");
+    // The selection starts with the models of the automatic comparison.
+    fireEvent.click(form.getByLabelText("Only the models that I select"));
+    fireEvent.click(form.getByLabelText("XGBoost"));
     expect(form.getByText(/install xgboost/)).toBeInTheDocument();
+    for (const box of form.getAllByRole("checkbox", { checked: true, name: /^(?!XGBoost|producto|Tell)/ })) fireEvent.click(box);
     fireEvent.click(form.getByRole("button", { name: "Train the model" }));
     await waitFor(() =>
       expect(calls.find((c) => c.cmd === "model_train")?.args.spec).toEqual({ task: "regression", algorithm: "xgboost", target: "precio", features: ["producto"], metric: "rmsle" }),

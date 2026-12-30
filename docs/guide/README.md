@@ -499,21 +499,53 @@ You do not need to know the models. Datara reads the table and gives you a list 
 
 Datara tests a model with rows that the model did not see. It uses the simplest model with a score near the best one.
 
-- **Details of the model** shows the comparison, the columns that help and the wrong predictions.
+- **What you can say, and what not** tells which model won, and if the difference is more than chance.
+- **Details of the model** shows the comparison, the columns that help, the wrong predictions and the charts.
 - **Try it with your values** gives the prediction for one row that you write.
 - **Add predictions to the table** makes a new version with the prediction of each row. You can use it in a chart.
-- **Options** changes the columns, the algorithm and the test rows. For data with dates, use the newest rows for the test.
-- **Options > Search for better settings** tries many settings of the three best algorithms. It uses them only if they are clearly better.
-- **Options > Score to improve** changes the rule that selects the model, for example to the AUC or to the RMSLE.
+- **Options** changes the task, the columns and the score that selects the model, for example the AUC or the RMSLE.
+- **Change how Datara does it** changes the models, their settings, the test and the preparation.
 
 **Caution:** a model finds relations, not causes. Do not use a weak model to decide.
+
+#### Select the models and their settings
+
+Datara starts with a recommendation, so you can train immediately. To change it, open **Change how Datara does it**. Each part tells the reason of the recommendation. After a change, the part shows **Changed by you**. To go back, select **Use the recommendation**.
+
+| Part | What you can change |
+| --- | --- |
+| **1. Models** | The models to compare. Each model tells what it is good for, its limit, and if it does not fit your table. |
+| **2. Settings** | The most important values of each selected model. **Search for better settings** tries many values and starts from yours. |
+| **3. Test** | The test rows: at random, the newest ones or complete groups. Also their size and the parts of the validation. |
+| **4. Preparation** | How the model fills the blanks, changes the size of the numbers and reads the texts |
+
+- For data with dates, use the newest rows for the test.
+- The preparation learns only from the training rows, so the test is honest.
+- The support vector machine learns from 10,000 rows or less, and the small neural network from 20,000. The notes of the model tell you.
+- **Blend of the best ones** is the mean of the three best models. **Stack of the models** learns how much to trust each model. It needs more time.
+- To use another model of the comparison, select its button **Use this model**. Datara trains it with the same data, test rows and settings.
+
+For segments, select the method and the number of segments. **HDBSCAN** finds the number, and it leaves the rows that are far from all the segments as `No segment`.
+For unusual rows, select the method and the percent of rows. The method always finds that percent, also when all the rows are correct.
+
+#### Read the charts of a model
+
+| Chart | What it tells |
+| --- | --- |
+| Real values and predictions | How much the predictions differ from the real values |
+| Error of each prediction | If the error is larger for the low or for the high predictions |
+| The chances and the real shares | If you can read a chance of 70% as 70 of 100 rows |
+| More rows, better score? | If more rows can make the model better |
+| The effect of a column | How the prediction changes with this column, while the other ones stay equal |
+
+The text above each chart is its conclusion.
 
 #### Use the rule of a competition
 
 A competition tells which score it uses. Select the same score, so Datara selects the model that the competition prefers.
 
-1. Open **Options**.
-2. Select the score in **Score to improve**.
+1. Open **Options**, and select the score in **Score to improve**.
+2. Open **Change how Datara does it**.
 3. If some rows are of the same person, select that column in **Rows for the test**, below **Complete groups**.
 4. Select **Search for better settings** if you have time.
 5. Select **Find the best model**.
@@ -522,7 +554,7 @@ With complete groups, the rows of one person are never in the training and in th
 The column **On its own rows** of the comparison shows the score on the rows that the model knows. A large difference shows a model that learned its rows by heart.
 
 - **XGBoost, LightGBM and CatBoost** are optional. To add them, open a notebook, select **Packages** and install `xgboost`, `lightgbm` or `catboost`. Then the comparison uses them.
-- **Blend of the best ones** is the mean of the three best algorithms. Datara uses it only if it is clearly better.
+- The automatic comparison uses the blend only if it is clearly better.
 - **Add predictions out of fold** predicts each row with a model that did not learn from it. Use these columns to measure a model or to join it with another one.
 
 #### Predict the risk of an event

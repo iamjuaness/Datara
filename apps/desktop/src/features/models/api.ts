@@ -3,12 +3,12 @@ import { z } from "zod";
 import { invokeCommand } from "../../lib/ipc";
 import { stepSchema, type Step } from "../datasets/api";
 import { jobSchema, jobsKey } from "../jobs/api";
+import { CATALOG, type AlgorithmName } from "./catalog";
 
 // Keep in sync with crates/domain/src/model.rs.
-const algorithmSchema = z.enum([
-  ...(["auto", "linear", "naive_bayes", "neighbors", "random_forest", "extra_trees", "gradient_boosting", "svm"] as const),
-  ...(["lightgbm", "xgboost", "catboost", "blend"] as const),
-]);
+const algorithmSchema = z.enum(["auto", ...(Object.keys(CATALOG) as AlgorithmName[])]);
+/** The settings by hand: the values of each algorithm as texts. */
+const settingsSchema = z.record(z.string(), z.record(z.string(), z.string()));
 const metricSchema = z.enum(["r2", "mae", "rmse", "rmsle", "accuracy", "balanced_accuracy", "f1_macro", "roc_auc", "log_loss"]);
 
 const specSchema = z.object({
@@ -27,9 +27,30 @@ const specSchema = z.object({
   metric: metricSchema.optional(),
   /** Searches better settings of the algorithms. */
   tune: z.boolean().optional(),
+  /** The algorithms to compare. Without them, Datara compares the usual ones. */
+  algorithms: z.array(algorithmSchema).optional(),
+  settings: settingsSchema.optional(),
+  /** The parts of the cross-validation. */
+  folds: z.number().optional(),
+  /** The percent of the rows for the test. */
+  test_share: z.number().optional(),
+  /** Without a value, each algorithm uses its recommendation. */
+  preparation: z
+    .object({
+      blanks: z.enum(["median", "mean", "neighbors", "iterative", "keep"]).optional(),
+      blank_marks: z.boolean().optional(),
+      scale: z.enum(["standard", "robust", "none"]).optional(),
+      categories: z.enum(["one_hot", "ordinal"]).optional(),
+      levels: z.number().optional(),
+    })
+    .optional(),
+  /** The number of segments. */
+  clusters: z.number().optional(),
+  unusual_percent: z.string().optional(),
 });
 
 export type ModelSpec = z.infer<typeof specSchema>;
+export type Preparation = NonNullable<ModelSpec["preparation"]>;
 export type ModelMetric = z.infer<typeof metricSchema>;
 
 const tableSchema = z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.string())) });
@@ -44,6 +65,33 @@ const curveSchema = z.object({
 });
 
 export type Curve = z.infer<typeof curveSchema>;
+
+const chartSchema = z.object({
+  kind: z.enum(["predicted", "residuals", "calibration", "learning", "effect"]),
+  title: z.string(),
+  /** The names of the axes. */
+  x: z.string(),
+  y: z.string(),
+  /** The texts of the x axis, for a column with categories. The x of a point is then a position. */
+  labels: z.array(z.string()),
+  series: z.array(z.object({ name: z.string(), points: z.array(z.tuple([z.number(), z.number()])) })),
+  conclusion: z.string(),
+});
+
+export type ModelChart = z.infer<typeof chartSchema>;
+
+const candidateSchema = z.object({
+  algorithm: z.string(),
+  score: z.number(),
+  spread: z.number().nullable(),
+  train: z.number().nullish(),
+  seconds: z.number().nullable(),
+  chosen: z.boolean(),
+  /** The algorithms of the candidate with their settings. A model before stage 31 has none. */
+  settings: settingsSchema.optional(),
+});
+
+export type Candidate = z.infer<typeof candidateSchema>;
 
 const checkSchema = z.object({
   created_at: z.string(),
@@ -64,7 +112,7 @@ const reportSchema = z.object({
   algorithm: algorithmSchema.nullable(),
   level: z.enum(["good", "fair", "weak"]).nullable(),
   score_name: z.string(),
-  candidates: z.array(z.object({ algorithm: z.string(), score: z.number(), spread: z.number().nullable(), train: z.number().nullish(), seconds: z.number().nullable(), chosen: z.boolean() })),
+  candidates: z.array(candidateSchema),
   notes: z.array(z.string()),
   confusion: z.object({ labels: z.array(z.string()), counts: z.array(z.array(z.number())) }).nullable(),
   positive: z.string().nullable(),
@@ -76,6 +124,10 @@ const reportSchema = z.object({
   test_rows: z.string().nullish(),
   curve: curveSchema.nullish(),
   settings: z.array(z.tuple([z.string(), z.string()])).optional(),
+  /** The errors and the effect of the most important columns. */
+  charts: z.array(chartSchema).optional(),
+  /** What the analyst can say about the model, and what not. */
+  findings: z.array(z.string()).optional(),
   /** The checks with later data, newest first. */
   checks: z.array(checkSchema).optional(),
 });

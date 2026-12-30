@@ -652,6 +652,8 @@ Objetivo: que Datara recomiende, explique y acepte el cambio del analista en la 
 
 ## 21. Etapa 31 — Laboratorio de modelos
 
+Estado: terminada (2026-12-30). Pruebas en `docs/development/stage-31-acceptance.md`.
+
 Objetivo: que el analista elija qué modelos comparar y con qué ajustes.
 
 **Alcance**
