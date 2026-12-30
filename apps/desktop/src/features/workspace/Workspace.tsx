@@ -37,8 +37,8 @@ import { newId, reportSchema, type ReportDoc } from "../report/doc";
 import { initialReport } from "../report/migrate";
 import { ReportView } from "../report/ReportView";
 import { SqlView } from "../sql/SqlView";
-import { commandsOf } from "./commands";
-import { WorkspaceContext, type Notice, type Workspace as WorkspaceState } from "./context";
+import { commandsOf, type CommandActions } from "./commands";
+import { useWorkspace, WorkspaceContext, type Notice, type Workspace as WorkspaceState } from "./context";
 import { EnterDataDialog } from "./EnterDataDialog";
 import { useFiles } from "./getData";
 import { keysOf, useShortcuts } from "./shortcuts";
@@ -298,7 +298,6 @@ function Loaded({
   const history = { report, model, notebook, data: historyOf(tableId) }[view.id as string] ?? null;
   const documents = [report, model, notebook, lab];
   const saved = documents.every((d) => d.saved);
-  const theme = useTheme();
   const save = useSaveProject();
   const saveProject = () =>
     save.mutate(project, {
@@ -371,12 +370,7 @@ function Loaded({
             )}
           </main>
         </div>
-        <CommandDialog
-          open={dialog === "search"}
-          onClose={() => setDialog(null)}
-          title="Search views, tables and actions"
-          commands={commandsOf(workspace, { go, history, theme, save: saveProject, open: setDialog })}
-        />
+        <ProjectSearch open={dialog === "search"} onClose={() => setDialog(null)} actions={{ go, history, save: saveProject, open: setDialog }} />
         {dialog === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
         {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} />}
         {notice && (
@@ -433,6 +427,12 @@ function without<T>(all: Record<string, T>, key: string): Record<string, T> {
   const rest = { ...all };
   delete rest[key];
   return rest;
+}
+
+/** The search of the views, the tables and the actions. */
+function ProjectSearch({ open, onClose, actions }: { open: boolean; onClose: () => void; actions: Omit<CommandActions, "theme"> }) {
+  const commands = commandsOf(useWorkspace(), { ...actions, theme: useTheme() });
+  return <CommandDialog open={open} onClose={onClose} title="Search views, tables and actions" commands={commands} />;
 }
 
 /** The steps that a job applies now, with the draft and the saved steps of the table when it started. */

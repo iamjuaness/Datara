@@ -6,7 +6,7 @@ import type { Workspace } from "./context";
 import { keysOf } from "./shortcuts";
 import { VIEWS } from "./views";
 
-type Actions = {
+export type CommandActions = {
   go: (to: string, table?: string) => void;
   history: Pick<Workspace["report"], "undo" | "redo" | "canUndo" | "canRedo"> | null;
   theme: Theme;
@@ -15,7 +15,7 @@ type Actions = {
 };
 
 /** What the search of a project finds. */
-export function commandsOf({ datasets, report, notebook, ...workspace }: Workspace, { go, history, theme, save, open }: Actions): Command[] {
+export function commandsOf({ datasets, report, notebook, ...workspace }: Workspace, { go, history, theme, save, open }: CommandActions): Command[] {
   const action = (id: string, label: string, icon: Command["icon"], run: () => void, more: Partial<Command> = {}): Command => ({ id, label, icon, run, group: "Actions", ...more });
   return [
     ...VIEWS.map((v): Command => ({ id: `view-${v.id}`, label: v.label, group: "Views", icon: v.icon, words: v.words, keys: keysOf(`view:${v.id}`), run: () => go(v.id) })),
