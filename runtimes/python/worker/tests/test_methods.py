@@ -181,8 +181,8 @@ def test_the_weights_remove_the_difference_of_the_groups(tmp_path, random):
     assert effect["low"] < 1 < effect["high"]
     weights = ask(tmp_path, frame, **question, method="weights")
     direct = library.ipw()
-    assert weights["numbers"]["Estimated effect"] == pytest.approx(direct.effect, rel=0.02)
-    assert (weights["study"]["effect"]["high"] - weights["study"]["effect"]["low"]) / 3.92 == pytest.approx(direct.bse[0], rel=0.1)
+    assert weights["numbers"]["Estimated effect"] == pytest.approx(np.ravel(direct.effect)[0], rel=0.02)
+    assert (weights["study"]["effect"]["high"] - weights["study"]["effect"]["low"]) / 3.92 == pytest.approx(np.ravel(direct.sd)[0], rel=0.1)
     row = cells(result)["age"]
     assert row["Balanced"] == "Yes" and abs(float(row["Standard difference before"])) > 0.5
     assert "only if no hidden cause exists" in result["conclusion"]

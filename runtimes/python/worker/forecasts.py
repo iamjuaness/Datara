@@ -386,9 +386,10 @@ def fourier_columns(n: int, h: int, seasons):
         # With less than two seasons, the waves would repeat the noise.
         if season >= 2 and n >= 2 * season:
             for k in range(1, min(int(season // 2), 10) + 1):
-                columns.append(np.sin(2 * np.pi * k * t / season))
-                # The last sine of an even season is always 0.
                 columns.append(np.cos(2 * np.pi * k * t / season))
+                # The last sine of an even season is always 0. Its rounding errors would look like a trend after the scale.
+                if 2 * k != season:
+                    columns.append(np.sin(2 * np.pi * k * t / season))
     return np.column_stack(columns)
 
 

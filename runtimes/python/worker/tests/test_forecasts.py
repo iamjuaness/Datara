@@ -71,7 +71,8 @@ def test_the_leaderboard_has_the_errors_of_the_periods_that_the_model_did_not_se
 
 
 def test_the_analyst_selects_another_model_of_the_table(tmp_path, random):
-    frame = {"d": months(48), "v": seasonal(random)}
+    # Without the trend, the last season is much better than the last value.
+    frame = {"d": months(48), "v": seasonal(random) - np.arange(48)}
     result = ask(tmp_path, frame, test="forecast", date="d", value="v", horizon=3, models=["seasonal_naive"], choice="naive", level=80)
     models = board(result)
     assert models["naive"]["Choice"] == "selected" and models["seasonal_naive"]["Choice"] == "recommended"
@@ -141,7 +142,7 @@ def test_the_other_models_give_the_numbers_of_the_libraries(random):
 
     # The waves with the ridge regression, without the pipeline.
     x = forecasts.fourier_columns(48, 5, (12.0,))
-    scaled = (x - x[:48].mean(axis=0)) / np.where(x[:48].std(axis=0) > 1e-12, x[:48].std(axis=0), 1)
+    scaled = (x - x[:48].mean(axis=0)) / x[:48].std(axis=0)
     fits = [Ridge(alpha).fit(scaled[:48], y).predict(scaled[48:]) for alpha in np.logspace(-3, 4, 15)]
     assert min(np.abs(fit - forecasts.fourier(past(y))[0]).max() for fit in fits) < 1e-6
 
@@ -224,7 +225,8 @@ def test_the_period_and_the_errors_of_a_forecast(tmp_path):
 def test_decomposition_gives_the_parts_of_stl(tmp_path, random):
     from statsmodels.tsa.seasonal import STL
 
-    y = seasonal(random)
+    t = np.arange(48)
+    y = 100 + t + 20 * np.sin(2 * np.pi * t / 12) + random.normal(0, 0.3, 48)
     y[40] += 60
     result = ask(tmp_path, {"d": months(48), "v": y}, test="decomposition", date="d", value="v")
     parts = STL(y, period=12, robust=True).fit()
