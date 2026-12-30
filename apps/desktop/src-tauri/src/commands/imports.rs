@@ -1382,9 +1382,9 @@ mod tests {
         let project_id = create_project(&app);
         let file = app.data.path().join("months.csv");
         let lines: Vec<String> = (0..24)
-            .map(|i| format!("{}-{:02}-01,{}", 2024 + i / 12, i % 12 + 1, 10 + i))
+            .map(|i| format!("{}-{:02}-01;{}", 2024 + i / 12, i % 12 + 1, 10 + i))
             .collect();
-        fs::write(&file, format!("day,sales\n{}\n", lines.join("\n"))).unwrap();
+        fs::write(&file, format!("day;sales\n{}\n", lines.join("\n"))).unwrap();
         let dataset = import(&app, &project_id, &file, options());
 
         // The frontend makes the same steps from the same table: see `forecast.test.ts`.
