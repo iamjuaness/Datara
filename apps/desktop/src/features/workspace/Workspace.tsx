@@ -153,7 +153,7 @@ function Loaded({
   const [web, setWeb] = useState<WebFile | "ask" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const { change: changeLab } = lab;
-  const { drafts, setDraft, savedSteps, applied, historyOf } = useDrafts(lab.doc, changeLab);
+  const { drafts, setDraft, isStale, keep, savedSteps, applied, historyOf } = useDrafts(lab.doc, changeLab, (id) => datasets.find((d) => d.id === id)?.version_number);
   const [applying, setApplying] = useState<Record<string, Applying>>({});
   const [notice, setNotice] = useState<Notice | null>(null);
   const [aiWork, setAiWork] = useState(newWork);
@@ -220,13 +220,13 @@ function Loaded({
 
   // A finished job drops the draft that it saved. A failed job keeps the draft, so the user can correct it.
   useEffect(() => {
-    for (const [datasetId, { jobId, steps, started, saved }] of Object.entries(applying)) {
+    for (const [datasetId, { jobId, steps, started, saved, version }] of Object.entries(applying)) {
       const job = jobs?.find((j) => j.id === jobId);
       if (!job || job.status === "pending" || job.status === "running") continue;
       // The backend sends the state of a job as an event, so this is not a value of the render.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setApplying((all) => without(all, datasetId));
-      if (job.status === "completed") applied(datasetId, steps, started, saved);
+      if (job.status === "completed") applied(datasetId, steps, started, saved, version);
       else setNotice({ kind: "error", text: job.message ?? "The steps were not applied." });
       waiting.current.get(jobId)?.(job.status === "completed");
       waiting.current.delete(jobId);
@@ -267,12 +267,19 @@ function Loaded({
     selectTable: setSelected,
     drafts,
     setDraft,
+    isStaleDraft: isStale,
+    keepDraft: keep,
     applyDraft: async (datasetId, baseVersionId, steps = drafts[datasetId] ?? [], origin) => {
+      if (isStale(datasetId)) {
+        setNotice({ kind: "error", text: "The table changed after you made your steps. Open the Data view and decide about them." });
+        return false;
+      }
       try {
+        const version = datasets.find((d) => d.id === datasetId)?.version_number ?? 0;
         const [started, saved] = [drafts[datasetId] ?? null, savedSteps(datasetId, baseVersionId)];
         const job = await apply.mutateAsync({ datasetId, baseVersionId, steps });
         if (origin) remember(job.id, origin);
-        setApplying((all) => ({ ...all, [datasetId]: { jobId: job.id, steps, started, saved } }));
+        setApplying((all) => ({ ...all, [datasetId]: { jobId: job.id, steps, started, saved, version } }));
         return await new Promise<boolean>((resolve) => waiting.current.set(job.id, resolve));
       } catch (error) {
         setNotice({ kind: "error", text: (error as Error).message });
@@ -437,7 +444,7 @@ function ProjectSearch({ open, onClose, actions }: { open: boolean; onClose: () 
 }
 
 /** The steps that a job applies now, with the draft and the saved steps of the table when it started. */
-type Applying = { jobId: string; steps: Step[]; started: Step[] | null; saved: Step[] | null };
+type Applying = { jobId: string; steps: Step[]; started: Step[] | null; saved: Step[] | null; version: number };
 
 export type History = Pick<WorkspaceState["report"], "undo" | "redo" | "canUndo" | "canRedo">;
 

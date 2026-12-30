@@ -21,7 +21,7 @@ export type State = { tables: Table[]; recipes: Recipes; model: ModelDoc };
 /** `after` is the project with the plan. */
 export type CheckedPlan = { summary: string; tables: CheckedTable[]; measures: Checked<ModelMeasure>[]; pages: CheckedPage[]; after: State };
 /** One item of the plan of the model. */
-type Item = AiPlan["cleaning"][number] | AiPlan["measures"][number] | PlanChart;
+type Item = PlanStep | AiPlan["measures"][number] | PlanChart;
 
 /** The project that receives the plan. `recipes` has the steps that each table has now. */
 export type Project = State & { profiles: Record<string, Profile | null> };
@@ -260,7 +260,7 @@ export async function checkPlan(plan: AiPlan, project: Project, engine: Engine):
       checked[0]?.items.push({ ...failed(item, `There is no table ${item.table}.`), rows: null });
       continue;
     }
-    const step = toStep(item, table, project.profiles[table.id] ?? null);
+    const step = item.step ?? toStep(item, table, project.profiles[table.id] ?? null);
     if (typeof step === "string") {
       target.items.push({ ...failed(item, step), rows: null });
       continue;

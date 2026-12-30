@@ -1,6 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, ClipboardCheck, ChartColumn, WandSparkles, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import type { Profile, Step } from "../datasets/api";
+import { journalLines, suggestionKey, whyOf, type Suggestion } from "../suggestions/evidence";
+import { SuggestionCard } from "../suggestions/SuggestionCard";
+import { useDismiss } from "../suggestions/useDismiss";
 import { useNavigate } from "react-router";
 import { Button, Card } from "../../components/ui";
 import { withFindings } from "../guide/findings";
@@ -11,7 +15,8 @@ import { VisualBody } from "../report/VisualBody";
 import { useWorkspace, WorkspaceContext } from "../workspace/context";
 import { conclusionsOf, currentRecipes, doWork, engineOf, makePlan, resultsOf, stopWork, type AiResult, type Conclusion, type Made } from "./build";
 import { ErrorText, INFO, ModelError, ModelSelect, ProviderPicker, useAiChoice } from "./ModelPicker";
-import { arrange, chartsOf, checkPlan, errorsOf, without, type Checked, type CheckedPlan, type Project } from "./plan";
+import { arrange, chartsOf, checkPlan, errorsOf, without, type Checked, type CheckedPlan, type CheckedStep, type CheckedTable, type Project } from "./plan";
+import type { AiPlan, PlanStep } from "./api";
 import type { Evidence } from "./verify";
 
 /** Makes the complete analysis with a model: it proposes, Datara calculates and checks, the user approves (spec 11.21). */
@@ -24,6 +29,7 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
   const { phase, error, project, plan, result } = aiWork;
   const [write, setWrite] = useState(true);
   const goal = model.doc.question;
+  const { dismissed, dismiss } = useDismiss();
   const errors = plan ? errorsOf(plan.checked).length : 0;
   const ask = { provider: choice.provider, model: choice.model, goal };
   const waiting = datasets.some((d) => !profiles[d.id]?.profile && !profiles[d.id]?.error);
@@ -33,12 +39,28 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
     void doWork(setAiWork, "Datara reads the tables…", async (change) => {
       const recipes = await currentRecipes(client, tables, drafts);
       const before: Project = { tables, recipes, model: model.doc, profiles: Object.fromEntries(datasets.map((d) => [d.id, profiles[d.id]?.profile ?? null])) };
-      return { project: before, plan: await makePlan(client, ask, before, earlier, (phase) => change({ phase })), result: null };
+      const made = await makePlan(client, ask, before, earlier, (phase) => change({ phase }));
+      // A dismissed suggestion does not come back with the same data.
+      const gone = made.checked.tables.flatMap((t) => t.items.filter((i) => i.value && dismissed.includes(suggestionKey(t.id, i.value, before.profiles[t.id] ?? null))));
+      if (gone.length === 0) return { project: before, plan: made, result: null };
+      const next = gone.reduce((p, i) => without(p, i.source), made.plan);
+      return { project: before, plan: { plan: next, checked: await checkPlan(next, before, engineOf(client)) }, result: null };
     });
 
   const remove = (item: Checked<unknown>["source"]) => {
-    if (!plan || !project) return;
-    const next = without(plan.plan, item);
+    if (plan) recheck(without(plan.plan, item));
+  };
+
+  /** The analyst changed the step of a suggestion. The plan keeps the step of the model too. */
+  const replace = (item: CheckedStep, step: Step) => {
+    if (!plan) return;
+    const source = item.source as PlanStep;
+    const changed = { ...source, step, proposed: source.proposed ?? item.value ?? undefined };
+    recheck({ ...plan.plan, cleaning: plan.plan.cleaning.map((i) => (i === item.source ? changed : i)) });
+  };
+
+  const recheck = (next: AiPlan) => {
+    if (!project) return;
     void doWork(setAiWork, "Datara runs the plan on the data…", async () => ({ plan: { plan: next, checked: await checkPlan(next, project, engineOf(client)) } }));
   };
 
@@ -47,7 +69,10 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
     for (const table of checked.tables.filter((t) => t.items.some((i) => i.value))) {
       const { versionId, steps } = after.recipes[table.id];
       onPhase(`Datara corrects ${table.name}…`);
-      if (!(await applyDraft(table.id, versionId, steps))) throw new Error(`Datara could not correct ${table.name}. The report did not change.`);
+      const profile = profiles[table.id]?.profile ?? null;
+      const list = table.items.flatMap((i) => (i.value ? [suggestionOf(i)] : []));
+      const origin = { why: list.map((s) => whyOf(s, profile)).join("\n"), detail: list.flatMap((s) => journalLines(s, profile)).join("\n") };
+      if (!(await applyDraft(table.id, versionId, steps, origin))) throw new Error(`Datara could not correct ${table.name}. The report did not change.`);
     }
     const measures = checked.measures.flatMap((m) => m.value ?? []);
     const pages = checked.pages.flatMap((p) => {
@@ -139,7 +164,50 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
               </Button>
             </div>
           )}
-          <Review checked={plan.checked} rows={Object.fromEntries(datasets.map((d) => [d.id, d.row_count]))} busy={phase !== null} onRemove={remove} />
+          <Review
+            checked={plan.checked}
+            rows={Object.fromEntries(datasets.map((d) => [d.id, d.row_count]))}
+            busy={phase !== null}
+            onRemove={remove}
+            corrections={(table) => {
+              const profile: Profile | null = profiles[table.id]?.profile ?? null;
+              const { versionId, steps } = plan.checked.after.recipes[table.id] ?? { versionId: null, steps: [] };
+              const valid = table.items.filter((i) => i.value);
+              // The last steps of the recipe are the steps of the plan.
+              const start = steps.length - valid.length;
+              return table.items.map((item, i) => {
+                if (!item.value) {
+                  return (
+                    <li key={i} className="py-2">
+                      <Failure item={item} />
+                    </li>
+                  );
+                }
+                const suggestion = suggestionOf(item);
+                return (
+                  <li key={i} className="flex py-2">
+                    <SuggestionCard
+                      suggestion={suggestion}
+                      source={{ datasetId: table.id, versionId, steps: steps.slice(0, start + valid.indexOf(item)), name: table.name }}
+                      profile={profile}
+                      busy={phase !== null}
+                      heading={
+                        <p className="flex items-center gap-1 text-xs text-text-muted">
+                          <Check size={14} aria-label="Datara ran it" className="shrink-0 text-accent-text" />
+                          {item.rows?.toLocaleString("en")} rows after this step
+                        </p>
+                      }
+                      onChange={(step) => replace(item, step)}
+                      onDismiss={(reason) => {
+                        dismiss(table.id, suggestion, profile, reason);
+                        remove(item.source);
+                      }}
+                    />
+                  </li>
+                );
+              });
+            }}
+          />
           <Card title="4. Create the dashboard" description="Datara adds the corrections as steps of the tables, and the pages to the report. You can change or undo each one.">
             <label className="mb-4 flex items-start gap-2">
               <input type="checkbox" className="mt-1" checked={write} onChange={(e) => setWrite(e.target.checked)} />
@@ -167,8 +235,14 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
   );
 }
 
+/** A correction of the plan as a suggestion of the AI. */
+function suggestionOf(item: CheckedStep): Suggestion {
+  const step = item.value as Step;
+  return { by: "ai", proposed: (item.source as PlanStep).proposed ?? step, reason: item.reason, step };
+}
+
 /** The plan with the result of the check of each item. */
-function Review({ checked, rows, busy, onRemove }: { checked: CheckedPlan; rows: Record<string, number | null>; busy: boolean; onRemove: (item: Checked<unknown>["source"]) => void }) {
+function Review({ checked, rows, busy, onRemove, corrections }: { checked: CheckedPlan; rows: Record<string, number | null>; busy: boolean; onRemove: (item: Checked<unknown>["source"]) => void; corrections: (table: CheckedTable) => ReactNode }) {
   const changed = checked.tables.filter((t) => t.items.length > 0);
   const items = { busy, onRemove };
   return (
@@ -180,11 +254,7 @@ function Review({ checked, rows, busy, onRemove }: { checked: CheckedPlan; rows:
             <h3 className="font-medium">
               {table.name} {rows[table.id] != null && <span className="font-normal text-text-muted">· {rows[table.id]?.toLocaleString("en")} rows now</span>}
             </h3>
-            <ul className="divide-y divide-border">
-              {table.items.map((item, i) => (
-                <ItemRow key={i} item={item} {...items} note={item.rows === null ? "" : `${item.rows.toLocaleString("en")} rows after this step`} />
-              ))}
-            </ul>
+            <ul className="divide-y divide-border">{corrections(table)}</ul>
           </section>
         ))}
         {checked.measures.length > 0 && (

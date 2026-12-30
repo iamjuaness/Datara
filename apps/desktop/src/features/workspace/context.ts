@@ -35,6 +35,9 @@ export type Workspace = {
   /** The changed steps of each table that the user did not apply yet. The project keeps them. */
   drafts: Record<string, Step[]>;
   setDraft: (datasetId: string, steps: Step[] | null) => void;
+  /** `true` if the table changed after the analyst started the draft. Datara does not apply such a draft. */
+  isStaleDraft: (datasetId: string) => boolean;
+  keepDraft: (datasetId: string) => void;
   /**
    * Saves the changed steps of a table as a new version. Without `steps`, it saves the draft. The result
    * is `true` when the job is complete, and `false` if it failed. `origin` tells the journal who decided

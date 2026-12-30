@@ -262,14 +262,14 @@ describe("the Analyze view", () => {
     expect(await screen.findByText("Blanks 1 (50%) · Distinct 12")).toBeInTheDocument();
     expect(screen.getByText("2 rows · 2 columns")).toBeInTheDocument();
     const issues = within(screen.getByRole("region", { name: "Quality issues" }));
-    expect(issues.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "highprecio: 1 value is blank (50.0%).Add step",
-      "mediumproducto: 1 text value starts or ends with white space.Add step",
-    ]);
-    // A suggestion adds a step to the recipe. It does not change the data (spec 11.12).
-    fireEvent.click(issues.getByRole("button", { name: "Add step: Fill the blanks of precio with the median" }));
-    fireEvent.click(issues.getByRole("button", { name: "Add step: Remove the white space at the start and end of producto" }));
-    expect(screen.getByText(/Datara added the step/)).toBeInTheDocument();
+    const [blank, space] = issues.getAllByRole("listitem");
+    expect(blank).toHaveTextContent("highprecio: 1 value is blank (50.0%).Fill the blanks of precio with the medianProposed by Datara");
+    expect(blank).toHaveTextContent("precio has 1 blank value in 2 rows (50%). Mean 1.5, median 1.5");
+    expect(space).toHaveTextContent("Remove the white space at the start and end of productoProposed by Datara");
+    // Nothing changes before the approval. The approval saves the step (spec stage 30).
+    expect(calls.some((c) => c.cmd === "dataset_apply_recipe")).toBe(false);
+    fireEvent.click(issues.getByRole("button", { name: "Apply: Remove the white space at the start and end of producto" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "dataset_apply_recipe")?.args.steps?.at(-1)).toEqual({ op: "trim", column: "producto" }));
     expect(screen.getByRole("img", { name: "Histogram of precio in 2 bins from 1.5 to 9" })).toBeInTheDocument();
     // A column with few values shows its frequent values and no histogram.
     expect(screen.queryByRole("img", { name: /Histogram of producto/ })).not.toBeInTheDocument();

@@ -24,7 +24,7 @@ export function afterApply({ past }: DraftHistory, draft: State, applied: Step[]
 }
 
 /** The steps that the user did not apply, with undo and redo for each table. The project keeps the steps, and the window keeps the history. */
-export function useDrafts(doc: LabDoc, change: DocumentState<LabDoc>["change"]) {
+export function useDrafts(doc: LabDoc, change: DocumentState<LabDoc>["change"], versionOf: (id: string) => number | undefined) {
   const client = useQueryClient();
   const [histories, setHistories] = useState<Record<string, DraftHistory>>({});
   const { drafts } = doc;
@@ -34,12 +34,21 @@ export function useDrafts(doc: LabDoc, change: DocumentState<LabDoc>["change"]) 
       if (equal(d.drafts[id] ?? null, steps)) return d;
       const rest = { ...d.drafts };
       delete rest[id];
-      return { ...d, drafts: steps ? { ...rest, [id]: steps } : rest };
+      const bases = { ...d.draftBases };
+      delete bases[id];
+      // A change of a draft keeps its version, so a draft on an old version stays old.
+      const base = d.drafts[id] ? d.draftBases[id] : versionOf(id);
+      if (steps && base !== undefined) bases[id] = base;
+      return { ...d, drafts: steps ? { ...rest, [id]: steps } : rest, draftBases: bases };
     });
   const setHistory = (id: string, history: DraftHistory) => setHistories((all) => ({ ...all, [id]: history }));
 
   return {
     drafts,
+    /** `true` if the table has a newer version than the one of its draft. */
+    isStale: (id: string) => Boolean(drafts[id]) && doc.draftBases[id] !== versionOf(id),
+    /** The analyst decided that the draft replaces the newer steps. */
+    keep: (id: string) => change((d) => ({ ...d, draftBases: { ...d.draftBases, [id]: versionOf(id) ?? 0 } })),
     setDraft: (id: string, steps: State) => {
       const before = drafts[id] ?? null;
       if (equal(before, steps)) return;
@@ -52,10 +61,11 @@ export function useDrafts(doc: LabDoc, change: DocumentState<LabDoc>["change"]) 
       return line?.base.id === baseId ? line.steps : null;
     },
     /** The table has the steps now. `started` is the draft when the job started. */
-    applied: (id: string, steps: Step[], started: State, saved: Step[] | null) => {
+    applied: (id: string, steps: Step[], started: State, saved: Step[] | null, version: number) => {
       setHistories((all) => ({ ...all, [id]: saved ? afterApply(all[id] ?? NONE, started, steps, saved) : NONE }));
       // The user can change the steps while the job runs. These changes stay.
       if (equal(drafts[id] ?? null, started)) write(id, null);
+      else change((d) => ({ ...d, draftBases: { ...d.draftBases, [id]: version + 1 } }));
     },
     historyOf: (id: string | null) => {
       if (id === null) return null;

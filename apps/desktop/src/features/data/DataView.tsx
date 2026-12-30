@@ -93,7 +93,7 @@ type StepDialog = { op: Op; column?: string; index?: number };
 type ColumnDraft = { name: string; formula: string; index?: number };
 
 function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line: Lineage; versions: Version[] }) {
-  const { project, datasets, drafts, setDraft, applyDraft, applying, getData, getDatabase, getWeb, getKaggle, enterData, refreshAll, model } = useWorkspace();
+  const { project, datasets, drafts, setDraft, isStaleDraft, keepDraft, applyDraft, applying, getData, getDatabase, getWeb, getKaggle, enterData, refreshAll, model } = useWorkspace();
   const draft = drafts[dataset.id];
   const steps = draft ?? line.steps;
   // The step whose result shows in the grid. -1 is the source data.
@@ -602,9 +602,18 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
           {full && <p className="px-3 text-xs text-text-muted">A table can have a maximum of {MAX_STEPS} steps.</p>}
           {draft && (
             <div role="status" className="flex flex-col gap-2 border-t border-border bg-accent-soft p-3 text-xs">
-              {busy ? "Datara applies the steps…" : "The report uses the saved data. Apply the steps to change it."}
-              <div className="flex gap-2">
-                <Button size="sm" disabled={busy} onClick={() => applyDraft(dataset.id, line.base.id)}>
+              {busy
+                ? "Datara applies the steps…"
+                : isStaleDraft(dataset.id)
+                  ? "The table changed after you made these steps. They would replace the newer steps."
+                  : "The report uses the saved data. Apply the steps to change it."}
+              <div className="flex flex-wrap gap-2">
+                {isStaleDraft(dataset.id) && (
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => keepDraft(dataset.id)}>
+                    Replace them with mine
+                  </Button>
+                )}
+                <Button size="sm" disabled={busy || isStaleDraft(dataset.id)} onClick={() => applyDraft(dataset.id, line.base.id)}>
                   Apply changes
                 </Button>
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => change(line.steps, null)}>

@@ -1,4 +1,4 @@
-import { corrections } from "../guide/cleaning";
+import { openCorrections } from "../guide/cleaning";
 import { useProfiles, type TableProfile } from "../guide/useProfiles";
 import { useAlerts, type Alert } from "../report/alerts";
 import type { ReportDoc } from "../report/doc";
@@ -123,7 +123,7 @@ export function nextActions(p: Progress, limit = 3): NextAction[] {
 
 /** Reads the state of the project. The Lab and the Guide use the same state. */
 export function useProgress(): { progress: Progress; profiles: Record<string, TableProfile>; results: ReturnType<typeof useResults> } {
-  const { project, datasets, drafts, model, report } = useWorkspace();
+  const { project, datasets, drafts, model, report, lab } = useWorkspace();
   const profiles = useProfiles(project.id, datasets);
   const results = useResults(project.id, datasets.map((d) => d.id));
   const { alerts } = useAlerts();
@@ -140,7 +140,7 @@ export function useProgress(): { progress: Progress; profiles: Record<string, Ta
           name: d.name,
           rows: d.row_count ?? 0,
           reading: !profile && !error,
-          corrections: profile ? corrections(profile).filter((c) => c.recommended).length : 0,
+          corrections: profile ? openCorrections(d.id, profile, lab.doc.dismissed).filter((c) => c.recommended).length : 0,
           draft: d.id in drafts,
           failed: results.failed[d.id],
         };

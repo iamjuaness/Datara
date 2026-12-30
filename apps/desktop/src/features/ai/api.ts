@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { invokeCommand } from "../../lib/ipc";
 import type { Step } from "../datasets/api";
+import { invokeCommand } from "../../lib/ipc";
 
 export const PROVIDERS = ["openrouter", "ollama", "anthropic"] as const;
 
@@ -94,8 +94,9 @@ const planSchema = z.object({
   pages: z.array(z.object({ name: z.string(), filters: z.array(z.string()), charts: z.array(planChartSchema) })),
 });
 /** The plan of the model. Datara checks each item before it uses it. */
-export type AiPlan = z.infer<typeof planSchema>;
-export type PlanStep = z.infer<typeof planStepSchema>;
+export type AiPlan = Omit<z.infer<typeof planSchema>, "cleaning"> & { cleaning: PlanStep[] };
+/** `step` is the change of the analyst, and `proposed` is the step of the model before it. */
+export type PlanStep = z.infer<typeof planStepSchema> & { step?: Step; proposed?: Step };
 export type PlanChart = z.infer<typeof planChartSchema>;
 
 const conclusionsSchema = z.object({

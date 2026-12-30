@@ -1,8 +1,9 @@
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dataset, mockBackend, project } from "../../test/backend";
+import { detail, savedProfile, dataset, mockBackend, project } from "../../test/backend";
 import { renderApp } from "../../test/render-app";
+import type { LabDoc } from "../lab/doc";
 import type { Profile } from "../datasets/api";
 import { EMPTY_MODEL, type Table } from "../model/doc";
 import { emptyReport, newPage, reportSchema } from "../report/doc";
@@ -169,5 +170,95 @@ describe("the guide", () => {
     fireEvent.click(within(steps).getByRole("button", { name: /Check/ }));
     expect(await screen.findByText("1. Read the source")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Calculation of each chart" })).toBeInTheDocument();
+  });
+
+  const labOf = (calls: ReturnType<typeof mockBackend>) => calls.filter((c) => c.cmd === "document_save" && c.args.kind === "lab").at(-1)?.args.body as LabDoc | undefined;
+
+  it("lets the analyst change a suggestion and writes the proposal, the change and the reason", async () => {
+    const calls = mockBackend("C:\\data\\ventas.csv", [dataset]);
+    renderApp(`/projects/${project.id}/guide`);
+    const card = within(await screen.findByRole("article", { name: "Suggestion: Fill the blanks of precio with the median" }));
+    expect(card.getByText("Proposed by Datara")).toBeInTheDocument();
+    fireEvent.click(card.getByRole("button", { name: /^Preview and change/ }));
+    fireEvent.click(await card.findByRole("button", { name: "Change the step" }));
+    fireEvent.change(card.getByLabelText("Fill with"), { target: { value: "mean" } });
+    fireEvent.click(within(card.getByRole("group", { name: /same group/ })).getByLabelText("producto"));
+    fireEvent.click(card.getByRole("button", { name: "Save change" }));
+
+    const changed = within(screen.getByRole("article", { name: "Suggestion: Fill the blanks of precio with the mean by producto" }));
+    expect(changed.getByText("Proposed by Datara · changed by you")).toBeInTheDocument();
+    expect(changed.getByText(/^Each blank gets the mean of its group by producto\./)).toBeInTheDocument();
+    // The preview runs the step of the analyst, and it saves nothing.
+    await waitFor(() => expect(calls.some((c) => c.cmd === "dataset_preview" && JSON.stringify(c.args.page?.steps).includes('"by":["producto"]'))).toBe(true));
+    expect(calls.some((c) => c.cmd === "dataset_apply_recipe")).toBe(false);
+
+    fireEvent.click(changed.getByRole("button", { name: /^Apply:/ }));
+    await waitFor(() =>
+      expect(calls.find((c) => c.cmd === "dataset_apply_recipe")?.args.steps?.at(-1)).toEqual({ op: "fill_null", column: "precio", strategy: "mean", value: null, by: ["producto"] }),
+    );
+    await waitFor(() => expect(labOf(calls)?.journal.some((e) => e.why?.startsWith("Each blank gets the mean of its group by producto."))).toBe(true));
+    const entry = labOf(calls)?.journal.find((e) => e.why);
+    expect(entry?.detail).toContain("Proposal of Datara: Fill the blanks of precio with the median");
+    expect(entry?.detail).toContain("Change by you: Fill the blanks of precio with the mean by producto");
+  });
+
+  it("changes a proposed mean to the mean by ranges of age and gender, and applies it", async () => {
+    const columns = savedProfile.columns as unknown as Record<string, unknown>[];
+    const before = { columns: [...detail.columns], profile: [...columns] };
+    const price = savedProfile.columns[1];
+    const numbers = { mean: 30, std: 10, q1: 22, median: 30, q3: 40 };
+    columns.splice(
+      1,
+      1,
+      { ...price, numeric: numbers },
+      { ...price, name: "age", null_count: 0, numeric: numbers },
+      { ...price, name: "gender", data_type: "String", null_count: 0, distinct_count: 2, numeric: null },
+    );
+    detail.columns.push({ name: "age", data_type: "Int64" }, { name: "gender", data_type: "String" });
+    try {
+      const calls = mockBackend("C:\\data\\ventas.csv", [dataset]);
+      renderApp(`/projects/${project.id}/guide`);
+      const card = within(await screen.findByRole("article", { name: "Suggestion: Fill the blanks of precio with the mean" }));
+      fireEvent.click(card.getByRole("button", { name: /^Preview and change/ }));
+      fireEvent.click(await card.findByRole("button", { name: "Change the step" }));
+      fireEvent.click(within(card.getByRole("group", { name: /same group/ })).getByLabelText("gender"));
+      fireEvent.click(card.getByRole("button", { name: "Add ranges of a number column" }));
+      fireEvent.change(card.getByLabelText(/^Ranges of/), { target: { value: "age" } });
+      fireEvent.change(card.getByLabelText(/^Limits/), { target: { value: "18, 40" } });
+      fireEvent.click(card.getByRole("button", { name: "Save change" }));
+
+      const name = "Suggestion: Fill the blanks of precio with the mean by gender and ranges of age (18, 40)";
+      const changed = within(await screen.findByRole("article", { name }));
+      const grouped = { op: "fill_null", column: "precio", strategy: "mean", value: null, by: ["gender"], bands: [{ column: "age", edges: ["18", "40"] }] };
+      expect(await changed.findByRole("table", { name: "Preview of precio" })).toBeInTheDocument();
+      expect(calls.some((c) => c.cmd === "dataset_preview" && c.args.page?.steps?.some((s) => JSON.stringify(s) === JSON.stringify(grouped)))).toBe(true);
+      expect(calls.some((c) => c.cmd === "dataset_apply_recipe")).toBe(false);
+      fireEvent.click(changed.getByRole("button", { name: /^Apply:/ }));
+      await waitFor(() => expect(calls.find((c) => c.cmd === "dataset_apply_recipe")?.args.steps?.at(-1)).toEqual(grouped));
+    } finally {
+      detail.columns.splice(0, detail.columns.length, ...before.columns);
+      columns.splice(0, columns.length, ...before.profile);
+    }
+  });
+
+  it("does not show a dismissed suggestion again for the same data", async () => {
+    const documents = {};
+    const calls = mockBackend("C:\\data\\ventas.csv", [dataset], [], [], documents);
+    const first = renderApp(`/projects/${project.id}/guide`);
+    const name = "Suggestion: Fill the blanks of precio with the median";
+    const card = within(await screen.findByRole("article", { name }));
+    fireEvent.click(card.getByRole("button", { name: /^Dismiss:/ }));
+    expect(card.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    fireEvent.change(card.getByLabelText("Why do you dismiss it?"), { target: { value: "A blank price means a free sample." } });
+    fireEvent.click(card.getByRole("button", { name: "Confirm" }));
+    expect(screen.queryByRole("article", { name })).not.toBeInTheDocument();
+    first.unmount();
+    await waitFor(() => expect(labOf(calls)?.dismissed).toHaveLength(1));
+    expect(labOf(calls)?.journal.find((e) => e.kind === "dismissed")).toMatchObject({ why: "A blank price means a free sample.", title: "Dismissed: Fill the blanks of precio with the median" });
+
+    mockBackend("C:\\data\\ventas.csv", [dataset], [], [], documents);
+    renderApp(`/projects/${project.id}/guide`);
+    expect(await screen.findByRole("article", { name: /^Suggestion: Remove the white space/ })).toBeInTheDocument();
+    expect(screen.queryByRole("article", { name })).not.toBeInTheDocument();
   });
 });
