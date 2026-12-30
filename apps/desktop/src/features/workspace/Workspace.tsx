@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { Home, ListTodo, Moon, Redo2, Save, Search, Sun, Undo2 } from "lucide-react";
+import { Home, ListTodo, Moon, Redo2, Save, Search, Share2, Sun, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -15,6 +15,7 @@ import { datasetQuery, useApplyRecipe, useDatasets, type DatasetDetail, type Ste
 import { ImportDialog } from "../datasets/ImportDialog";
 import { describeChange, flowQuery, useRefreshFlow } from "../flow/api";
 import { FlowView } from "../flow/FlowView";
+import { HandoffDialog } from "../handoff/HandoffDialog";
 import { newWork } from "../ai/build";
 import { GuideView } from "../guide/GuideView";
 import { SettingsDialog } from "../home/SettingsDialog";
@@ -470,6 +471,7 @@ function TitleBar({
   saving: boolean;
 }) {
   const theme = useTheme();
+  const [leaving, setLeaving] = useState(false);
   const icon = "flex min-h-7 min-w-7 items-center justify-center rounded text-text-muted hover:bg-surface-raised hover:text-text disabled:opacity-40";
   return (
     <header className="flex h-10 shrink-0 items-center gap-1 border-b border-border bg-surface px-2">
@@ -479,6 +481,10 @@ function TitleBar({
       <button type="button" aria-label="Save the project as a file" title="Save the project as a file, for a copy or for another person" className={icon} disabled={!saved || saving} onClick={onSave}>
         <Save size={16} aria-hidden />
       </button>
+      <button type="button" aria-label="Take the project to another tool" title="Take the project to another tool: Power BI, Tableau, Excel, Python, R and more" className={icon} onClick={() => setLeaving(true)}>
+        <Share2 size={16} aria-hidden />
+      </button>
+      {leaving && <HandoffDialog onClose={() => setLeaving(false)} />}
       <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" className={icon} disabled={!history?.canUndo} onClick={history?.undo}>
         <Undo2 size={16} aria-hidden />
       </button>

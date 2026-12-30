@@ -6,6 +6,7 @@ pub mod assistant;
 pub mod connections;
 pub mod datasets;
 pub mod flow;
+pub mod handoff;
 pub mod imports;
 pub mod jobs;
 pub mod kaggle;

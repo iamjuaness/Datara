@@ -30,7 +30,7 @@ tauri.workspace = true
 # Keep the major.minor in step with @tauri-apps/plugin-dialog.
 tauri-plugin-dialog = "~2.9.0"
 # `net` has the named pipe of the assistant.
-tokio = { workspace = true, features = ["io-util", "net", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread", "time"] }
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true

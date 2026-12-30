@@ -1,16 +1,25 @@
-//! Writes a stored Parquet dataset as CSV, Parquet or XLSX (spec 11.11).
+//! Writes a stored Parquet dataset in the format of another tool (spec 11.11).
 
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use datara_domain::dataset::{ExportFormat, MAX_XLSX_ROWS};
 use datara_domain::error::{DomainError, ErrorCode};
 use polars::prelude::*;
-use rust_xlsxwriter::Workbook;
+use rust_xlsxwriter::{ExcelDateTime, Format, Workbook, Worksheet, XlsxError};
+
+use super::cells::{Cell, Cells, Kind};
+use super::database::Database;
+use super::stata;
 
 /// The maximum number of columns in an XLSX sheet.
 const MAX_XLSX_COLUMNS: usize = 16_384;
+/// The maximum number of characters in an XLSX cell.
+const MAX_XLSX_CHARS: usize = 32_767;
+/// Excel keeps 15 digits of a number. A longer whole number stays complete as text.
+const MAX_XLSX_INT: u64 = 999_999_999_999_999;
 
 /// Writes `source` to `target` in `format` and returns the number of rows.
 /// The data goes to a temporary file first, so a failed export does not change `target`.
@@ -20,6 +29,8 @@ pub(super) fn export(
     target: &Path,
 ) -> Result<u64, DomainError> {
     let partial = partial_path(target);
+    // The database writer opens an existing file. A partial file of an old export has no value.
+    let _ = fs::remove_file(&partial);
     let rows = write(source, format, &partial).and_then(|rows| {
         fs::rename(&partial, target).map_err(|e| save_error(target, &e.to_string()))?;
         Ok(rows)
@@ -49,87 +60,182 @@ fn write(source: &Path, format: ExportFormat, partial: &Path) -> Result<u64, Dom
     let mut df = super::explorer::scan(source)?
         .collect()
         .map_err(|e| save_error(source, &e.to_string()))?;
-    match format {
-        ExportFormat::Csv => {
-            let file = File::create(partial).map_err(|e| save_error(partial, &e.to_string()))?;
-            CsvWriter::new(file)
-                .include_header(true)
-                .finish(&mut df)
-                .map_err(|e| save_error(partial, &e.to_string()))?;
-        }
-        ExportFormat::Xlsx => write_xlsx(&df, partial)?,
-        ExportFormat::Parquet => unreachable!("handled above"),
-    }
+    write_frame(&mut df, format, partial)?;
     Ok(df.height() as u64)
 }
 
-/// Writes one sheet. Numbers and booleans keep their cell type. Other values are text.
-fn write_xlsx(df: &DataFrame, partial: &Path) -> Result<(), DomainError> {
-    if df.height() as u64 > MAX_XLSX_ROWS {
-        return Err(DomainError::new(
-            ErrorCode::ValidationFailed,
-            format!(
-                "An XLSX sheet holds a maximum of {MAX_XLSX_ROWS} rows. This version has {} rows. Export it as CSV or Parquet.",
-                df.height()
-            ),
-        ));
-    }
-    if df.width() > MAX_XLSX_COLUMNS {
-        return Err(DomainError::new(
-            ErrorCode::ValidationFailed,
-            format!(
-                "An XLSX sheet holds a maximum of {MAX_XLSX_COLUMNS} columns. This version has {} columns. Export it as CSV or Parquet.",
-                df.width()
-            ),
-        ));
-    }
-    let xlsx_error = |e: &dyn std::fmt::Display| save_error(partial, &e.to_string());
-    let polars_error = |e: PolarsError| save_error(partial, &e.to_string());
-    let mut workbook = Workbook::new();
-    let sheet = workbook.add_worksheet();
-    // The limits above keep each index in range.
-    for (index, column) in df.columns().iter().enumerate() {
-        let col = u16::try_from(index).map_err(|e| xlsx_error(&e))?;
-        sheet
-            .write_string(0, col, column.name().as_str())
-            .map_err(|e| xlsx_error(&e))?;
-        let series = column.as_materialized_series();
-        let dtype = series.dtype();
-        if dtype.is_primitive_numeric() {
-            let values = series.cast(&DataType::Float64).map_err(polars_error)?;
-            for (row, value) in values.f64().map_err(polars_error)?.iter().enumerate() {
-                let row = u32::try_from(row + 1).map_err(|e| xlsx_error(&e))?;
-                match value {
-                    // Excel has no NaN or infinity: write them as text.
-                    Some(v) if v.is_finite() => sheet.write_number(row, col, v),
-                    Some(v) => sheet.write_string(row, col, v.to_string()),
-                    None => continue,
-                }
-                .map_err(|e| xlsx_error(&e))?;
-            }
-        } else if dtype == &DataType::Boolean {
-            for (row, value) in series.bool().map_err(polars_error)?.iter().enumerate() {
-                let row = u32::try_from(row + 1).map_err(|e| xlsx_error(&e))?;
-                if let Some(v) = value {
-                    sheet
-                        .write_boolean(row, col, v)
-                        .map_err(|e| xlsx_error(&e))?;
-                }
-            }
-        } else {
-            // Dates become ISO text, like the CSV export.
-            let values = series.cast(&DataType::String).map_err(polars_error)?;
-            for (row, value) in values.str().map_err(polars_error)?.iter().enumerate() {
-                let row = u32::try_from(row + 1).map_err(|e| xlsx_error(&e))?;
-                if let Some(v) = value {
-                    sheet
-                        .write_string(row, col, v)
-                        .map_err(|e| xlsx_error(&e))?;
-                }
-            }
+/// Writes a table to a new file.
+pub(super) fn write_frame(
+    df: &mut DataFrame,
+    format: ExportFormat,
+    target: &Path,
+) -> Result<(), DomainError> {
+    let error = |detail: String| save_error(target, &detail);
+    let create = || File::create(target).map_err(|e| save_error(target, &e.to_string()));
+    match format {
+        ExportFormat::Csv => CsvWriter::new(create()?)
+            .include_header(true)
+            .finish(df)
+            .map_err(|e| error(e.to_string())),
+        ExportFormat::Parquet => ParquetWriter::new(create()?)
+            .finish(df)
+            .map(|_| ())
+            .map_err(|e| error(e.to_string())),
+        // Old versions of the readers do not know the new text type of Arrow.
+        ExportFormat::Feather => IpcWriter::new(create()?)
+            .with_compat_level(CompatLevel::oldest())
+            .finish(df)
+            .map_err(|e| error(e.to_string())),
+        ExportFormat::Json | ExportFormat::Jsonl => {
+            write_json(df, format == ExportFormat::Jsonl, create()?).map_err(error)
+        }
+        ExportFormat::Dta => stata::write(df, target).map_err(error),
+        ExportFormat::Sqlite => {
+            let mut database = Database::create(target).map_err(error)?;
+            database.add_table("data", df).map_err(error)?;
+            database.close().map_err(error)
+        }
+        ExportFormat::Xlsx => {
+            let mut workbook = Workbook::new();
+            write_sheet(workbook.add_worksheet(), "data", df)?;
+            workbook.save(target).map_err(|e| error(e.to_string()))
         }
     }
-    workbook.save(partial).map_err(|e| xlsx_error(&e))
+}
+
+/// Writes an object for each row. A NaN or an infinity is null, because JSON has none.
+fn write_json(df: &DataFrame, lines: bool, file: File) -> Result<(), String> {
+    fn save(df: &DataFrame, lines: bool, file: File) -> Result<(), Box<dyn std::error::Error>> {
+        let mut out = BufWriter::new(file);
+        let columns = Cells::of(df)?;
+        let keys: Vec<String> = columns
+            .iter()
+            .map(|c| serde_json::to_string(&c.name))
+            .collect::<Result<_, _>>()?;
+        out.write_all(if lines { b"" } else { b"[" })?;
+        for row in 0..df.height() {
+            out.write_all(match (row, lines) {
+                (0, true) => b"",
+                (0, false) | (_, true) => b"\n",
+                _ => b",\n",
+            })?;
+            for (index, (column, key)) in columns.iter().zip(&keys).enumerate() {
+                write!(out, "{}{key}:", if index == 0 { '{' } else { ',' })?;
+                match column.get(row) {
+                    Cell::Null => out.write_all(b"null")?,
+                    Cell::Int(value) => write!(out, "{value}")?,
+                    Cell::Float(value) => serde_json::to_writer(&mut out, &value)?,
+                    Cell::Bool(value) => write!(out, "{value}")?,
+                    Cell::Text(value) => serde_json::to_writer(&mut out, value)?,
+                    Cell::Date(value) => write!(out, "\"{value}\"")?,
+                    Cell::Datetime(value) => write!(out, "\"{value}\"")?,
+                }
+            }
+            out.write_all(b"}")?;
+        }
+        out.write_all(if lines { b"\n" } else { b"\n]\n" })?;
+        out.flush()?;
+        Ok(())
+    }
+    save(df, lines, file).map_err(|e| e.to_string())
+}
+
+/// Writes one sheet with its names in the first row. Numbers, dates and booleans keep their cell
+/// type. A text is always a text cell, so `=1+1` is not a formula.
+pub(super) fn write_sheet(
+    sheet: &mut Worksheet,
+    table: &str,
+    df: &DataFrame,
+) -> Result<(), DomainError> {
+    let limit = |message: String| DomainError::new(ErrorCode::ValidationFailed, message);
+    if df.height() as u64 > MAX_XLSX_ROWS {
+        return Err(limit(format!(
+            "An XLSX sheet holds a maximum of {MAX_XLSX_ROWS} rows. The table {table} has {} rows. Export it as CSV or Parquet.",
+            df.height()
+        )));
+    }
+    if df.width() > MAX_XLSX_COLUMNS {
+        return Err(limit(format!(
+            "An XLSX sheet holds a maximum of {MAX_XLSX_COLUMNS} columns. The table {table} has {} columns. Export it as CSV or Parquet.",
+            df.width()
+        )));
+    }
+    let xlsx_error = |e: XlsxError| match e {
+        XlsxError::MaxStringLengthExceeded => limit(format!(
+            "An XLSX cell holds a maximum of {MAX_XLSX_CHARS} characters. The table {table} has a longer text. Export it as CSV or Parquet."
+        )),
+        e => save_error(Path::new(table), &e.to_string()),
+    };
+    let day = Format::new().set_num_format("yyyy-mm-dd");
+    let moment = Format::new().set_num_format("yyyy-mm-dd hh:mm:ss");
+    let head = Format::new().set_bold().set_background_color("DDE3EA");
+    let columns = Cells::of(df).map_err(|e| save_error(Path::new(table), &e.to_string()))?;
+    // The limits above keep each index in range.
+    for (col, column) in (0_u16..).zip(&columns) {
+        sheet
+            .write_string_with_format(0, col, &column.name, &head)
+            .map_err(xlsx_error)?;
+        let width = match column.kind() {
+            Kind::Datetime => 20,
+            Kind::Text => 24,
+            _ => 12,
+        };
+        let width = width.max(column.name.chars().count().min(40) + 2);
+        sheet
+            .set_column_width(col, u16::try_from(width).unwrap_or(24))
+            .map_err(xlsx_error)?;
+        for (row, index) in (1_u32..).zip(0..df.height()) {
+            let written = match column.get(index) {
+                Cell::Null => continue,
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "the number has 15 digits or less"
+                )]
+                Cell::Int(value) if value.unsigned_abs() <= MAX_XLSX_INT => {
+                    sheet.write_number(row, col, value as f64)
+                }
+                Cell::Int(value) => sheet.write_string(row, col, value.to_string()),
+                Cell::Float(value) if value.is_finite() => sheet.write_number(row, col, value),
+                // Excel has no NaN or infinity: write them as text.
+                Cell::Float(value) => sheet.write_string(row, col, value.to_string()),
+                Cell::Bool(value) => sheet.write_boolean(row, col, value),
+                Cell::Text(value) => sheet.write_string(row, col, value),
+                // The first day of Excel is in 1900. An older date is text.
+                Cell::Date(value) => match excel_date(value.at(0, 0, 0, 0)) {
+                    Some(date) => sheet.write_datetime_with_format(row, col, date, &day),
+                    None => sheet.write_string(row, col, value.to_string()),
+                },
+                Cell::Datetime(value) => match excel_date(value) {
+                    Some(date) => sheet.write_datetime_with_format(row, col, date, &moment),
+                    None => sheet.write_string(row, col, value.to_string()),
+                },
+            };
+            written.map_err(xlsx_error)?;
+        }
+    }
+    sheet.set_freeze_panes(1, 0).map_err(xlsx_error)?;
+    Ok(())
+}
+
+/// Excel has the wrong day 1900-02-29, so the dates before March of 1900 are not exact.
+fn excel_date(at: jiff::civil::DateTime) -> Option<ExcelDateTime> {
+    if at.date() < jiff::civil::date(1900, 3, 1) {
+        return None;
+    }
+    let part = |value: i8| u8::try_from(value).ok();
+    ExcelDateTime::from_ymd(
+        u16::try_from(at.year()).ok()?,
+        part(at.month())?,
+        part(at.day())?,
+    )
+    .ok()?
+    .and_hms_milli(
+        u16::try_from(at.hour()).ok()?,
+        part(at.minute())?,
+        part(at.second())?,
+        u16::try_from(at.millisecond()).ok()?,
+    )
+    .ok()
 }
 
 /// `target` with `.partial` after its full name, for example `sales.csv.partial`.

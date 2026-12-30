@@ -1,6 +1,7 @@
 //! Dataset use cases: list, get, delete (spec 11.4), read pages (spec 11.6)
 //! apply recipes as new versions (spec 11.11), profile versions (spec 11.12) and check quality rules.
 
+mod handoff;
 mod rules;
 
 use datara_domain::dataset::catalog::{Catalog, ColumnFacts, PersonalColumn};
@@ -20,6 +21,8 @@ use datara_domain::storage::StorageProvider;
 use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId, SourceId};
 
 use crate::jobs::JobContext;
+
+pub use handoff::{HANDOFF_OPERATION, PreparedHandoff};
 
 /// The job operation of a recipe that makes a new version.
 pub const TRANSFORM_OPERATION: &str = "dataset.transform";
@@ -152,11 +155,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
                 "Export {} version {} as {}",
                 detail.dataset.name,
                 version.version_number,
-                match format {
-                    ExportFormat::Csv => "CSV",
-                    ExportFormat::Parquet => "Parquet",
-                    ExportFormat::Xlsx => "XLSX",
-                }
+                format.label()
             ),
             source,
             format,
