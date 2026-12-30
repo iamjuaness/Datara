@@ -855,8 +855,9 @@ mod tests {
             json!(["shop_orders", 305, 10])
         );
         // Days above 12 show the order of the day and the month, so the import makes the dates.
+        let detail = invoke(&app, "dataset_get", json!({ "datasetId": table["id"] })).unwrap();
         assert_eq!(
-            table["columns"][1],
+            detail["columns"][1],
             json!({ "name": "order_date", "data_type": "Date" })
         );
         let args = json!({ "datasetId": table["id"], "versionId": null });
