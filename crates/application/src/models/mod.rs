@@ -6,7 +6,7 @@ use datara_domain::dataset::transform::Step;
 use datara_domain::dataset::{DatasetReader, DatasetRepository, DatasetVersion};
 use datara_domain::error::{DomainError, ErrorCode};
 use datara_domain::model::{
-    self, Algorithm, MAX_CHECKS, Model, ModelCheck, ModelRepository, ModelSpec, PredictOptions,
+    self, MAX_CHECKS, Model, ModelCheck, ModelRepository, ModelSpec, PredictOptions,
 };
 use datara_domain::statistics::{StatResult, StatisticsEngine};
 use datara_domain::storage::StorageProvider;
@@ -146,9 +146,10 @@ where
         let result = async {
             job.report(
                 0.2,
-                match request.spec.algorithm {
-                    Algorithm::Auto if request.spec.task.has_target() => "Comparing the models",
-                    _ => "Training the model",
+                if request.spec.algorithm.compares() && request.spec.task.has_target() {
+                    "Comparing the models"
+                } else {
+                    "Training the model"
                 },
             );
             let result = tokio::select! {

@@ -7,9 +7,11 @@ import { StartedJob, useStartedJob } from "../jobs/StartedJob";
 import { formatMetric, plain } from "../report/format";
 import { useStatisticsStatus } from "../statistics/api";
 import { useCheckModel, useDeleteModel, useModels, usePredict, useTrainModel, type Model, type ModelMetric, type ModelSpec } from "./api";
+import { designSpec, groupOf, problemOf, promoted, RECOMMENDED, type Design } from "./design";
 import { Experiments } from "./Experiments";
-import { algorithmsOf, featuresOf, goalsOf, hasTarget, metricsOf, PACKAGES, type ModelTask } from "./goals";
+import { candidateName, featuresOf, goalsOf, hasTarget, metricsOf, type ModelTask } from "./goals";
 import { ModelItem } from "./ModelItem";
+import { ModelLab } from "./ModelLab";
 import { NotebookResults } from "./NotebookResults";
 
 const TASKS: Record<ModelTask, string> = {
@@ -23,9 +25,7 @@ const TASKS: Record<ModelTask, string> = {
 const NAMES: Partial<Record<ModelTask, string>> = { survival: "Risk of the event", segments: "Segments", anomalies: "Unusual rows" };
 
 const MAX_FEATURES = 1000;
-
-/** The mark of a group in the select of the test rows. */
-const GROUP = "group:";
+const MAX_NAME = 120;
 
 /**
  * Recommends what a model can do with the table, trains it and uses it (spec 11.15 and 11.22).
@@ -58,13 +58,10 @@ export function ModelsCard({
   // `null` is the suggestion of Datara.
   const [name, setName] = useState<string | null>(null);
   const [task, setTask] = useState<ModelTask | null>(null);
-  const [algorithm, setAlgorithm] = useState<ModelSpec["algorithm"]>("auto");
+  const [design, setDesign] = useState<Design>(RECOMMENDED);
   const [target, setTarget] = useState<string | null>(null);
-  // The value of a select of the test rows: a date, or a group after the mark.
-  const [rows, setRows] = useState("");
   const [event, setEvent] = useState<string | null>(null);
   const [metric, setMetric] = useState<ModelMetric | "">("");
-  const [tune, setTune] = useState(false);
   const [checked, setChecked] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const goals = goalsOf(roles);
@@ -73,10 +70,9 @@ export function ModelsCard({
   const chosenTarget = predicts ? (target ?? goals[0]?.target ?? "") : "";
   const risk = chosenTask === "survival";
   const chosenEvent = risk ? (event ?? roles.pairs.find((c) => c !== chosenTarget) ?? "") : "";
-  const group = rows.startsWith(GROUP) ? rows.slice(GROUP.length) : "";
-  const date = group ? "" : rows;
+  const group = predicts ? groupOf(design) : "";
+  const { algorithm } = designSpec(design, chosenTask);
   // An option of another task does not fit this one.
-  const chosenAlgorithm = algorithm in algorithmsOf(chosenTask) ? algorithm : "auto";
   const chosenMetric = metric in metricsOf(chosenTask) ? metric : "";
   const canLearn = columns.filter((c) => c !== chosenTarget && c !== chosenEvent && c !== group);
   const chosenName = name ?? NAMES[chosenTask] ?? `Predict ${chosenTarget}`;
@@ -97,17 +93,16 @@ export function ModelsCard({
     if (chosen.length === 0 || chosen.length > MAX_FEATURES)
       return setError(`Select from 1 to ${MAX_FEATURES} columns to learn from.`);
     if (risk && !chosenEvent) return setError("Select the column that tells if the event happened.");
+    const problem = problemOf(design, chosenTask);
+    if (problem) return setError(problem);
     setError(null);
     const spec: ModelSpec = {
       task: chosenTask,
-      algorithm: predicts ? chosenAlgorithm : "auto",
       target: chosenTarget,
       ...(risk ? { event: chosenEvent } : {}),
       features: chosen,
-      ...(predicts && date ? { date } : {}),
-      ...(predicts && group ? { group } : {}),
       ...(chosenMetric ? { metric: chosenMetric } : {}),
-      ...(predicts && tune ? { tune } : {}),
+      ...designSpec(design, chosenTask),
     };
     start(() => train.mutate({ datasetId, versionId, steps, name: chosenName.trim(), spec }));
   }
@@ -128,7 +123,7 @@ export function ModelsCard({
       description="Select what you want to know. Datara compares the models on this computer, selects the best one and tells you if you can use it."
     >
       <div className="flex flex-col gap-4">
-        <form onSubmit={submit} aria-label="Train a model" className="flex flex-col gap-3">
+        <form onSubmit={submit} noValidate aria-label="Train a model" className="flex flex-col gap-3">
           <ul aria-label="Goals" className="grid gap-2 sm:grid-cols-2">
             {goals.map((goal, i) => {
               const selected = goal.task === chosenTask && goal.target === chosenTarget;
@@ -169,7 +164,7 @@ export function ModelsCard({
             )}
             {risk && <ColumnSelect label="Did the event happen?" value={chosenEvent} onChange={setEvent} best={roles.pairs} all={columns.filter((c) => c !== chosenTarget)} optional />}
             <Button type="submit" variant="primary" disabled={columns.length === 0 || train.isPending || running}>
-              {!predicts ? TASKS[chosenTask] : chosenAlgorithm === "auto" ? "Find the best model" : "Train the model"}
+              {!predicts ? TASKS[chosenTask] : algorithm === "auto" || algorithm === "blend" || algorithm === "stack" ? "Find the best model" : "Train the model"}
             </Button>
           </div>
           <details>
@@ -179,41 +174,20 @@ export function ModelsCard({
             <div className="mt-3 flex flex-col gap-3">
               <div className="flex flex-wrap items-end gap-3">
                 <Select label="Task" value={chosenTask} onChange={setTask} options={TASKS} />
-                {predicts && <Select label="Algorithm" value={chosenAlgorithm} onChange={setAlgorithm} options={algorithmsOf(chosenTask)} />}
                 {predicts && !risk && <Select label="Score to improve" value={chosenMetric} onChange={setMetric} options={metricsOf(chosenTask) as Record<ModelMetric | "", string>} />}
-                {predicts && (
-                  <Select label="Rows for the test" value={rows} onChange={setRows}>
-                    <option value="">20% of the rows, at random</option>
-                    {roles.dates.map((d) => (
-                      <option key={d} value={d}>
-                        The newest 20%, by {d}
-                      </option>
-                    ))}
-                    <optgroup label="Complete groups, for example patients">
-                      {columns
-                        .filter((c) => c !== chosenTarget && c !== chosenEvent)
-                        .map((c) => (
-                          <option key={c} value={GROUP + c}>
-                            20% of the groups of {c}
-                          </option>
-                        ))}
-                    </optgroup>
-                  </Select>
-                )}
                 <TextField label="Name" value={chosenName} onChange={(e) => setName(e.target.value)} className="w-52" />
               </div>
-              {PACKAGES.includes(chosenAlgorithm) && (
-                <p className="text-xs text-text-muted">This algorithm needs its package. If it is not installed, open a notebook, select Packages and install {chosenAlgorithm}.</p>
-              )}
-              {predicts && (
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={tune} onChange={(e) => setTune(e.target.checked)} />
-                  Search for better settings <span className="text-text-muted">(up to 3 minutes more)</span>
-                </label>
-              )}
               <ColumnChecks legend="Columns to learn from" columns={canLearn} checked={features} onChange={setChecked} />
             </div>
           </details>
+          <ModelLab
+            task={chosenTask}
+            design={design}
+            onChange={setDesign}
+            facts={{ rows: roles.rows, columns: canLearn.filter((c) => features.includes(c)).length, group: group !== "" }}
+            dates={roles.dates}
+            groups={columns.filter((c) => c !== chosenTarget && c !== chosenEvent)}
+          />
           {(error ?? train.error ?? predict.error ?? check.error) && (
             <p role="alert" className="text-danger-text">
               {error ?? plain((train.error ?? predict.error ?? check.error)?.message ?? "")}
@@ -235,6 +209,18 @@ export function ModelsCard({
                 open={i === 0}
                 onPredict={(threshold, outOfFold) => start(() => predict.mutate({ modelId: model.id, datasetId, versionId, steps, options: { threshold, outOfFold } }))}
                 onCheck={() => start(() => check.mutate({ modelId: model.id, datasetId, versionId, steps }))}
+                onUse={(candidate) =>
+                  start(() =>
+                    train.mutate({
+                      datasetId: model.dataset_id,
+                      versionId: model.version_id,
+                      steps: model.steps,
+                      name: `${model.name}: ${candidateName(candidate.algorithm)}`.slice(0, MAX_NAME),
+                      spec: promoted(model.spec, candidate),
+                    }),
+                  )
+                }
+                disabled={running}
                 onDelete={() => remove.mutate(model.id)}
                 onFinding={() => onFinding(model.name, findingText(model))}
               />
@@ -250,12 +236,14 @@ export function ModelsCard({
 function findingText({ spec, result }: Model): string {
   const [score] = result.metrics;
   const rows = result.table?.rows ?? [];
+  const findings = (result.report?.findings ?? []).map((finding) => `• ${plain(finding)}`);
   if (!hasTarget(spec.task)) {
-    return [`• ${plain(result.conclusion)}`, ...rows.slice(0, 5).map((row) => plain(spec.task === "segments" ? `• ${row[0]} (${row[2]} of the rows): ${row[3]}.` : `• Row ${row[0]}: ${row[1]}.`))].join("\n");
+    return [`• ${plain(result.conclusion)}`, ...findings, ...rows.slice(0, 5).map((row) => plain(spec.task === "segments" ? `• ${row[0]} (${row[2]} of the rows): ${row[3]}.` : `• Row ${row[0]}: ${row[1]}.`))].join("\n");
   }
   const top = rows.filter((row) => Number(row[1]) > 0).slice(0, 3);
   return [
     result.report ? `• ${plain(result.conclusion)}` : `• Model of ${spec.target}. ${score?.name}: ${score?.value == null ? "n/a" : formatMetric(score.value)}.`,
+    ...findings,
     ...(top.length > 0 ? [`• The columns that help the most: ${top.map(([name]) => name).join(", ")}.`] : []),
   ].join("\n");
 }

@@ -552,6 +552,13 @@ fn model(model: ModelDto) -> Value {
         for key in ["points", "curve", "inputs", "test_rows"] {
             report.remove(key);
         }
+        // The conclusion of a chart is a text, and its points are for the window.
+        let charts = report.get_mut("charts").and_then(Value::as_array_mut);
+        for chart in charts.into_iter().flatten() {
+            if let Some(chart) = chart.as_object_mut() {
+                chart.retain(|key, _| key == "title" || key == "conclusion");
+            }
+        }
     }
     json!({ "model_id": model.id, "name": model.name, "spec": model.spec, "result": result })
 }

@@ -1,5 +1,6 @@
 //! Trained models of a project (spec 11.15). The Python Worker trains and applies them.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 
 use datara_shared::ids::{DatasetId, DatasetVersionId, ModelId, ProjectId};
@@ -45,15 +46,22 @@ impl ModelTask {
     }
 }
 
-/// The algorithm of a model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// The algorithm of a model. `runtimes/python/worker/algorithms.json` describes each one with its
+/// settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Algorithm {
-    /// Datara compares all algorithms and uses the best one.
+    /// Datara compares the usual algorithms and uses the best one.
     Auto,
     /// Linear regression, logistic regression for a classification, or the model of Cox for a risk.
     Linear,
+    Lasso,
+    ElasticNet,
     NaiveBayes,
+    LinearDiscriminant,
+    DecisionTree,
+    AdaBoost,
+    NeuralNetwork,
     Neighbors,
     RandomForest,
     ExtraTrees,
@@ -66,6 +74,78 @@ pub enum Algorithm {
     Catboost,
     /// The mean of the best algorithms of the comparison.
     Blend,
+    /// A linear model that joins the answers of the other algorithms.
+    Stack,
+    /// The next four find segments.
+    Kmeans,
+    GaussianMixture,
+    Hierarchical,
+    Hdbscan,
+    /// The next three find unusual rows.
+    IsolationForest,
+    OutlierFactor,
+    OneClassSvm,
+}
+
+impl Algorithm {
+    /// Tells if the training compares some algorithms.
+    #[must_use]
+    pub fn compares(self) -> bool {
+        matches!(self, Self::Auto | Self::Blend | Self::Stack)
+    }
+}
+
+/// The settings by hand: the values of each algorithm as texts. The engine checks them.
+pub type AlgorithmSettings = BTreeMap<Algorithm, BTreeMap<String, String>>;
+
+/// How the model fills the blanks of a number column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Blanks {
+    Median,
+    Mean,
+    /// The mean of the nearest rows.
+    Neighbors,
+    /// A small model for each column.
+    Iterative,
+    /// The algorithm reads the blanks. An algorithm that cannot uses the median.
+    Keep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scale {
+    Standard,
+    /// The median and the quartiles, for columns with extreme values.
+    Robust,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Categories {
+    /// One column for each value.
+    OneHot,
+    /// One number for each value.
+    Ordinal,
+}
+
+/// The preparation of the columns inside the model. It learns only from the training rows.
+/// `None` uses the recommendation of Datara for each algorithm.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preparation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blanks: Option<Blanks>,
+    /// Adds a column that tells which values were blank.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blank_marks: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<Scale>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Categories>,
+    /// The most values of a text column. The other values become one group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levels: Option<u8>,
 }
 
 /// The score that selects a model.
@@ -120,6 +200,26 @@ pub struct ModelSpec {
     /// Searches better settings of the algorithms. The training needs more time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tune: bool,
+    /// The algorithms to compare, with `algorithm` as `auto`, `blend` or `stack`. Empty uses the
+    /// usual ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub algorithms: Vec<Algorithm>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: AlgorithmSettings,
+    /// The parts of the cross-validation. `None` uses 5, or 3 with many rows or with a date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folds: Option<u8>,
+    /// The percent of the rows for the test. `None` uses 20.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_share: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparation: Option<Preparation>,
+    /// The number of segments. `None` lets Datara find it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clusters: Option<u8>,
+    /// The percent of the rows that are unusual, as a decimal text. `None` uses 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unusual_percent: Option<String>,
 }
 
 impl ModelSpec {
@@ -176,6 +276,47 @@ pub struct Candidate {
     #[serde(default)]
     pub seconds: Option<f64>,
     pub chosen: bool,
+    /// The algorithms of the candidate with their settings, to train it again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: AlgorithmSettings,
+}
+
+/// What a chart of a model shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartKind {
+    /// The real values and the predictions.
+    Predicted,
+    /// The error of each prediction.
+    Residuals,
+    /// The chances and the real shares.
+    Calibration,
+    /// The score with more rows.
+    Learning,
+    /// The mean prediction for each value of a column.
+    Effect,
+}
+
+/// Some points with a name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChartSeries {
+    pub name: String,
+    pub points: Vec<(f64, f64)>,
+}
+
+/// A chart of a model with its meaning.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelChart {
+    pub kind: ChartKind,
+    pub title: String,
+    /// The names of the axes.
+    pub x: String,
+    pub y: String,
+    /// The texts of the x axis, for a column with categories. The x of a point is then a position.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    pub series: Vec<ChartSeries>,
+    pub conclusion: String,
 }
 
 /// The number of test rows of each real class (a row) and each predicted class (a column).
@@ -258,7 +399,8 @@ pub struct ModelReport {
     pub confusion: Option<Confusion>,
     /// The class of the effects in the table, for a target with two classes.
     pub positive: Option<String>,
-    /// The real value and the prediction of some test rows.
+    /// The real value and the prediction of some test rows. A model after stage 31 has them in
+    /// `charts`.
     pub points: Vec<(f64, f64)>,
     pub inputs: Vec<ModelInput>,
     /// The score of `score_name` on the test rows. A model before stage 19 has none.
@@ -272,6 +414,12 @@ pub struct ModelReport {
     /// The names and the values that another person needs to repeat the training.
     #[serde(default)]
     pub settings: Vec<(String, String)>,
+    /// The charts of the errors and of the most important columns.
+    #[serde(default)]
+    pub charts: Vec<ModelChart>,
+    /// What the analyst can say about the model, and what not.
+    #[serde(default)]
+    pub findings: Vec<String>,
     /// The checks with later data, newest first.
     #[serde(default)]
     pub checks: Vec<ModelCheck>,
@@ -347,6 +495,39 @@ pub fn validate(spec: &ModelSpec, steps: &[Step]) -> Result<(), DomainError> {
         "Select the order of a date or a group, not the two."
     } else if spec.metric.is_some_and(|m| !m.fits(spec.task)) {
         "The metric does not fit this task."
+    } else if !spec.algorithms.is_empty() && !spec.algorithm.compares() {
+        "Select one algorithm, or a list to compare, not the two."
+    } else if spec.algorithms.contains(&Algorithm::Auto) {
+        "The list of algorithms cannot have the automatic selection."
+    } else if spec.folds.is_some_and(|f| !(3..=10).contains(&f)) {
+        "Select from 3 to 10 parts for the validation."
+    } else if spec.test_share.is_some_and(|s| !(10..=40).contains(&s)) {
+        "Select from 10% to 40% of the rows for the test."
+    } else if spec
+        .preparation
+        .as_ref()
+        .is_some_and(|p| p.levels.is_some_and(|l| !(2..=100).contains(&l)))
+    {
+        "Select from 2 to 100 values for a text column."
+    } else if !spec.task.has_target()
+        && (!spec.algorithms.is_empty()
+            || spec.preparation.is_some()
+            || spec.folds.is_some()
+            || spec.test_share.is_some())
+    {
+        "The list of algorithms, the preparation and the test are only for a model that predicts a column."
+    } else if spec.clusters.is_some_and(|c| !(2..=20).contains(&c)) {
+        "Select from 2 to 20 segments."
+    } else if spec.clusters.is_some() && spec.task != ModelTask::Segments {
+        "Only a model of segments has a number of segments."
+    } else if spec.unusual_percent.is_some() && spec.task != ModelTask::Anomalies {
+        "Only a model of unusual rows has a percent of unusual rows."
+    } else if spec
+        .unusual_percent
+        .as_ref()
+        .is_some_and(|p| !p.parse().is_ok_and(|p: f64| (0.1..=50.0).contains(&p)))
+    {
+        "Select from 0.1% to 50% of unusual rows."
     } else {
         return transform::validate(steps);
     };
@@ -385,7 +566,66 @@ mod tests {
             group: None,
             metric: None,
             tune: false,
+            algorithms: vec![],
+            settings: AlgorithmSettings::new(),
+            folds: None,
+            test_share: None,
+            preparation: None,
+            clusters: None,
+            unusual_percent: None,
         }
+    }
+
+    #[test]
+    fn the_design_of_the_user_has_limits_and_survives_a_save() {
+        let text = r#"{"task":"regression","algorithm":"auto","target":"price","features":["size"],
+            "algorithms":["lasso","ada_boost"],"settings":{"lasso":{"alpha":"0.5"}},"folds":4,"test_share":30,
+            "preparation":{"blanks":"neighbors","blank_marks":false,"levels":12}}"#;
+        let spec: ModelSpec = serde_json::from_str(text).unwrap();
+        assert!(validate(&spec, &[]).is_ok());
+        let again: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(serde_json::to_value(&spec).unwrap(), again);
+        let fails = |change: fn(&mut ModelSpec)| {
+            let mut changed = spec.clone();
+            change(&mut changed);
+            validate(&changed, &[]).is_err()
+        };
+        assert!(!fails(|s| s.algorithm = Algorithm::Stack));
+        assert!(fails(|s| s.algorithm = Algorithm::Lasso));
+        assert!(fails(|s| s.algorithms.push(Algorithm::Auto)));
+        assert!(fails(|s| s.folds = Some(2)));
+        assert!(fails(|s| s.test_share = Some(41)));
+        assert!(fails(|s| s.preparation = Some(Preparation {
+            levels: Some(1),
+            ..Preparation::default()
+        })));
+        assert!(fails(|s| s.clusters = Some(3)));
+        assert!(fails(|s| s.unusual_percent = Some("2".into())));
+
+        let groups = |clusters, unusual_percent: Option<&str>, task| ModelSpec {
+            task,
+            algorithm: Algorithm::Auto,
+            clusters,
+            unusual_percent: unusual_percent.map(Into::into),
+            ..self::spec("", &["size"])
+        };
+        assert!(validate(&groups(Some(3), None, ModelTask::Segments), &[]).is_ok());
+        assert!(validate(&groups(Some(21), None, ModelTask::Segments), &[]).is_err());
+        assert!(validate(&groups(None, Some("0.5"), ModelTask::Anomalies), &[]).is_ok());
+        let mut listed = groups(None, None, ModelTask::Segments);
+        listed.algorithms = vec![Algorithm::Hdbscan];
+        assert!(validate(&listed, &[]).is_err());
+        for bad in ["0", "51", "NaN", "many"] {
+            assert!(validate(&groups(None, Some(bad), ModelTask::Anomalies), &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn the_table_of_algorithms_has_all_the_algorithms() {
+        let table = include_str!("../../../runtimes/python/worker/algorithms.json");
+        let names: BTreeMap<Algorithm, serde_json::Value> = serde_json::from_str(table).unwrap();
+        assert_eq!(names.len(), 25);
+        assert!(!names.contains_key(&Algorithm::Auto));
     }
 
     #[test]
