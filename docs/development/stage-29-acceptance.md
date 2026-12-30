@@ -16,6 +16,7 @@ Run `cargo test --workspace` and `pnpm test` to repeat the automated proofs.
 
 | Behavior | Proof |
 | -------- | ----- |
+| Migration 0019 keeps the documents of an older database. | `sqlite/mod.rs`: `an_older_database_keeps_its_documents` |
 | A draft or a research that this version cannot read does not stop the project. The journal keeps the lost steps. | `lab.test.tsx`: `opens with a part that this version cannot read, and tells what it lost` |
 | Undo after **Apply changes** gives the earlier steps. | `lab.test.tsx`: `gives the steps before the last apply as a draft` |
 | The next actions come in the order of their importance, with a maximum of three. | `lab.test.tsx`: `recommends the most important actions, a maximum of three` |
@@ -44,5 +45,7 @@ It covered the start page, the settings, the search, the shortcuts and the views
 - A job does not know who started it. Datara gives a job to the assistant if a call of the assistant came less than 10 seconds before it.
 - The calls of the assistant are in memory. After a restart of Datara, a job that has no entry yet shows **You** as its author.
 - The undo of the steps stays only while the project is open. The steps stay on the disk.
+- A draft keeps the complete list of steps of its table. If an assistant or a schedule changes the steps later, **Apply changes** replaces that change. The earlier version stays in the history.
+- If the user leaves the project while a job applies the steps, the draft stays. The view then shows steps that are not applied, although the table has them.
 - The contrast test checks the pairs of tokens. It does not check the colors that the user selects for a report.
 - The visual check did not use the installed application.
