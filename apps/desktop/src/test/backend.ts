@@ -20,7 +20,7 @@ export const dataset = {
   created_at: "2026-12-18T10:00:00Z",
 };
 
-const detail = {
+export const detail = {
   version_number: 1,
   content_hash: "sha256:bb",
   schema_hash: "sha256:cc",
@@ -108,7 +108,7 @@ export const versions = [
   },
 ];
 
-const savedProfile = {
+export const savedProfile = {
   row_count: 2,
   duplicate_rows: 0,
   correlations: [],

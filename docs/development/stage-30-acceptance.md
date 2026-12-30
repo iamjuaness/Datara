@@ -7,7 +7,7 @@ Run `pnpm test` to repeat the automated proofs.
 
 | # | Criterion | Proof |
 | - | --------- | ----- |
-| 1 | The analyst changes the proposed step to a mean by group, sees the preview and applies it. | `guide.test.tsx`: "lets the analyst change a suggestion and writes the proposal, the change and the reason". The test uses one group column. The engine of stage 28 proves groups by two columns. |
+| 1 | The analyst changes the proposed step to a mean by group, sees the preview and applies it. | `guide.test.tsx`: "lets the analyst change a suggestion and writes the proposal, the change and the reason". "changes a proposed mean to the mean by ranges of age and gender, and applies it" uses two groups, one with ranges. |
 | 2 | The journal shows the proposal, the change and the reason. | The same test reads `why` and `detail` of the journal entry. |
 | 3 | The analyst can change a suggestion of the AI in the same way. | `ai.test.tsx`: "lets the analyst change or dismiss a suggestion of the model" |
 | 4 | A dismissed suggestion does not come back with the same data. | `guide.test.tsx`: "does not show a dismissed suggestion again for the same data". `evidence.test.ts` checks that changed data give another key. |
