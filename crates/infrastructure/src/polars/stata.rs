@@ -27,9 +27,37 @@ const EPOCH_DAYS: i64 = 3_653;
 
 /// Words that cannot be the name of a variable.
 const RESERVED: [&str; 31] = [
-    "_all", "_b", "_coef", "_cons", "_n", "_N", "_pi", "_pred", "_rc", "_skip", "aggregate",
-    "array", "boolean", "break", "byte", "complex", "const", "double", "float", "if", "in", "int",
-    "long", "lower", "numeric", "real", "strL", "str", "using", "void", "with",
+    "_all",
+    "_b",
+    "_coef",
+    "_cons",
+    "_n",
+    "_N",
+    "_pi",
+    "_pred",
+    "_rc",
+    "_skip",
+    "aggregate",
+    "array",
+    "boolean",
+    "break",
+    "byte",
+    "complex",
+    "const",
+    "double",
+    "float",
+    "if",
+    "in",
+    "int",
+    "long",
+    "lower",
+    "numeric",
+    "real",
+    "strL",
+    "str",
+    "using",
+    "void",
+    "with",
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -121,7 +149,10 @@ fn name(text: &str, used: &mut HashSet<String>) -> String {
     let typed = clean
         .strip_prefix("str")
         .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()));
-    if typed || RESERVED.contains(&clean.as_str()) || !clean.starts_with(|c: char| c == '_' || c.is_alphabetic()) {
+    if typed
+        || RESERVED.contains(&clean.as_str())
+        || !clean.starts_with(|c: char| c == '_' || c.is_alphabetic())
+    {
         clean.insert(0, '_');
     }
     let cut = |limit: usize| clean.chars().take(limit).collect::<String>();
@@ -162,7 +193,10 @@ fn save(variables: &[Variable], rows: usize, target: &Path) -> std::io::Result<(
         .ok_or_else(|| std::io::Error::other("Stata holds a maximum of 32767 variables."))?;
     let mut places: Vec<u64> = vec![0];
 
-    write!(out, "<stata_dta><header><release>118</release><byteorder>LSF</byteorder><K>")?;
+    write!(
+        out,
+        "<stata_dta><header><release>118</release><byteorder>LSF</byteorder><K>"
+    )?;
     out.write_all(&count.to_le_bytes())?;
     write!(out, "</K><N>")?;
     out.write_all(&(rows as u64).to_le_bytes())?;
@@ -235,7 +269,8 @@ fn save(variables: &[Variable], rows: usize, target: &Path) -> std::io::Result<(
     write!(out, "<strls>")?;
     for row in 0..rows {
         for (index, variable) in variables.iter().enumerate() {
-            if let (Storage::LongText, Cell::Text(text)) = (variable.storage, variable.cells.get(row))
+            if let (Storage::LongText, Cell::Text(text)) =
+                (variable.storage, variable.cells.get(row))
                 && !text.is_empty()
             {
                 let bytes = u32::try_from(text.len() + 1).map_err(std::io::Error::other)?;
@@ -263,7 +298,12 @@ fn save(variables: &[Variable], rows: usize, target: &Path) -> std::io::Result<(
     out.flush()
 }
 
-fn cell(out: &mut impl Write, variable: &Variable, index: usize, row: usize) -> std::io::Result<()> {
+fn cell(
+    out: &mut impl Write,
+    variable: &Variable,
+    index: usize,
+    row: usize,
+) -> std::io::Result<()> {
     let cell = variable.cells.get(row);
     match variable.storage {
         Storage::Byte => {
@@ -298,13 +338,20 @@ fn cell(out: &mut impl Write, variable: &Variable, index: usize, row: usize) -> 
         Storage::LongText => {
             let used = matches!(cell, Cell::Text(text) if !text.is_empty());
             // Two bytes for the variable and six bytes for the row. An empty text has zeros.
-            let (variable, row) = if used { (index as u64 + 1, row as u64 + 1) } else { (0, 0) };
+            let (variable, row) = if used {
+                (index as u64 + 1, row as u64 + 1)
+            } else {
+                (0, 0)
+            };
             out.write_all(&(variable | (row << 16)).to_le_bytes())
         }
     }
 }
 
-#[expect(clippy::cast_precision_loss, reason = "the storage check keeps the numbers exact")]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the storage check keeps the numbers exact"
+)]
 fn double(cell: Cell<'_>) -> f64 {
     let epoch = jiff::civil::date(1970, 1, 1);
     match cell {

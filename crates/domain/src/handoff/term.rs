@@ -561,7 +561,14 @@ impl Reader<'_> {
         if let Some(function) = statistic {
             let each = matches!(
                 name,
-                "SUMX" | "AVERAGEX" | "MEDIANX" | "MINX" | "MAXX" | "COUNTX" | "STDEVX.S" | "STDEVX.P"
+                "SUMX"
+                    | "AVERAGEX"
+                    | "MEDIANX"
+                    | "MINX"
+                    | "MAXX"
+                    | "COUNTX"
+                    | "STDEVX.S"
+                    | "STDEVX.P"
             );
             if args.len() != 1 + usize::from(each) {
                 return Err(wrong());
@@ -586,7 +593,10 @@ impl Reader<'_> {
             })
         };
         let text = |function: TextFunction| {
-            Ok(Term::TextFunction(function, boxed(self.text(arg(0)?, scope)?)))
+            Ok(Term::TextFunction(
+                function,
+                boxed(self.text(arg(0)?, scope)?),
+            ))
         };
         let part = |part: DatePart| {
             let date = self.value(arg(0)?, scope)?;
@@ -656,13 +666,17 @@ impl Reader<'_> {
             "IF" => {
                 let condition = self.condition(arg(0)?, scope)?;
                 let yes = self.value(arg(1)?, scope)?;
-                let no = args.get(2).map_or(Ok(Term::Blank), |n| self.value(n, scope))?;
+                let no = args
+                    .get(2)
+                    .map_or(Ok(Term::Blank), |n| self.value(n, scope))?;
                 branch(condition, yes, no)
             }
             "IFS" | "SWITCH" => {
                 let conditions = name == "IFS"
                     || matches!(args.first(), Some(Expr::Call { name, .. }) if name == "TRUE");
-                let rest = args.get(usize::from(name == "SWITCH")..).unwrap_or_default();
+                let rest = args
+                    .get(usize::from(name == "SWITCH")..)
+                    .unwrap_or_default();
                 let (pairs, last) = rest.as_chunks::<2>();
                 if pairs.is_empty() || (name == "IFS" && !last.is_empty()) {
                     return Err(wrong());
@@ -825,7 +839,9 @@ pub fn moment(text: &str, kind: Kind) -> Result<Term> {
             let at: jiff::civil::DateTime = clean.replacen(' ', "T", 1).parse().map_err(bad)?;
             Ok(Term::Datetime(at.to_string()))
         }
-        _ => Err(format!("the text \"{text}\" is not a date such as 2026-12-31")),
+        _ => Err(format!(
+            "the text \"{text}\" is not a date such as 2026-12-31"
+        )),
     }
 }
 

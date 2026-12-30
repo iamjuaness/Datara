@@ -58,7 +58,9 @@ impl dax::Fields for Fields<'_> {
         if self.names.contains(name) {
             Ok(dax::bracket(name))
         } else {
-            Err(format!("it uses the measure {name}, which has no translation"))
+            Err(format!(
+                "it uses the measure {name}, which has no translation"
+            ))
         }
     }
 }

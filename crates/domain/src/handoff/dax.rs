@@ -190,10 +190,7 @@ impl Writer<'_> {
         let table = self.fields.table();
         match condition {
             None => Ok(table),
-            Some(condition) => Ok(format!(
-                "FILTER({table}, {})",
-                self.truth(condition, true)?
-            )),
+            Some(condition) => Ok(format!("FILTER({table}, {})", self.truth(condition, true)?)),
         }
     }
 

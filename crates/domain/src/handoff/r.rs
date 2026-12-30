@@ -5,8 +5,8 @@
 
 use crate::dataset::transform::{
     AggregateFunction, Aggregation, Band, BinMethod, ColumnType, Condition, EncodeMode, Fallback,
-    FillStrategy, JoinKind, OutlierAction, OutlierMethod, ScaleMode, Step, TextCase, WindowFunction,
-    number, numbers, split_names,
+    FillStrategy, JoinKind, OutlierAction, OutlierMethod, ScaleMode, Step, TextCase,
+    WindowFunction, number, numbers, split_names,
 };
 use crate::formula::BinaryOp;
 
@@ -84,7 +84,9 @@ fn as_text(column: &str, kind: Kind) -> Result<String> {
         Kind::Bool => format!("tolower(as.character({x}))"),
         Kind::Date => format!("format({x})"),
         Kind::Float | Kind::Datetime => {
-            return Err(format!("R writes the values of {column} as text in another way"));
+            return Err(format!(
+                "R writes the values of {column} as text in another way"
+            ));
         }
     })
 }
@@ -156,16 +158,28 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 Condition::IsNull => format!("is.na({x})"),
                 Condition::IsNotNull => format!("!is.na({x})"),
                 Condition::Contains => {
-                    format!("grepl({part}, tolower({}), fixed = TRUE)", as_text(column, kind)?)
+                    format!(
+                        "grepl({part}, tolower({}), fixed = TRUE)",
+                        as_text(column, kind)?
+                    )
                 }
                 Condition::NotContains => {
-                    format!("!grepl({part}, tolower({}), fixed = TRUE)", as_text(column, kind)?)
+                    format!(
+                        "!grepl({part}, tolower({}), fixed = TRUE)",
+                        as_text(column, kind)?
+                    )
                 }
                 Condition::StartsWith => {
-                    format!("is_true(startsWith(tolower({}), {part}))", as_text(column, kind)?)
+                    format!(
+                        "is_true(startsWith(tolower({}), {part}))",
+                        as_text(column, kind)?
+                    )
                 }
                 Condition::EndsWith => {
-                    format!("is_true(endsWith(tolower({}), {part}))", as_text(column, kind)?)
+                    format!(
+                        "is_true(endsWith(tolower({}), {part}))",
+                        as_text(column, kind)?
+                    )
                 }
                 Condition::In | Condition::NotIn => {
                     let mut known: Vec<String> = values
@@ -352,8 +366,7 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                     FillStrategy::Interpolate => format!("interpolate({x})"),
                 })
             };
-            let grouped =
-                *strategy != FillStrategy::Value && !(by.is_empty() && bands.is_empty());
+            let grouped = *strategy != FillStrategy::Value && !(by.is_empty() && bands.is_empty());
             let mut lines = Vec::new();
             if flag.is_some() {
                 lines.push(format!("blank <- is.na({x})"));
@@ -400,7 +413,10 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 Some(to) => value(to, kind)?,
                 None => "NA".to_owned(),
             };
-            vec![format!("{x}[is_true({x} == {})] <- {to}", value(from, kind)?)]
+            vec![format!(
+                "{x}[is_true({x} == {})] <- {to}",
+                value(from, kind)?
+            )]
         }
         Step::RemoveOutliers {
             column,
@@ -639,13 +655,19 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 };
                 (format!("c({})", edges(&limits)), names)
             } else if labels.is_empty() {
-                return Err("R writes the numbers in the names of the ranges in another way".to_owned());
+                return Err(
+                    "R writes the numbers in the names of the ranges in another way".to_owned(),
+                );
             } else {
                 let points = format!(
                     "cut_points({x}, {}, equal_width = {}{})",
                     count.unwrap_or(2),
                     logical(*method == BinMethod::Width),
-                    if kind(column)? == Kind::Int { ", whole_number = TRUE" } else { "" }
+                    if kind(column)? == Kind::Int {
+                        ", whole_number = TRUE"
+                    } else {
+                        ""
+                    }
                 );
                 (points, labels.clone())
             };
@@ -664,8 +686,10 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
         } => {
             let kind = kind(column)?;
             let x = cell(column);
-            let known: Vec<String> =
-                values.iter().map(|v| value(v, kind)).collect::<Result<_>>()?;
+            let known: Vec<String> = values
+                .iter()
+                .map(|v| value(v, kind))
+                .collect::<Result<_>>()?;
             let new: Vec<(String, String)> = match how {
                 EncodeMode::OneHot => values
                     .iter()
@@ -687,7 +711,11 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 ];
                 let last = new.len() - 1;
                 lines.extend(new.iter().enumerate().map(|(i, (name, code))| {
-                    format!("  {} = {code}{}", text(name), if i == last { "" } else { "," })
+                    format!(
+                        "  {} = {code}{}",
+                        text(name),
+                        if i == last { "" } else { "," }
+                    )
                 }));
                 lines.push(")".to_owned());
                 lines.push(
@@ -695,7 +723,9 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 );
                 lines
             } else {
-                new.iter().flat_map(|(name, code)| set(name, code)).collect()
+                new.iter()
+                    .flat_map(|(name, code)| set(name, code))
+                    .collect()
             }
         }
         Step::Scale { column, how, name } => {
@@ -898,7 +928,11 @@ fn cast(column: &str, from: Kind, to: ColumnType) -> Result<Vec<String>> {
         (Kind::Int | Kind::Float, ColumnType::Boolean) => format!("({x} != 0)"),
         (Kind::Date, ColumnType::Datetime) => format!("as.POSIXct(format({x}), tz = \"UTC\")"),
         (Kind::Datetime, ColumnType::Date) => format!("as.Date({x}, tz = \"UTC\")"),
-        _ => return Err(format!("the change of {column} to {to:?} is different in R")),
+        _ => {
+            return Err(format!(
+                "the change of {column} to {to:?} is different in R"
+            ));
+        }
     };
     Ok(set(column, &value))
 }

@@ -49,23 +49,26 @@ impl Cells {
             .iter()
             .map(|column| {
                 let series = column.as_materialized_series().rechunk();
-                let int = |series: &Series| Ok(series.strict_cast(&DataType::Int64)?.i64()?.clone());
-                let values = match series.dtype() {
-                    DataType::Boolean => Values::Bool(series.bool()?.clone()),
-                    DataType::Float32 | DataType::Float64 => {
-                        Values::Float(series.strict_cast(&DataType::Float64)?.f64()?.clone())
-                    }
-                    DataType::Date => Values::Date(int(&series)?),
-                    DataType::Datetime(_, None) => Values::Datetime(int(&series.strict_cast(
-                        &DataType::Datetime(TimeUnit::Microseconds, None),
-                    )?)?),
-                    // A number that is too large for 64 bits stays complete as text.
-                    dtype if dtype.is_integer() => match int(&series) {
-                        PolarsResult::Ok(values) => Values::Int(values),
-                        Err(_) => Values::Text(series.strict_cast(&DataType::String)?.str()?.clone()),
-                    },
-                    _ => Values::Text(series.strict_cast(&DataType::String)?.str()?.clone()),
-                };
+                let int =
+                    |series: &Series| Ok(series.strict_cast(&DataType::Int64)?.i64()?.clone());
+                let values =
+                    match series.dtype() {
+                        DataType::Boolean => Values::Bool(series.bool()?.clone()),
+                        DataType::Float32 | DataType::Float64 => {
+                            Values::Float(series.strict_cast(&DataType::Float64)?.f64()?.clone())
+                        }
+                        DataType::Date => Values::Date(int(&series)?),
+                        DataType::Datetime(_, None) => Values::Datetime(int(&series
+                            .strict_cast(&DataType::Datetime(TimeUnit::Microseconds, None))?)?),
+                        // A number that is too large for 64 bits stays complete as text.
+                        dtype if dtype.is_integer() => match int(&series) {
+                            PolarsResult::Ok(values) => Values::Int(values),
+                            Err(_) => {
+                                Values::Text(series.strict_cast(&DataType::String)?.str()?.clone())
+                            }
+                        },
+                        _ => Values::Text(series.strict_cast(&DataType::String)?.str()?.clone()),
+                    };
                 Ok(Self {
                     name: column.name().to_string(),
                     values,

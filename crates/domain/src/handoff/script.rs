@@ -339,9 +339,11 @@ pub(super) fn write(
         let more: Vec<usize> = (0..used.len())
             .filter(|i| !used[*i])
             .filter(|i| {
-                language.helpers.iter().zip(&used).any(|((_, code), used)| {
-                    *used && calls(code, language.helpers[*i].0)
-                })
+                language
+                    .helpers
+                    .iter()
+                    .zip(&used)
+                    .any(|((_, code), used)| *used && calls(code, language.helpers[*i].0))
             })
             .collect();
         if more.is_empty() {
@@ -398,7 +400,15 @@ fn section(
         ));
     }
     lines.push(read(&format!("data/{}.parquet", table.file_name)));
-    let related = |step: &Step| matches!(step, Step::Join { prefix: Some(_), .. });
+    let related = |step: &Step| {
+        matches!(
+            step,
+            Step::Join {
+                prefix: Some(_),
+                ..
+            }
+        )
+    };
     for (index, applied) in table.recipe.iter().enumerate().skip(table.hidden) {
         lines.push(String::new());
         lines.push(format!("# {}. {}", index + 1, one_line(&applied.text)));

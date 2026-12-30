@@ -187,7 +187,10 @@ pub(super) fn write_sheet(
         for (row, index) in (1_u32..).zip(0..df.height()) {
             let written = match column.get(index) {
                 Cell::Null => continue,
-                #[expect(clippy::cast_precision_loss, reason = "the number has 15 digits or less")]
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "the number has 15 digits or less"
+                )]
                 Cell::Int(value) if value.unsigned_abs() <= MAX_XLSX_INT => {
                     sheet.write_number(row, col, value as f64)
                 }

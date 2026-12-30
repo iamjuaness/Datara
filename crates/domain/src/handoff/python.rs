@@ -78,7 +78,9 @@ pub(super) fn text(value: &str) -> String {
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             // The marks that change the direction of the text can hide code.
-            c if c.is_control() || matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}') => {
+            c if c.is_control()
+                || matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}') =>
+            {
                 out.push_str(&format!("\\u{:04x}", c as u32));
             }
             c => out.push(c),
@@ -134,9 +136,15 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
         )],
         Step::Cast { column, to } => cast(column, kind(column)?, *to)?,
         Step::ParseDate { column, format } => {
-            let codes: Vec<char> = format.split('%').skip(1).filter_map(|p| p.chars().next()).collect();
+            let codes: Vec<char> = format
+                .split('%')
+                .skip(1)
+                .filter_map(|p| p.chars().next())
+                .collect();
             if codes.iter().any(|c| !DATE_CODES.contains(c)) {
-                return Err(format!("the date format {format} has a code that is different in Python"));
+                return Err(format!(
+                    "the date format {format} has a code that is different in Python"
+                ));
             }
             let time = if format.contains("%H") || format.contains("%I") {
                 ", time=True"
@@ -176,7 +184,9 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
             keep(&match condition {
                 Condition::IsNull => format!("{x}.isna()"),
                 Condition::IsNotNull => format!("{x}.notna()"),
-                Condition::Contains => format!("is_true({lower}.str.contains({part}, regex=False))"),
+                Condition::Contains => {
+                    format!("is_true({lower}.str.contains({part}, regex=False))")
+                }
                 Condition::NotContains => {
                     format!("~is_true({lower}.str.contains({part}, regex=False))")
                 }
@@ -193,7 +203,8 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                     } else {
                         String::new()
                     };
-                    let found = format!("(({x}.isin([{}]) & {x}.notna()){blank})", known.join(", "));
+                    let found =
+                        format!("(({x}.isin([{}]) & {x}.notna()){blank})", known.join(", "));
                     if *condition == Condition::In {
                         found
                     } else {
@@ -237,14 +248,22 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
             } else {
                 format!("subset={}, ", list(columns))
             };
-            vec![format!("df = df.drop_duplicates({subset}ignore_index=True)")]
+            vec![format!(
+                "df = df.drop_duplicates({subset}ignore_index=True)"
+            )]
         }
-        Step::Aggregate { by, aggregations, .. } => {
+        Step::Aggregate {
+            by, aggregations, ..
+        } => {
             let mut results = Vec::new();
             let measures = aggregations
                 .iter()
                 .any(|a| a.function == AggregateFunction::Measure);
-            let rows = if by.is_empty() || measures { "g" } else { "groups" };
+            let rows = if by.is_empty() || measures {
+                "g"
+            } else {
+                "groups"
+            };
             for aggregation in aggregations {
                 let name = text(&aggregation.output_name());
                 let column = aggregation.column.as_deref().unwrap_or_default();
@@ -301,8 +320,11 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 .as_ref()
                 .map(|p| format!(", prefix={}", text(p)))
                 .unwrap_or_default();
-            let joined =
-                |how: &str| vec![format!("df = join(df, other, \"{how}\", on=[{on}]{prefix})")];
+            let joined = |how: &str| {
+                vec![format!(
+                    "df = join(df, other, \"{how}\", on=[{on}]{prefix})"
+                )]
+            };
             let mut lines = vec![format!("other = read_table({})", text(&other.file))];
             lines.extend(match how {
                 JoinKind::Inner => joined("inner"),
@@ -346,7 +368,11 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
         } => {
             let kind = kind(column)?;
             let x = cell(column);
-            let whole = if kind == Kind::Int { ", whole_number=True" } else { "" };
+            let whole = if kind == Kind::Int {
+                ", whole_number=True"
+            } else {
+                ""
+            };
             let filled = |x: &str| {
                 Ok::<_, Reason>(match strategy {
                     FillStrategy::Value => {
@@ -362,8 +388,7 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                     FillStrategy::Interpolate => format!("interpolate({x}{whole})"),
                 })
             };
-            let grouped =
-                *strategy != FillStrategy::Value && !(by.is_empty() && bands.is_empty());
+            let grouped = *strategy != FillStrategy::Value && !(by.is_empty() && bands.is_empty());
             let mut lines = Vec::new();
             if flag.is_some() {
                 lines.push(format!("blank = {x}.isna()"));
@@ -518,7 +543,10 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
             rows.saturating_sub(1)
         )],
         Step::RemoveRows { rows } => {
-            let rows: Vec<String> = rows.iter().map(|r| r.saturating_sub(1).to_string()).collect();
+            let rows: Vec<String> = rows
+                .iter()
+                .map(|r| r.saturating_sub(1).to_string())
+                .collect();
             vec![format!(
                 "df = df[~df.reset_index(drop=True).index.isin([{}])].reset_index(drop=True)",
                 rows.join(", ")
@@ -608,9 +636,8 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                     if *descending { "False" } else { "True" }
                 )
             };
-            let rolling = |function: &str| {
-                format!("{x}.rolling({}, min_periods=1).{function}()", near(3))
-            };
+            let rolling =
+                |function: &str| format!("{x}.rolling({}, min_periods=1).{function}()", near(3));
             let result = match function {
                 WindowFunction::Rank => rank("min"),
                 WindowFunction::DenseRank => rank("dense"),
@@ -667,8 +694,16 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 let points = format!(
                     "cut_points({x}, {}, equal_width={}{})",
                     count.unwrap_or(2),
-                    if *method == BinMethod::Width { "True" } else { "False" },
-                    if kind(column)? == Kind::Int { ", whole_number=True" } else { "" }
+                    if *method == BinMethod::Width {
+                        "True"
+                    } else {
+                        "False"
+                    },
+                    if kind(column)? == Kind::Int {
+                        ", whole_number=True"
+                    } else {
+                        ""
+                    }
                 );
                 let names = if labels.is_empty() {
                     format!("range_names({x}, points)")
@@ -689,8 +724,10 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
         } => {
             let kind = kind(column)?;
             let x = cell(column);
-            let known: Vec<String> =
-                values.iter().map(|v| value(v, kind)).collect::<Result<_>>()?;
+            let known: Vec<String> = values
+                .iter()
+                .map(|v| value(v, kind))
+                .collect::<Result<_>>()?;
             let new: Vec<(String, String)> = match how {
                 EncodeMode::OneHot => values
                     .iter()
@@ -713,7 +750,10 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                     format!("place = df.columns.get_loc({})", text(column)),
                     format!("new = pd.DataFrame({{"),
                 ];
-                lines.extend(new.iter().map(|(name, code)| format!("    {}: {code},", text(name))));
+                lines.extend(
+                    new.iter()
+                        .map(|(name, code)| format!("    {}: {code},", text(name))),
+                );
                 lines.push("})".to_owned());
                 lines.push(
                     "df = pd.concat([df.iloc[:, :place], new, df.iloc[:, place + 1 :]], axis=1)"
@@ -721,7 +761,9 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 );
                 lines
             } else {
-                new.iter().flat_map(|(name, code)| set(name, code)).collect()
+                new.iter()
+                    .flat_map(|(name, code)| set(name, code))
+                    .collect()
             }
         }
         Step::Scale { column, how, name } => {
@@ -787,7 +829,8 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
 /// Why a script does not fill dates on a straight line.
 pub(super) const LINE: &str = "Datara rounds the dates between two dates in its own way";
 /// Why a script does not use some patterns.
-pub(super) const EMPTY: &str = "the pattern fits an empty text, and each tool changes it in its own way";
+pub(super) const EMPTY: &str =
+    "the pattern fits an empty text, and each tool changes it in its own way";
 
 fn compiled(pattern: &pattern::Pattern) -> String {
     format!("pattern = re.compile({})", text(&pattern.text("\\Z")))
@@ -852,7 +895,11 @@ fn cast(column: &str, from: Kind, to: ColumnType) -> Result<Vec<String>> {
         (Kind::Int | Kind::Float, ColumnType::Boolean) => format!("({x} != 0)"),
         (Kind::Date, ColumnType::Datetime) => arrow("timestamp[us]"),
         (Kind::Datetime, ColumnType::Date) => arrow("date32"),
-        _ => return Err(format!("the change of {column} to {to:?} is different in pandas")),
+        _ => {
+            return Err(format!(
+                "the change of {column} to {to:?} is different in pandas"
+            ));
+        }
     };
     Ok(set(column, &value))
 }

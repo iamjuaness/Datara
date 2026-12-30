@@ -159,10 +159,12 @@ fn read_columns(table: &Table, used: &mut HashSet<String>) -> (Vec<Column>, Vec<
     let clean: Vec<String> = table
         .columns
         .iter()
-        .map(|c| match one_line(&c.name).replace('[', "(").replace(']', ")") {
-            name if name.is_empty() => "Column".to_owned(),
-            name => name,
-        })
+        .map(
+            |c| match one_line(&c.name).replace('[', "(").replace(']', ")") {
+                name if name.is_empty() => "Column".to_owned(),
+                name => name,
+            },
+        )
         .collect();
     let headers = unique_names(clean.iter().map(String::as_str));
     let mut steps = Vec::new();

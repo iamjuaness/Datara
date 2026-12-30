@@ -73,10 +73,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader + HandoffWriter>
             if detail.dataset.project_id != project_id {
                 return Err(invalid("A table is in another project."));
             }
-            if !details
-                .iter()
-                .any(|d: &DatasetDetail| d.dataset.id == *id)
-            {
+            if !details.iter().any(|d: &DatasetDetail| d.dataset.id == *id) {
                 details.push(detail);
             }
         }
@@ -130,10 +127,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader + HandoffWriter>
         job: &JobContext,
     ) -> Result<(), DomainError> {
         let target = request.target.ok_or_else(|| {
-            DomainError::new(
-                ErrorCode::ValidationFailed,
-                "Select where the export goes.",
-            )
+            DomainError::new(ErrorCode::ValidationFailed, "Select where the export goes.")
         })?;
         let job = job.part(0.0, 1.0, "");
         let progress = Arc::new(move |done: f32, message: &str| {
@@ -260,9 +254,8 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader + HandoffWriter>
             let other = self.get(dataset_id).await?;
             private |= other.version.id != version_id && {
                 let versions = self.datasets.versions(dataset_id).await?;
-                let masks = |v: &DatasetVersion| {
-                    v.steps.iter().any(|s| matches!(s, Step::Mask { .. }))
-                };
+                let masks =
+                    |v: &DatasetVersion| v.steps.iter().any(|s| matches!(s, Step::Mask { .. }));
                 versions.iter().any(masks)
             };
             if inputs.contains_key(&version_id) {

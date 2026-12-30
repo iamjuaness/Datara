@@ -68,18 +68,13 @@ fn is_key(file: &Path, column: &str) -> Result<bool, DomainError> {
     let found = scan(file)?
         .select([
             len().cast(DataType::UInt64).alias("rows"),
-            plain
-                .n_unique()
-                .cast(DataType::UInt64)
-                .alias("different"),
-            text.is_null()
-                .sum()
-                .cast(DataType::UInt64)
-                .alias("blank"),
+            plain.n_unique().cast(DataType::UInt64).alias("different"),
+            text.is_null().sum().cast(DataType::UInt64).alias("blank"),
         ])
         .collect()
         .map_err(error)?;
-    let read = |name: &str| -> PolarsResult<u64> { Ok(found.column(name)?.u64()?.get(0).unwrap_or(0)) };
+    let read =
+        |name: &str| -> PolarsResult<u64> { Ok(found.column(name)?.u64()?.get(0).unwrap_or(0)) };
     Ok(read("blank").map_err(error)? == 0
         && read("rows").map_err(error)? == read("different").map_err(error)?)
 }
@@ -93,7 +88,10 @@ fn read(rows: &Extract) -> Result<DataFrame, DomainError> {
 
 /// Writes to a partial file or folder first, so a failure or a cancelled job leaves nothing.
 fn write(output: &Output, target: &Path, progress: &Progress) -> Result<(), DomainError> {
-    let partial = partial_path(target);
+    // A name that a user does not use for their own files, because the next line removes it.
+    let mut name = target.as_os_str().to_owned();
+    name.push(".datara");
+    let partial = partial_path(Path::new(&name));
     remove(&partial);
     let result = match output {
         Output::Folder { files, data } => {
@@ -139,7 +137,10 @@ fn folder(
     target: &Path,
     progress: &Progress,
 ) -> Result<(), DomainError> {
-    let paths = files.iter().map(|f| &f.path).chain(data.iter().map(|d| &d.path));
+    let paths = files
+        .iter()
+        .map(|f| &f.path)
+        .chain(data.iter().map(|d| &d.path));
     for path in paths {
         let length = target.join(path).display().to_string().chars().count();
         if length > MAX_PATH {
@@ -152,7 +153,9 @@ fn folder(
         }
     }
     let create = |path: &str| -> Result<PathBuf, DomainError> {
-        let path = path.split('/').fold(partial.to_owned(), |p, part| p.join(part));
+        let path = path
+            .split('/')
+            .fold(partial.to_owned(), |p, part| p.join(part));
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| save_error(parent, &e.to_string()))?;
         }
@@ -227,9 +230,7 @@ fn write_texts(
     rows: &[Vec<String>],
 ) -> Result<(), rust_xlsxwriter::XlsxError> {
     let head = Format::new().set_bold().set_background_color("DDE3EA");
-    let body = Format::new()
-        .set_text_wrap()
-        .set_align(FormatAlign::Top);
+    let body = Format::new().set_text_wrap().set_align(FormatAlign::Top);
     for (row, cells) in (0_u32..).zip(rows) {
         for (column, cell) in (0_u16..).zip(cells) {
             let format = if row == 0 { &head } else { &body };

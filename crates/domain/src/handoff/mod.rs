@@ -474,13 +474,13 @@ fn workbook(project: &Project) -> Plan {
                 meaning,
             ]));
         }
-        steps.push(row(&[&table.name, "0", &format!("Import {}", table.source)]));
+        steps.push(row(&[
+            &table.name,
+            "0",
+            &format!("Import {}", table.source),
+        ]));
         for (index, applied) in table.recipe.iter().enumerate() {
-            steps.push(row(&[
-                &table.name,
-                &(index + 1).to_string(),
-                &applied.text,
-            ]));
+            steps.push(row(&[&table.name, &(index + 1).to_string(), &applied.text]));
         }
     }
     let names = sheet_names(

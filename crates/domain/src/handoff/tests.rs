@@ -43,7 +43,11 @@ fn project() -> Project {
         .insert("Unidades".into(), "The units\nof a sale".into());
     let products = table(
         "Productos",
-        vec![column("Producto", "String"), column("producto", "Int64"), column("Costo", "Float64")],
+        vec![
+            column("Producto", "String"),
+            column("producto", "Int64"),
+            column("Costo", "Float64"),
+        ],
     );
     let link = Relationship {
         from: sales.id,
@@ -117,7 +121,10 @@ fn a_measure_becomes_dax_with_the_same_blanks() {
             format!("DISTINCTCOUNTNOBLANK({table}[Producto])"),
         ),
         // A sum has no blank in Datara, so the second value never shows.
-        ("COALESCE(SUM([Unidades]), 9)", format!("(SUM({units}) + 0)")),
+        (
+            "COALESCE(SUM([Unidades]), 9)",
+            format!("(SUM({units}) + 0)"),
+        ),
         // An average can be blank, and then the difference is blank. DAX reads a blank as 0.
         (
             "AVERAGE([Unidades]) - 1",
@@ -152,7 +159,10 @@ fn a_measure_without_an_exact_translation_is_in_the_list_with_its_reason() {
     ] {
         let reason = dax(formula).unwrap_err();
         assert!(reason.ends_with('.'), "{formula}: {reason}");
-        assert!(reason.starts_with(char::is_uppercase), "{formula}: {reason}");
+        assert!(
+            reason.starts_with(char::is_uppercase),
+            "{formula}: {reason}"
+        );
     }
     // The name of a column of the same table is not free, and a measure that uses it stops too.
     let plan = plan(
@@ -178,7 +188,10 @@ fn a_power_bi_project_has_the_files_and_the_rules_of_the_format() {
     let Output::Folder { files, data } = &plan.output else {
         panic!("the output is a folder");
     };
-    for f in files.iter().filter(|f| !f.path.ends_with(".tmdl") && !f.path.ends_with(".md")) {
+    for f in files
+        .iter()
+        .filter(|f| !f.path.ends_with(".tmdl") && !f.path.ends_with(".md"))
+    {
         let json: serde_json::Value = serde_json::from_str(&f.text).unwrap();
         let schema = json["$schema"].as_str().unwrap();
         assert!(
@@ -197,11 +210,14 @@ fn a_power_bi_project_has_the_files_and_the_rules_of_the_format() {
     let model = file(&plan, "model.tmdl");
     assert!(model.contains("\nref table 'Año''s [ventas]'\nref table Productos\n"));
     let relationships = file(&plan, "relationships.tmdl");
-    assert!(relationships.contains(
-        "\tfromColumn: 'Año''s [ventas]'.Producto\n\ttoColumn: Productos.Producto\n"
-    ));
+    assert!(
+        relationships
+            .contains("\tfromColumn: 'Año''s [ventas]'.Producto\n\ttoColumn: Productos.Producto\n")
+    );
     let sales = file(&plan, "ventas_.tmdl");
-    assert!(sales.starts_with("table 'Año''s [ventas]'\n\n\t/// SUM([Unidades])\n\tmeasure Total = "));
+    assert!(
+        sales.starts_with("table 'Año''s [ventas]'\n\n\t/// SUM([Unidades])\n\tmeasure Total = ")
+    );
     assert!(sales.contains("\t/// The units of a sale\n\tcolumn Unidades\n\t\tdataType: int64\n"));
     assert!(sales.contains("\tcolumn 'a]b=c'\n\t\tdataType: boolean\n"));
     assert!(sales.contains("\t\tsourceColumn: Precio & \"IVA\"\n"));
@@ -221,9 +237,16 @@ fn a_power_bi_project_has_the_files_and_the_rules_of_the_format() {
         let mut before = 0;
         for line in f.text.lines().filter(|l| !l.is_empty()) {
             let level = line.len() - line.trim_start_matches('\t').len();
-            assert!(!line.starts_with(' ') && !line.ends_with([' ', '\t']), "{line:?}");
+            assert!(
+                !line.starts_with(' ') && !line.ends_with([' ', '\t']),
+                "{line:?}"
+            );
             // The code of a partition is one level deeper than its properties.
-            assert!(level <= before + 1 || line.trim() == "let", "{}: {line}", f.path);
+            assert!(
+                level <= before + 1 || line.trim() == "let",
+                "{}: {line}",
+                f.path
+            );
             before = level;
         }
     }
@@ -233,7 +256,10 @@ fn a_power_bi_project_has_the_files_and_the_rules_of_the_format() {
         .filter(|f| f.text.contains("exports"))
         .map(|f| f.path.as_str())
         .collect();
-    assert_eq!(with_path, ["Ventas 2026.SemanticModel/definition/expressions.tmdl"]);
+    assert_eq!(
+        with_path,
+        ["Ventas 2026.SemanticModel/definition/expressions.tmdl"]
+    );
 }
 
 #[test]
@@ -252,7 +278,10 @@ fn power_bi_gets_only_relationships_that_it_accepts() {
 fn tableau_gets_calculated_fields_and_one_way_between_two_tables() {
     let mut project = with_measures(&[
         ("Total", "SUM([Unidades]) / COUNTROWS()"),
-        ("Mean of paid", "CALCULATE(AVERAGE([Precio & \"IVA\"]), [a]]b=c] = TRUE())"),
+        (
+            "Mean of paid",
+            "CALCULATE(AVERAGE([Precio & \"IVA\"]), [a]]b=c] = TRUE())",
+        ),
         ("First", "MIN([Producto])"),
     ]);
     let again = project.relationships[0].clone();
@@ -272,7 +301,9 @@ fn tableau_gets_calculated_fields_and_one_way_between_two_tables() {
         )),
         "{tds}"
     );
-    assert!(tds.contains("formula='AVG(IF ([a)b=c] = TRUE) THEN [Precio &amp; &quot;IVA&quot;] END)'"));
+    assert!(
+        tds.contains("formula='AVG(IF ([a)b=c] = TRUE) THEN [Precio &amp; &quot;IVA&quot;] END)'")
+    );
     assert!(tds.contains("<column caption='a]b=c' datatype='boolean' name='[a)b=c]'"));
     // The column of the second table with the same name has the name of its file.
     assert!(tds.contains("<expression op='[Producto (Productos.csv)]' />"));
@@ -348,8 +379,15 @@ fn a_script_stops_at_a_step_without_a_translation() {
     let Output::Folder { data, .. } = &plan.output else {
         panic!("the output is a folder");
     };
-    assert!(data.iter().any(|d| d.path.ends_with("_step_3.parquet") && d.rows.steps.len() == 3));
-    assert!(plan.notes.iter().any(|n| n.contains("step 3") && n.contains("random")));
+    assert!(
+        data.iter()
+            .any(|d| d.path.ends_with("_step_3.parquet") && d.rows.steps.len() == 3)
+    );
+    assert!(
+        plan.notes
+            .iter()
+            .any(|n| n.contains("step 3") && n.contains("random"))
+    );
     // The table with a stop is the last one, so the other tables have a result.
     let stop = python.find("NotImplementedError").unwrap();
     assert!(python.find("results/Productos.parquet").unwrap() < stop);
@@ -373,25 +411,36 @@ fn hidden_values_never_go_to_an_export() {
         let mut project = project();
         let before = project.tables[0].columns.clone();
         project.tables[0].hidden = 2;
-        project.tables[0].recipe = [(filter.clone(), sentence.as_str()), (mask.clone(), "Hide Producto")]
-            .into_iter()
-            .map(|(step, text)| Applied {
-                step,
-                text: text.into(),
-                before: before.clone(),
-                private_input: false,
-            })
-            .collect();
+        project.tables[0].recipe = [
+            (filter.clone(), sentence.as_str()),
+            (mask.clone(), "Hide Producto"),
+        ]
+        .into_iter()
+        .map(|(step, text)| Applied {
+            step,
+            text: text.into(),
+            before: before.clone(),
+            private_input: false,
+        })
+        .collect();
         let plan = plan(tool, &project);
         let Output::Folder { files, data } = &plan.output else {
             panic!("the output is a folder");
         };
         for f in files {
-            assert!(!f.text.contains("García") && !f.text.contains("secret"), "{}", f.path);
+            assert!(
+                !f.text.contains("García") && !f.text.contains("secret"),
+                "{}",
+                f.path
+            );
         }
         // A file reads the current version, or the first version with the steps that hide values.
         for d in data {
-            assert!(d.rows.source != Path::new("base.parquet") || d.rows.steps.len() == 2 || d.path.contains("Productos"));
+            assert!(
+                d.rows.source != Path::new("base.parquet")
+                    || d.rows.steps.len() == 2
+                    || d.path.contains("Productos")
+            );
         }
     }
 }
@@ -399,7 +448,15 @@ fn hidden_values_never_go_to_an_export() {
 #[test]
 fn names_are_safe_and_unique_in_each_place() {
     assert_eq!(
-        sheet_names(["a/b:c", "A b c", "'x'", "history", "", &"n".repeat(40), &"N".repeat(35)]),
+        sheet_names([
+            "a/b:c",
+            "A b c",
+            "'x'",
+            "history",
+            "",
+            &"n".repeat(40),
+            &"N".repeat(35)
+        ]),
         [
             "a b c".to_owned(),
             "A b c (2)".to_owned(),

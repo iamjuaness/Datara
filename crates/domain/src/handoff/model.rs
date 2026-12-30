@@ -39,7 +39,10 @@ impl Names for Model<'_> {
                 })
                 .count();
             if links != 1 {
-                return Err(format!("the table {} has no single relationship", table.name));
+                return Err(format!(
+                    "the table {} has no single relationship",
+                    table.name
+                ));
             }
         }
         let kind = Kind::of(&column.data_type)
