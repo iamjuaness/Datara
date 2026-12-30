@@ -182,7 +182,7 @@
   {
     "name": "train_model",
     "title": "Train a model",
-    "description": "Trains a machine learning model and tests it with rows that it did not see. Use the algorithm `auto` to compare all of them. Do not put an identifier or a column that is known only after the target in `features`.",
+    "description": "Trains a machine learning model and tests it with rows that it did not see. Use the algorithm `auto` to compare the usual ones, or `auto` with `algorithms` to compare only some. Without other values, Datara uses its recommendation. The report has the findings and what the user must not conclude. Do not put an identifier or a column that is known only after the target in `features`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -192,20 +192,55 @@
           "type": "object",
           "properties": {
             "task": { "enum": ["regression", "classification", "survival", "segments", "anomalies"] },
-            "algorithm": { "enum": ["auto", "linear", "naive_bayes", "neighbors", "random_forest", "extra_trees", "gradient_boosting", "svm", "lightgbm", "xgboost", "catboost", "blend"] },
+            "algorithm": {
+              "enum": ["auto", "linear", "lasso", "elastic_net", "naive_bayes", "linear_discriminant", "decision_tree", "neighbors", "ada_boost", "gradient_boosting", "random_forest", "extra_trees", "neural_network", "svm", "lightgbm", "xgboost", "catboost", "blend", "stack", "kmeans", "gaussian_mixture", "hierarchical", "hdbscan", "isolation_forest", "outlier_factor", "one_class_svm"],
+              "description": "`blend` and `stack` join some models. `kmeans` to `hdbscan` are only for segments, and `isolation_forest` to `one_class_svm` only for anomalies."
+            },
+            "algorithms": { "type": "array", "items": { "type": "string" }, "description": "The algorithms to compare, only with `auto`, `blend` or `stack`." },
             "target": { "type": "string", "description": "The column to predict. In survival, the time until the event. Not for segments and anomalies." },
             "event": { "type": "string", "description": "Only for survival: the column that tells if the event occurred." },
             "features": { "type": "array", "items": { "type": "string" } },
             "date": { "type": "string", "description": "The newest rows of this column are the test." },
             "group": { "type": "string", "description": "The rows with the same value, for example of one patient, stay together." },
             "metric": { "enum": ["r2", "mae", "rmse", "rmsle", "accuracy", "balanced_accuracy", "f1_macro", "roc_auc", "log_loss"] },
-            "tune": { "type": "boolean", "description": "Searches better settings. It needs more time." }
+            "tune": { "type": "boolean", "description": "Searches better settings. It needs more time." },
+            "settings": {
+              "type": "object",
+              "description": "The settings of each algorithm, with the values as texts. The names are the ones of scikit-learn, for example `alpha`, `max_depth`, `n_estimators`, `learning_rate` or `n_neighbors`.",
+              "additionalProperties": { "type": "object", "additionalProperties": { "type": "string" } }
+            },
+            "folds": { "type": "integer", "minimum": 3, "maximum": 10, "description": "The parts of the cross-validation." },
+            "test_share": { "type": "integer", "minimum": 10, "maximum": 40, "description": "The percent of the rows for the test. The usual value is 20." },
+            "preparation": {
+              "type": "object",
+              "description": "The preparation of the columns. It learns only from the training rows.",
+              "properties": {
+                "blanks": { "enum": ["median", "mean", "neighbors", "iterative", "keep"] },
+                "blank_marks": { "type": "boolean", "description": "Tells the model which values were blank." },
+                "scale": { "enum": ["standard", "robust", "none"] },
+                "categories": { "enum": ["one_hot", "ordinal"] },
+                "levels": { "type": "integer", "minimum": 2, "maximum": 100, "description": "The most values of a text column." }
+              }
+            },
+            "clusters": { "type": "integer", "minimum": 2, "maximum": 20, "description": "Only for segments: the number of segments. Without it, Datara finds it." },
+            "unusual_percent": { "type": "string", "description": "Only for anomalies: the percent of unusual rows, for example `0.5`. The usual value is 1." }
           },
           "required": ["task", "algorithm", "features"],
           "examples": [
             { "task": "regression", "algorithm": "auto", "target": "price", "features": ["area", "city"], "metric": "rmse" },
             { "task": "survival", "algorithm": "auto", "target": "days", "event": "left", "features": ["age", "plan"] },
-            { "task": "segments", "algorithm": "auto", "features": ["age", "sales"] }
+            {
+              "task": "classification",
+              "algorithm": "auto",
+              "algorithms": ["linear", "decision_tree", "random_forest"],
+              "target": "left",
+              "features": ["age", "plan"],
+              "settings": { "decision_tree": { "max_depth": "4" } },
+              "folds": 5,
+              "test_share": 25,
+              "preparation": { "blanks": "mean" }
+            },
+            { "task": "segments", "algorithm": "kmeans", "features": ["age", "sales"], "clusters": 4 }
           ]
         }
       },

@@ -1,4 +1,4 @@
-"""The models of Datara (spec 11.15, 11.22, stages 19 and 24): training, use, explanation and checks.
+"""The models of Datara (spec 11.15, 11.22, stages 19, 24 and 31): training, use, explanation and checks.
 
 The app sends the file of the data and the file of the model. A result has the shape of `StatResult`.
 """
@@ -11,6 +11,7 @@ import re
 import sys
 from typing import Any
 
+from catalog import CATALOG, name_of, preparation_from, settings_from, written
 from common import UserError, metric, percent, positive_of, text
 
 MAX_CLASSES = 50
@@ -29,20 +30,26 @@ IMPORTANCE_ROWS = 5_000
 OWN_ROWS = 2_000
 # The usual names of a column with the number of the row.
 KEY_NAMES = re.compile(r"(?i:(^|[^a-z])(id|index|idx|row|no|nr|num|number|code|key|unnamed.*|codigo|código|fila|n[uú]mero)$)|[a-z](Id|ID|No)$|^$")
-MAX_POINTS = 300
 SEED = 42
 # From the simplest to the most complex. With equal scores, the first one wins.
-ALGORITHMS = ("linear", "naive_bayes", "neighbors", "gradient_boosting", "random_forest", "extra_trees", "svm", "lightgbm", "xgboost", "catboost")
+ALGORITHMS = tuple(name for name, a in CATALOG.items() if "joins" not in a and not {"segments", "anomalies"} & set(a["tasks"]))
+JOINS = ("blend", "stack")
 # The packages that the user can install. Without them, the comparison leaves out their algorithms.
-OPTIONAL = {"lightgbm": "LightGBM", "xgboost": "XGBoost", "catboost": "CatBoost"}
-# The algorithms that do not fit a task.
-NOT_FOR = {"regression": {"naive_bayes"}, "classification": set(), "survival": {"naive_bayes", "neighbors", "svm"}}
-# The time of this algorithm grows with the square of the rows.
-SVM_ROWS = 3_000
+OPTIONAL = {name: a["name"] for name, a in CATALOG.items() if a.get("package")}
+# The models that predict a column.
+TASKS = ("regression", "classification", "survival")
+# The models that measure distances or add up the columns need columns with the same size.
+SCALED = ("linear", "lasso", "elastic_net", "naive_bayes", "linear_discriminant", "neighbors", "neural_network", "svm")
+# These algorithms do not read a sparse table.
+DENSE = ("naive_bayes", "linear_discriminant", "gradient_boosting")
 # The search of settings uses the best algorithms of the comparison, and a blend joins them.
 BEST = 3
 BLANK = "(blank)"
-UNUSUAL_SHARE = 0.01
+# A row that is far from all the segments.
+NO_SEGMENT = "No segment"
+TEST_SHARE = 20
+# The learning curve trains the model three more times. A slow model has no curve.
+SLOW_SECONDS = 60
 # The search of settings stops at the first of these limits, for each algorithm.
 SEARCH_TRIES = 30
 SEARCH_SECONDS = 60
@@ -88,7 +95,7 @@ def texts(column):
     return column.map(lambda v: names[v] if isinstance(v, bool) else str(v), na_action="ignore").astype(object).fillna(BLANK)
 
 
-def choose_columns(frame, features: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+def choose_columns(frame, features: list[str], levels: int = MAX_LEVELS) -> tuple[dict[str, list[str]], list[str]]:
     """Decides how a model reads each feature. Returns the plan and the reasons for the features left out."""
     from pandas.api import types
 
@@ -114,8 +121,8 @@ def choose_columns(frame, features: list[str]) -> tuple[dict[str, list[str]], li
             notes.append(f"The model does not use `{name}`, because almost each row has a different text.")
         else:
             plan["texts"].append(name)
-            if different > MAX_LEVELS:
-                notes.append(f"`{name}` has {different} values. The model uses the {MAX_LEVELS - 1} most frequent ones and one group for the others.")
+            if different > levels:
+                notes.append(f"`{name}` has {different} values. The model uses the {levels - 1} most frequent ones and one group for the others.")
     if not any(plan.values()):
         raise UserError("No selected column can help a model. " + " ".join(notes))
     return plan, notes
@@ -158,10 +165,19 @@ def search_space(algorithm: str, task: str) -> dict[str, Any]:
         return {"var_smoothing": loguniform(1e-10, 0.1)}
     if algorithm == "neighbors":
         return {"n_neighbors": [3, 5, 10, 15, 25, 50], "weights": ["uniform", "distance"]}
+    if algorithm in ("lasso", "elastic_net"):
+        parts = {"l1_ratio": [0.1, 0.3, 0.5, 0.7, 0.9]} if algorithm == "elastic_net" else {}
+        return {"alpha": loguniform(1e-4, 1) if task == "regression" else loguniform(1e-2, 1e2), **parts}
+    if algorithm == "linear_discriminant":
+        return {"shrinkage": [0.0, 0.05, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0]}
+    if algorithm == "decision_tree":
+        return {"max_depth": [2, 3, 4, 6, 8, 12], "min_samples_leaf": [1, 5, 10, 20, 50]}
+    if algorithm == "ada_boost":
+        return {"n_estimators": [50, 100, 200, 400], "learning_rate": loguniform(0.05, 1.5), "max_depth": [1, 2, 3, 4]}
+    if algorithm == "neural_network":
+        return {"hidden_layer_sizes": [10, 25, 50, 100], "alpha": loguniform(1e-5, 10), "learning_rate_init": loguniform(3e-4, 1e-2)}
     if algorithm == "svm":
-        # The model is inside a step that gives it chances, or a target with a usual size.
-        name = "estimator" if task == "classification" else "regressor"
-        return {f"{name}__C": loguniform(0.05, 100), f"{name}__gamma": ["scale", 0.001, 0.01, 0.1]}
+        return {"C": loguniform(0.05, 100), "gamma": ["scale", 0.001, 0.01, 0.1]}
     if algorithm in OPTIONAL:
         rate, trees = loguniform(0.01, 0.2), [100, 200, 400, 800]
         return {
@@ -178,6 +194,13 @@ def search_space(algorithm: str, task: str) -> dict[str, Any]:
             "l2_regularization": loguniform(1e-3, 10),
         }
     return {"max_depth": [None, 6, 12], "min_samples_leaf": [1, 2, 5, 10, 20], "max_features": [0.3, 0.5, 0.7, 1.0]}
+
+
+def place(algorithm: str, task: str, name: str) -> str:
+    """Where a setting is in the model. Some models are inside a step that gives them chances, or a target with a usual size."""
+    if algorithm == "ada_boost" and name == "max_depth" or algorithm == "svm" and task == "classification":
+        return f"estimator__{name}"
+    return f"regressor__{name}" if task == "regression" and algorithm in ("svm", "lasso", "elastic_net", "neural_network") else name
 
 
 def booster(task: str, algorithm: str, balanced: bool):
@@ -208,7 +231,7 @@ def booster(task: str, algorithm: str, balanced: bool):
 
 def simple_model(task: str, algorithm: str, balanced: bool, rows: int, columns: int):
     """A model of scikit-learn with its usual settings."""
-    from sklearn import compose, ensemble, linear_model, naive_bayes, neighbors, preprocessing, svm
+    from sklearn import compose, discriminant_analysis, ensemble, linear_model, naive_bayes, neighbors, neural_network, preprocessing, svm, tree
     from sklearn.calibration import CalibratedClassifierCV
 
     numbers, risk = task != "classification", task == "survival"
@@ -218,13 +241,30 @@ def simple_model(task: str, algorithm: str, balanced: bool, rows: int, columns: 
             # With many columns, a stronger penalty keeps the model stable.
             return linear_model.PoissonRegressor(alpha=0.01 * max(1.0, columns / 10), max_iter=1000)
         return linear_model.Ridge() if numbers else linear_model.LogisticRegression(max_iter=1000, **weight)
+    usual_size = lambda model: compose.TransformedTargetRegressor(model, transformer=preprocessing.StandardScaler())  # noqa: E731
+    if algorithm in ("lasso", "elastic_net"):
+        ratio = 1.0 if algorithm == "lasso" else 0.5
+        if numbers:
+            return usual_size(linear_model.ElasticNet(alpha=0.01, l1_ratio=ratio, max_iter=5000))
+        return linear_model.LogisticRegression(l1_ratio=ratio, solver="saga", max_iter=1000, random_state=SEED, **weight)
     if algorithm == "naive_bayes":
         return naive_bayes.GaussianNB()
+    if algorithm == "linear_discriminant":
+        return discriminant_analysis.LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto")
+    if algorithm == "decision_tree":
+        kind = tree.DecisionTreeRegressor if numbers else tree.DecisionTreeClassifier
+        return kind(max_depth=5, min_samples_leaf=20 if risk else 10, random_state=SEED, **weight, **({"criterion": "poisson"} if risk else {}))
+    if algorithm == "ada_boost":
+        base = tree.DecisionTreeRegressor(max_depth=3) if numbers else tree.DecisionTreeClassifier(max_depth=1)
+        return (ensemble.AdaBoostRegressor if numbers else ensemble.AdaBoostClassifier)(base, n_estimators=100, learning_rate=0.5, random_state=SEED)
+    if algorithm == "neural_network":
+        usual = {"hidden_layer_sizes": 50, "max_iter": 300, "random_state": SEED}
+        return usual_size(neural_network.MLPRegressor(**usual)) if numbers else neural_network.MLPClassifier(**usual)
     if algorithm == "neighbors":
         return (neighbors.KNeighborsRegressor if numbers else neighbors.KNeighborsClassifier)(15, weights="distance")
     if algorithm == "svm":
         if numbers:
-            return compose.TransformedTargetRegressor(svm.SVR(), transformer=preprocessing.StandardScaler())
+            return usual_size(svm.SVR())
         return CalibratedClassifierCV(svm.SVC(random_state=SEED), cv=3, ensemble=False)
     if algorithm == "gradient_boosting":
         kind = ensemble.HistGradientBoostingRegressor if numbers else ensemble.HistGradientBoostingClassifier
@@ -246,52 +286,81 @@ def simple_model(task: str, algorithm: str, balanced: bool, rows: int, columns: 
     )
 
 
-def estimator(plan: dict[str, list[str]], x, task: str, algorithm: str, balanced: bool = False, settings: dict[str, Any] | None = None):
+def prepare_columns(plan: dict[str, list[str]], others: list[str], algorithm: str, preparation: dict[str, Any]):
+    """The steps that make the columns ready for an algorithm. They learn only from the rows of `fit`."""
     from sklearn.compose import ColumnTransformer
+    from sklearn.impute import IterativeImputer, SimpleImputer
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, RobustScaler, StandardScaler
+
+    import estimators
+
+    scaled = algorithm in SCALED
+    blanks, scale = preparation.get("blanks", "median"), preparation.get("scale", "standard" if scaled else "none")
+    if blanks == "keep" and not CATALOG[algorithm].get("reads_blanks"):
+        blanks = "median"
+    # A blank can have a meaning, so the model also knows which values were blank.
+    options = {"add_indicator": preparation.get("blank_marks", True), "keep_empty_features": True}
+    numbers: list[Any] = []
+    if blanks == "neighbors":
+        # The distance needs columns with the same size.
+        numbers = [StandardScaler(), estimators.NearImputer(**options)]
+    elif blanks == "iterative":
+        numbers = [StandardScaler(), IterativeImputer(max_iter=5, n_nearest_features=20, random_state=SEED, **options)]
+    elif blanks != "keep":
+        numbers = [SimpleImputer(strategy=blanks, **options)]
+    scaler = {"standard": [StandardScaler()], "robust": [RobustScaler()], "none": []}[scale]
+    levels = preparation.get("levels", MAX_LEVELS)
+    if preparation.get("categories", "one_hot" if scaled else "ordinal") == "one_hot":
+        encoder = OneHotEncoder(max_categories=levels, handle_unknown="infrequent_if_exist")
+    else:
+        encoder = OrdinalEncoder(max_categories=levels, handle_unknown="use_encoded_value", unknown_value=-1, encoded_missing_value=-1)
+        if scaled and scaler:
+            encoder = make_pipeline(encoder, *scaler)
+    numbers += scaler
+    return ColumnTransformer(
+        [("texts", encoder, plan["texts"]), ("numbers", make_pipeline(*numbers) if numbers else "passthrough", others)],
+        sparse_threshold=0.0 if algorithm in DENSE or blanks == "keep" else 1.0,
+    )
+
+
+def estimator(
+    plan: dict[str, list[str]], x, task: str, algorithm: str, balanced: bool = False, settings: dict[str, Any] | None = None, preparation: dict[str, Any] | None = None
+):
     from sklearn.dummy import DummyClassifier, DummyRegressor
-    from sklearn.impute import SimpleImputer
-    from sklearn.pipeline import Pipeline, make_pipeline
-    from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
+    from sklearn.pipeline import Pipeline
 
     import estimators
 
     if algorithm == "baseline":
         simple = Pipeline([("model", DummyClassifier() if task == "classification" else DummyRegressor())])
         return estimators.Risk(simple) if task == "survival" else simple
-    # The models that measure distances need columns with the same size.
-    scaled = algorithm in ("linear", "naive_bayes", "neighbors", "svm")
-    names = plan["texts"]
-    others = [c for c in x.columns if c not in names]
-    # A blank can have a meaning, so the model also knows which values were blank.
-    numbers_steps = [SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True)]
-    if scaled:
-        numbers_steps.append(StandardScaler())
-        encoder = OneHotEncoder(max_categories=MAX_LEVELS, handle_unknown="infrequent_if_exist")
-    else:
-        encoder = OrdinalEncoder(
-            max_categories=MAX_LEVELS, handle_unknown="use_encoded_value", unknown_value=-1, encoded_missing_value=-1
-        )
-    prepare = ColumnTransformer(
-        [("texts", encoder, names), ("numbers", make_pipeline(*numbers_steps), others)],
-        # This algorithm does not read a sparse table.
-        sparse_threshold=0.0 if algorithm == "naive_bayes" else 1.0,
-    )
+    prepare = prepare_columns(plan, [c for c in x.columns if c not in plan["texts"]], algorithm, preparation or {})
     model = booster(task, algorithm, balanced) if algorithm in OPTIONAL else simple_model(task, algorithm, balanced, len(x), x.shape[1])
-    model.set_params(**(settings or {}))
+    model.set_params(**{place(algorithm, task, name): value for name, value in (settings or {}).items()})
     # These models get the same weight for each class from the rows. The other ones have an option for it.
-    if task == "classification" and (algorithm == "xgboost" or balanced and algorithm in ("svm", "naive_bayes")):
+    if task == "classification" and (algorithm == "xgboost" or balanced and algorithm in ("svm", "naive_bayes", "ada_boost", "neural_network")):
         model = estimators.Numbered(model, balanced)
+    if len(x) > (most := CATALOG[algorithm].get("max_rows", len(x))):
+        model = estimators.Sampled(model, most, task == "classification")
     pipeline = Pipeline([("prepare", prepare), ("model", model)])
     # The linear model needs some rounds to find the baseline. Trees are not better with more rounds.
     return estimators.Risk(pipeline, rounds=5 if algorithm == "linear" else 1) if task == "survival" else pipeline
 
 
-def blend(plan, x, task: str, balanced: bool, parts: list[tuple[str, dict[str, Any] | None]]):
-    """The model of a list of algorithms with their settings."""
-    from estimators import Blend
+def joined(plan, x, task: str, balanced: bool, parts: list[tuple[str, dict[str, Any]]], join: str | None, preparation: dict[str, Any], ordered: bool):
+    """The model of one algorithm with its settings, or a join of some of them."""
+    from sklearn.linear_model import LogisticRegression, Ridge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
 
-    models = [estimator(plan, x, task, algorithm, balanced, settings) for algorithm, settings in parts]
-    return models[0] if len(models) == 1 else Blend(models, risk=task == "survival")
+    from estimators import Blend, Stack
+
+    models = [estimator(plan, x, task, algorithm, balanced, settings, preparation) for algorithm, settings in parts]
+    if join == "stack":
+        final = LogisticRegression(max_iter=1000, class_weight="balanced" if balanced else None) if task == "classification" else Ridge()
+        return Stack(models, make_pipeline(StandardScaler(), final), ordered)
+    return Blend(models, risk=task == "survival") if join else models[0]
 
 
 def folds_of(x, y, task: str, ordered: bool, groups, count: int):
@@ -299,7 +368,7 @@ def folds_of(x, y, task: str, ordered: bool, groups, count: int):
     from sklearn.model_selection import GroupKFold, KFold, StratifiedGroupKFold, StratifiedKFold, TimeSeriesSplit
 
     if ordered:
-        return list(TimeSeriesSplit(min(count, 3)).split(x))
+        return list(TimeSeriesSplit(count).split(x))
     # Each part keeps the share of the classes, or the share of the events.
     kinds = y if task == "classification" else y["event"] if task == "survival" else None
     if groups is not None:
@@ -312,10 +381,14 @@ def folds_of(x, y, task: str, ordered: bool, groups, count: int):
     return list(KFold(count, shuffle=True, random_state=SEED).split(x))
 
 
-def compare(plan, x, y, task: str, scoring: str, balanced: bool, ordered: bool, groups, algorithms: list[str], tune: bool, blended: bool):
+def compare(
+    plan, x, y, task: str, scoring: str, balanced: bool, ordered: bool, groups, algorithms: list[str], tune: bool,
+    joins: list[str], every: bool, hand: dict[str, dict[str, Any]], preparation: dict[str, Any], count: int | None,
+) -> dict[str, dict[str, Any]]:
     """Scores the simple rule and each algorithm with a cross-validation, and marks the one to use.
 
-    Returns the candidates, and the algorithms with their settings of the one to use.
+    `hand` has the settings of the user, and the search starts from them. With `every`, a stack joins all
+    the algorithms. Each candidate has its parts: the algorithms with their settings.
     """
     import time
 
@@ -324,22 +397,24 @@ def compare(plan, x, y, task: str, scoring: str, balanced: bool, ordered: bool, 
 
     from estimators import mix
 
-    folds = folds_of(x, y, task, ordered, groups, 5 if len(x) <= 5_000 else 3)
+    # A comparison by date has fewer parts, because the first ones have few rows to learn from.
+    folds = folds_of(x, y, task, ordered, groups, count or (3 if ordered or len(x) > 5_000 else 5))
     classes = np.unique(y) if task == "classification" else None
     sign = -1 if SCORES[scoring][2] else 1
     found: dict[str, dict[str, Any]] = {}
 
-    def add(name: str, parts, answers, own, start: float) -> None:
+    def add(name: str, parts, answers, own, start: float, tuned: bool = False) -> None:
         scores = np.array([score_of(y.iloc[rest], answer, scoring, classes) for (_, rest), answer in zip(folds, answers)])
         found[name] = {
             "algorithm": name, "score": float(scores.mean()), "spread": float(scores.std() / math.sqrt(len(scores))), "train": own,
-            "seconds": round(time.perf_counter() - start, 2), "chosen": False, "parts": parts, "answers": answers,
+            "seconds": round(time.perf_counter() - start, 2), "chosen": False, "parts": parts, "answers": answers, "scores": scores, "tuned": tuned,
         }
 
-    def try_model(name: str, algorithm: str, settings: dict[str, Any] | None = None) -> None:
+    def try_model(name: str, algorithm: str, sampled: dict[str, Any] | None = None) -> None:
         start, answers, own = time.perf_counter(), [], []
+        settings = {**hand.get(algorithm, {}), **(sampled or {})}
         for learn, rest in folds:
-            model = estimator(plan, x, task, algorithm, balanced, settings).fit(x.iloc[learn], y.iloc[learn])
+            model = estimator(plan, x, task, algorithm, balanced, settings, preparation).fit(x.iloc[learn], y.iloc[learn])
             answers.append(answer_of(model, x.iloc[rest], classes))
             some = learn[:: max(1, len(learn) // OWN_ROWS)]
             own.append(score_of(y.iloc[some], answer_of(model, x.iloc[some], classes), scoring, classes))
@@ -365,23 +440,29 @@ def compare(plan, x, y, task: str, scoring: str, balanced: bool, ordered: bool, 
                 if best is None or better("try") > sign * best["score"]:
                     best = found["try"]
             del found["try"]
-            found[f"{algorithm}:tuned"] = {**best, "algorithm": f"{algorithm}:tuned", "seconds": round(time.perf_counter() - start, 2)}
+            found[f"{algorithm}:tuned"] = {**best, "algorithm": f"{algorithm}:tuned", "tuned": True, "seconds": round(time.perf_counter() - start, 2)}
     # The models are in order from the simplest, and each search goes after its algorithm.
     names = sorted((n for n in found if n != "baseline"), key=lambda n: (ALGORITHMS.index(n.split(":")[0]), ":" in n))
-    if blended and len(names) > 1:
-        own = {}
-        for name in sorted(names, key=better, reverse=True):
-            own.setdefault(name.split(":")[0], found[name])
-        parts = list(own.values())[:BEST]
-        answers = [mix(answer, task == "survival") for answer in zip(*(p["answers"] for p in parts))]
-        add("blend", [part for p in parts for part in p["parts"]], answers, None, time.perf_counter())
-        names.append("blend")
+    own = {}
+    for name in sorted(names, key=better, reverse=True):
+        own.setdefault(name.split(":")[0], found[name])
+    for join in joins if len(own) > 1 else []:
+        start = time.perf_counter()
+        members = list(own.values())[: None if join == "stack" and every else BEST]
+        parts = [part for p in members for part in p["parts"]]
+        if join == "blend":
+            answers = [mix(answer, task == "survival") for answer in zip(*(p["answers"] for p in members))]
+        else:
+            answers = [
+                answer_of(joined(plan, x, task, balanced, parts, join, preparation, ordered).fit(x.iloc[learn], y.iloc[learn]), x.iloc[rest], classes) for learn, rest in folds
+            ]
+        add(join, parts, answers, None, start, any(p["tuned"] for p in members))
+        names.append(join)
     best = max(names, key=better)
     # The first one near the best score wins, because it is simpler.
     chosen = next(n for n in names if better(n) >= better(best) - found[best]["spread"])
     found[chosen]["chosen"] = True
-    parts = found[chosen]["parts"]
-    return [{k: v for k, v in found[n].items() if k not in ("parts", "answers")} for n in ("baseline", *names) if n in found], parts, found.get("blend", {}).get("parts")
+    return {n: found[n] for n in ("baseline", *names) if n in found}
 
 
 def curve_of(real, chances) -> dict[str, Any] | None:
@@ -583,12 +664,16 @@ def save_model(parameters: dict[str, Any], content: dict[str, Any]) -> None:
 
 
 def train(parameters: dict[str, Any], path: str):
+    import time
+
     import numpy as np
     import sklearn
     from pandas.util import hash_pandas_object
     from sklearn import metrics as m
     from sklearn.inspection import permutation_importance
-    from sklearn.model_selection import train_test_split
+    from sklearn.model_selection import GroupShuffleSplit, train_test_split
+
+    from insights import charts_of, findings_of
 
     task = parameters["task"]
     features = list(dict.fromkeys(parameters["features"]))
@@ -596,14 +681,27 @@ def train(parameters: dict[str, Any], path: str):
     event, group, scoring = parameters.get("event"), parameters.get("group"), parameters.get("metric")
     if not 1 <= len(features) <= MAX_MODEL_FEATURES or {target, event, group} & set(features):
         raise UserError(f"Select from 1 to {MAX_MODEL_FEATURES} features that are not the target, the event or the group.")
+    selected_ = list(dict.fromkeys(parameters.get("algorithms") or []))
+    for name in [algorithm, *selected_]:
+        if name not in CATALOG and name != "auto" or name in CATALOG and task not in CATALOG[name]["tasks"]:
+            raise UserError(f"The algorithm `{name}` does not fit this task.")
+        if not installed(name):
+            raise UserError(f"Install the package `{name}` first. Open a notebook and select Packages.")
+    hand, preparation = settings_from(parameters, task), preparation_from(parameters)
     if task in ("segments", "anomalies"):
-        return (segments if task == "segments" else anomalies)(parameters, model_frame(path, features), features)
-    if task not in NOT_FOR:
+        import groups as without_target
+
+        return getattr(without_target, task)(parameters, model_frame(path, features), features, hand)
+    if task not in TASKS:
         raise UserError(f"The task `{task}` is not known.")
-    if algorithm not in ("auto", "blend", *ALGORITHMS) or algorithm in NOT_FOR[task]:
-        raise UserError(f"The algorithm `{algorithm}` does not fit this task.")
-    if not installed(algorithm):
-        raise UserError(f"Install the package `{algorithm}` first. Open a notebook and select Packages.")
+    share, count = parameters.get("test_share") or TEST_SHARE, parameters.get("folds")
+    # The user selected the algorithms, or Datara compares the usual ones.
+    explicit = [name for name in selected_ if name not in JOINS]
+    joins = [algorithm] if algorithm in JOINS else [name for name in JOINS if name in selected_] if selected_ else ["blend"]
+    if len(explicit) == 1 and joins and selected_:
+        raise UserError("Select two or more algorithms to join them.")
+    if group and "stack" in joins:
+        raise UserError("The stack does not keep the groups of rows together. Select the blend.")
     if scoring and SCORES.get(scoring, ("", ""))[1] != task:
         raise UserError(f"The metric `{scoring}` does not fit this task.")
     if date and group:
@@ -612,12 +710,15 @@ def train(parameters: dict[str, Any], path: str):
     frame = model_frame(path, [c for c in [target, event, group, date, *features] if c])
     rows = len(frame)
     # All rows in their order show which column is only the number of the row.
-    plan, left_out = choose_columns(frame, features)
+    plan, left_out = choose_columns(frame, features, preparation.get("levels", MAX_LEVELS))
     frame = frame.dropna(subset=[c for c in [target, event, group, date] if c])
     if task == "regression":
         if not is_number(frame[target]):
             raise UserError(f"The target `{target}` is not a number column. Use classification.")
         frame = frame[np.isfinite(frame[target].astype(float))]
+        smallest, kind = frame[target].min(), hand.get("gradient_boosting", {}).get("loss")
+        if kind == "poisson" and smallest < 0 or kind == "gamma" and smallest <= 0:
+            raise UserError(f"`{target}` has the value {text(smallest)}, so it is not {'a count' if kind == 'poisson' else 'an amount larger than 0'}. Select another kind of number.")
         if scoring == "rmsle" and (frame[target] < 0).any():
             raise UserError(f"`{target}` has negative values, so the RMSLE does not fit. Use the RMSE.")
     elif task == "classification":
@@ -637,7 +738,7 @@ def train(parameters: dict[str, Any], path: str):
     # The test rows are not in the comparison or in the training, so their score is honest.
     if date:
         frame = frame.sort_values(date, kind="stable")
-        cut = int(len(frame) * 0.8)
+        cut = int(len(frame) * (100 - share) / 100)
         known, unseen = frame.iloc[:cut], frame.iloc[cut:]
         notes.append(f"The test rows are the newest ones, from {unseen[date].iloc[0]:%Y-%m-%d}, as in a real prediction.")
         if task == "classification" and known[target].nunique() < 2:
@@ -645,13 +746,16 @@ def train(parameters: dict[str, Any], path: str):
     elif group:
         if frame[group].nunique() < 5:
             raise UserError(f"The column `{group}` needs 5 or more groups.")
-        learn, rest = folds_of(frame, y, task, False, frame[group], 5)[0]
+        if share == TEST_SHARE:
+            learn, rest = folds_of(frame, y, task, False, frame[group], 5)[0]
+        else:
+            learn, rest = next(GroupShuffleSplit(1, test_size=share / 100, random_state=SEED).split(frame, groups=frame[group]))
         known, unseen = frame.iloc[learn], frame.iloc[rest]
         notes.append(f"The rows of one `{group}` are all in the training or all in the test: {known[group].nunique():,} groups to learn from and {unseen[group].nunique():,} for the test.")
     else:
         kinds = y if task == "classification" else y["event"] if task == "survival" else None
         stratify = kinds if kinds is not None and kinds.value_counts().min() >= 2 else None
-        known, unseen = train_test_split(frame, test_size=0.2, random_state=SEED, stratify=stratify)
+        known, unseen = train_test_split(frame, test_size=share / 100, random_state=SEED, stratify=stratify)
     if len(known) > TRAIN_ROWS:
         notes.append(f"The model learned from {TRAIN_ROWS:,} of the {len(known):,} training rows.")
         known = known.sample(TRAIN_ROWS, random_state=SEED).sort_index()
@@ -670,31 +774,50 @@ def train(parameters: dict[str, Any], path: str):
     label, _, lower = SCORES[scoring]
     # The same weight for each class makes these scores better, and the other ones worse.
     balanced = scoring in ("f1_macro", "balanced_accuracy")
-    candidates, parts = [], [(algorithm, None)]
-    tune = bool(parameters.get("tune"))
-    if algorithm in ("auto", "blend") or tune:
+    found: dict[str, dict[str, Any]] = {}
+    chosen, tune = explicit[0] if len(explicit) == 1 else algorithm, bool(parameters.get("tune"))
+    if chosen in ("auto", *JOINS) or tune:
         # The rows keep their order, because the comparison by date needs it.
         some = np.sort(np.random.default_rng(SEED).permutation(len(x))[:COMPARE_ROWS])
-        several = algorithm in ("auto", "blend")
-        algorithms = [a for a in ALGORITHMS if a not in NOT_FOR[task] and installed(a) and (a != "svm" or len(some) <= SVM_ROWS)] if several else [algorithm]
-        candidates, parts, joined = compare(
-            plan, x.iloc[some], y.iloc[some], task, scoring, balanced, bool(date), known[group].iloc[some] if group else None, algorithms, tune, several
+        if chosen not in ("auto", *JOINS):
+            algorithms, joins = [chosen], []
+        elif explicit:
+            algorithms = explicit
+        else:
+            algorithms = [a for a in ALGORITHMS if CATALOG[a].get("automatic") and task in CATALOG[a]["tasks"] and installed(a)]
+            slow = [a for a in algorithms if len(some) > CATALOG[a].get("automatic_rows", len(some))]
+            notes += [f"Datara did not compare `{name_of(a)}`, because it is slow with more than {CATALOG[a]['automatic_rows']:,} rows. You can select it." for a in slow]
+            algorithms = [a for a in algorithms if a not in slow]
+        found = compare(
+            plan, x.iloc[some], y.iloc[some], task, scoring, balanced, bool(date), known[group].iloc[some] if group else None, algorithms, tune,
+            joins, bool(explicit), hand, preparation, count,
         )
-        if algorithm == "blend" and joined:
-            parts = joined
-            for candidate in candidates:
-                candidate["chosen"] = candidate["algorithm"] == "blend"
-        if tune and all(settings is None for _, settings in parts):
+        winner = next(name for name, c in found.items() if c["chosen"])
+        chosen = chosen if chosen in JOINS and chosen in found else winner
+        for name, candidate in found.items():
+            candidate["chosen"] = name == chosen
+        if tune and not found[chosen]["tuned"]:
             notes.append("The search did not find settings that are clearly better than the usual ones.")
-    algorithm = parts[0][0] if len(parts) == 1 else "blend"
+    parts = found[chosen]["parts"] if found else [(chosen, hand.get(chosen, {}))]
+    join = chosen if chosen in JOINS else None
+    algorithm = join or parts[0][0]
+    candidates = [
+        {**{k: v for k, v in c.items() if k not in ("parts", "answers", "scores", "tuned")}, "settings": {a: written(a, s) for a, s in c["parts"] if a != "baseline"}}
+        for c in found.values()
+    ]
+    for name, _ in parts:
+        if len(x) > CATALOG[name].get("max_rows", len(x)):
+            notes.append(f"`{name_of(name)}` learned from {CATALOG[name]['max_rows']:,} of the {len(x):,} training rows, because it is slow with more.")
 
-    model = blend(plan, x, task, balanced, parts).fit(x, y)
+    start = time.perf_counter()
+    model = joined(plan, x, task, balanced, parts, join, preparation, bool(date)).fit(x, y)
+    seconds = time.perf_counter() - start
     classes = np.unique(y) if task == "classification" else None
     answer = answer_of(model, x_test, classes)
     simple = estimator(plan, x, task, "baseline").fit(x, y)
     simple_answer = answer_of(simple, x_test, classes)
     score = score_of(y_test, answer, scoring, classes)
-    confusion, points, curve, positive, numbers_ = None, [], None, None, None
+    confusion, curve, positive, numbers_ = None, None, None, None
     if task == "regression":
         r2, error = m.r2_score(y_test, answer), m.mean_absolute_error(y_test, answer)
         simple_error = m.mean_absolute_error(y_test, simple_answer)
@@ -711,8 +834,6 @@ def train(parameters: dict[str, Any], path: str):
             f"The simple rule, which always gives the mean, differs by {text(simple_error)}."
         )
         numbers_ = answer
-        shown = np.random.default_rng(SEED).permutation(len(x_test))[:MAX_POINTS]
-        points = [[float(y_test.iloc[i]), float(answer[i])] for i in shown]
     elif task == "survival":
         scores = [
             metric("C-index on the test rows", score),
@@ -794,6 +915,11 @@ def train(parameters: dict[str, Any], path: str):
             f"The {label} is {text(training_score, 2)} on the training rows and {text(score, 2)} on the test rows. "
             "The model learned details that do not repeat. More rows or fewer columns can help."
         )
+    spread = spread_of(y_test, answer, scoring, classes)
+    charts = charts_of(
+        model, x, y, x_test, y_test, answer, task, target, classes, positive, scoring, spread, (training_score, score),
+        [x.columns[i] for i in order[:3] if importance[i] > max(0.0, importance[order[0]] / 100)], bool(date), seconds <= SLOW_SECONDS,
+    )
     save_model(
         parameters,
         {
@@ -808,7 +934,7 @@ def train(parameters: dict[str, Any], path: str):
             "positive": positive,
             "scoring": scoring,
             "score": float(score),
-            "spread": spread_of(y_test, answer, scoring, classes),
+            "spread": spread,
             "date": date,
             "until": frame[date].max() if date else None,
             "background": x.sample(min(len(x), BACKGROUND_ROWS), random_state=SEED),
@@ -816,7 +942,12 @@ def train(parameters: dict[str, Any], path: str):
             "seen": np.unique(keys_of(x, y)),
         },
     )
-    settings = [["models", ", ".join(name for name, _ in parts)]] if len(parts) > 1 else settings_of(model, algorithm, task)
+    settings = [["models", ", ".join(name for name, _ in parts)]] if join else settings_of(model, algorithm, task, parts[0][1])
+    if join:
+        settings += [[f"{name} {key}", value] for name, _ in parts for key, value in written(name, hand.get(name, {})).items()]
+    # Only the choices of the user, because the other ones are always the same.
+    settings += [[name.replace("_", " "), str(value)] for name, value in preparation.items()]
+    settings += [[name.replace("_", " "), str(parameters[name])] for name in ("folds", "test_share") if parameters.get(name)]
     inputs = form_inputs(known, plan)
     if len(inputs) > MAX_INPUTS:
         # A person cannot fill hundreds of values. The model reads the other ones as blanks.
@@ -843,18 +974,24 @@ def train(parameters: dict[str, Any], path: str):
             "positive": positive,
             "curve": curve,
             "settings": [*settings, ["random_state", str(SEED)], ["scikit-learn", sklearn.__version__]],
-            "points": points,
+            "points": [],
             "inputs": inputs,
+            "charts": charts,
+            "findings": findings_of(found, chosen, algorithm in JOINS and parameters["algorithm"] == algorithm, label, lower, target, plan, bool(date), score, score_of(y_test, simple_answer, scoring, classes), spread),
         },
     }
 
 
-def settings_of(model, algorithm: str, task: str) -> list[list[str]]:
-    """The settings of a model that the search can change."""
+def settings_of(model, algorithm: str, task: str, used: dict[str, Any]) -> list[list[str]]:
+    """The settings of a model that the search can change, and the other ones that the user wrote."""
     chosen = (model.model if task == "survival" else model)["model"]
-    chosen = getattr(chosen, "model", chosen).get_params()
-    values = [(name.split("__")[-1], chosen.get(name)) for name in search_space(algorithm, task)]
-    return [[name, text(value) if isinstance(value, float) else str(value)] for name, value in values if value is not None or algorithm not in OPTIONAL]
+    while hasattr(chosen, "model"):
+        chosen = chosen.model
+    chosen = chosen.get_params()
+    values = [(name, chosen.get(place(algorithm, task, name))) for name in dict.fromkeys([*search_space(algorithm, task), *used])]
+    # A very small number has a power of 10, because its short text is 0.
+    short = lambda value: f"{value:g}" if value and text(value) == "0" else text(value)  # noqa: E731
+    return [[name, short(value) if isinstance(value, float) else str(value)] for name, value in values if value is not None or algorithm not in OPTIONAL]
 
 
 def target_values(frame, task: str, target: str, event: str | None):
@@ -872,128 +1009,6 @@ def target_values(frame, task: str, target: str, event: str | None):
     return pd.DataFrame({"time": frame[target].astype(float), "event": two_values(frame[event], event, None)[0]})
 
 
-def table_input(frame, features: list[str]):
-    """The columns and their preparation for the models without a target."""
-    from sklearn.compose import ColumnTransformer
-    from sklearn.impute import SimpleImputer
-    from sklearn.pipeline import make_pipeline
-    from sklearn.preprocessing import OneHotEncoder, PowerTransformer
-
-    if len(frame) < 20:
-        raise UserError("Datara needs 20 or more rows.")
-    dates = [name for name in features if frame[name].dtype.kind == "M"]
-    plan, notes = choose_columns(frame, [name for name in features if name not in dates])
-    notes += [f"Datara does not use the date `{name}` here." for name in dates]
-    prepare = ColumnTransformer(
-        [
-            # Some very large values must not decide the result.
-            ("numbers", make_pipeline(SimpleImputer(strategy="median", keep_empty_features=True), PowerTransformer()), plan["numbers"]),
-            ("texts", OneHotEncoder(max_categories=10, handle_unknown="infrequent_if_exist", sparse_output=False), plan["texts"]),
-        ]
-    )
-    return plan, notes, prepare, model_input(frame, plan)
-
-
-def differences(x, part, most: int) -> str:
-    """Tells what is special in a group of rows: `part` compared with all rows `x`."""
-    found = []
-    for name in x.columns:
-        if is_number(x[name]):
-            usual, here, spread = x[name].mean(), part[name].mean(), x[name].std()
-            if spread > 0 and here == here:
-                size = abs(here - usual) / spread
-                found.append((size, f"{'high' if here > usual else 'low'} `{name}` ({text(here)}, all rows {text(usual)})"))
-        else:
-            share = part[name].value_counts(normalize=True)
-            usual = x[name].value_counts(normalize=True)
-            value = (share - usual.reindex(share.index)).idxmax()
-            found.append(((share[value] - usual[value]) * 2, f"`{name}` is {value} in {percent(share[value])} (all rows {percent(usual[value])})"))
-    found = sorted((f for f in found if f[0] >= 0.3), key=lambda f: -f[0])[:most]
-    return "; ".join(t for _, t in found) or "Near the mean of all rows"
-
-
-def segments(parameters: dict[str, Any], frame, features: list[str]):
-    import numpy as np
-    from sklearn.cluster import KMeans
-    from sklearn.metrics import silhouette_score
-    from sklearn.pipeline import Pipeline
-
-    plan, notes, prepare, x = table_input(frame, features)
-    sample = x.sample(min(len(x), COMPARE_ROWS), random_state=SEED)
-    data = prepare.fit_transform(sample)
-    candidates, models = [], {}
-    for count in range(2, 9):
-        if len(np.unique(data, axis=0)) <= count:
-            break
-        model = KMeans(count, n_init=5, random_state=SEED).fit(data)
-        score = silhouette_score(data, model.labels_, sample_size=min(len(data), 3_000), random_state=SEED)
-        models[count] = model
-        candidates.append({"algorithm": f"{count} segments", "score": float(score), "spread": None, "seconds": None, "chosen": False})
-    if not candidates:
-        raise UserError("The rows are almost equal, so there are no segments.")
-    best = max(candidates, key=lambda c: c["score"])
-    best["chosen"] = True
-    model = models[int(best["algorithm"].split()[0])]
-    labels = model.predict(prepare.transform(x))
-    order = [int(i) for i in np.argsort(-np.bincount(labels, minlength=model.n_clusters))]
-    rows = []
-    for position, label in enumerate(order, 1):
-        part = x[labels == label]
-        rows.append([f"Segment {position}", str(len(part)), percent(len(part) / len(x)), differences(x, part, 3)])
-    level = "good" if best["score"] >= 0.5 else "fair" if best["score"] >= 0.25 else "weak"
-    save_model(parameters, {"pipeline": Pipeline([("prepare", prepare), ("model", model)]), "features": [*plan["texts"], *plan["numbers"]],
-                            "plan": plan, "task": "segments", "target": None, "order": order})
-    return {
-        "metrics": [metric("Segments", len(order)), metric("Separation (from -1 to 1)", best["score"]), metric("Rows", len(x))],
-        "table": {"columns": ["Segment", "Rows", "Share", "What is different"], "rows": rows},
-        "conclusion": f"Datara found {len(order)} segments. "
-        + {
-            "good": "They are clearly different.",
-            "fair": "They are different, but some rows are between two segments.",
-            "weak": "The rows change without clear limits, so the segments are only a way to divide them.",
-        }[level],
-        "report": {"algorithm": None, "level": level, "score_name": "Separation", "candidates": candidates, "notes": notes,
-                   "confusion": None, "positive": None, "points": [], "inputs": form_inputs(frame, plan)},
-    }
-
-
-def anomalies(parameters: dict[str, Any], frame, features: list[str]):
-    import numpy as np
-    from sklearn.ensemble import IsolationForest
-    from sklearn.pipeline import Pipeline
-
-    plan, notes, prepare, x = table_input(frame, features)
-    model = Pipeline([("prepare", prepare), ("model", IsolationForest(contamination=UNUSUAL_SHARE, random_state=SEED, n_jobs=-1))])
-    model.fit(x.sample(min(len(x), TRAIN_ROWS), random_state=SEED))
-    score = -model.score_samples(x)
-    # `predict` would calculate all scores again.
-    unusual = np.flatnonzero(score > -model["model"].offset_)
-    top = unusual[np.argsort(-score[unusual], kind="stable")][:20]
-    middle, width = x[plan["numbers"]].median(), x[plan["numbers"]].quantile(0.75) - x[plan["numbers"]].quantile(0.25)
-    shares = {name: x[name].value_counts(normalize=True) for name in plan["texts"]}
-    rows = []
-    for i in top:
-        row, reasons = x.iloc[i], []
-        for name in plan["numbers"]:
-            if width[name] > 0 and abs(row[name] - middle[name]) > 1.5 * width[name]:
-                reasons.append((abs(row[name] - middle[name]) / width[name], f"`{name}` is {text(row[name])} (usual {text(middle[name])})"))
-        for name in plan["texts"]:
-            share = shares[name][row[name]]
-            if share < 0.02:
-                reasons.append((0.1 / share, f"`{name}` is {row[name]}, as in {percent(share)} of the rows"))
-        reasons.sort(key=lambda r: -r[0])
-        rows.append([str(i + 1), "; ".join(t for _, t in reasons[:3]) or "The combination of its values is unusual", text(score[i], 3)])
-    save_model(parameters, {"pipeline": model, "features": [*plan["texts"], *plan["numbers"]], "plan": plan, "task": "anomalies", "target": None})
-    return {
-        "metrics": [metric("Unusual rows", len(unusual)), metric("Rows", len(x))],
-        "table": {"columns": ["Row", "Why it is unusual", "Score"], "rows": rows},
-        "conclusion": f"These are the {len(unusual)} rows that differ the most from the others, about 1 of 100. "
-        "An unusual row can be a mistake, a fraud or a good client. Look at it before you remove it.",
-        "report": {"algorithm": None, "level": None, "score_name": "", "candidates": [], "notes": notes,
-                   "confusion": None, "positive": None, "points": [], "inputs": form_inputs(frame, plan)},
-    }
-
-
 def apply_model(saved: dict[str, Any], frame, threshold: float | None = None) -> dict[str, list[Any]]:
     """Makes the new columns of a model for each row. `threshold` is the limit for the value to find."""
     # A model of an earlier version of Datara has no plan.
@@ -1001,11 +1016,12 @@ def apply_model(saved: dict[str, Any], frame, threshold: float | None = None) ->
     pipeline = saved["pipeline"]
     if saved["task"] == "anomalies":
         score = -pipeline.score_samples(x)
-        return {"unusual": [bool(v > -pipeline["model"].offset_) for v in score], "unusual_score": [float(v) for v in score]}
+        limit = saved.get("limit", -pipeline["model"].offset_)
+        return {"unusual": [bool(v > limit) for v in score], "unusual_score": [float(v) for v in score]}
     if saved["task"] == "segments":
         predicted = pipeline.predict(x)
         names = {label: f"Segment {position}" for position, label in enumerate(saved["order"], 1)}
-        return {"segment": [names[int(v)] for v in predicted]}
+        return {"segment": [names.get(int(v), NO_SEGMENT) for v in predicted]}
     if saved["task"] in ("regression", "survival"):
         return {"risk" if saved["task"] == "survival" else "prediction": [float(v) for v in pipeline.predict(x)]}
     chances = pipeline.predict_proba(x)
@@ -1183,7 +1199,7 @@ def out_of_fold(saved: dict[str, Any], table, threshold: float | None) -> dict[s
         known = known.sort_values(date, kind="stable")
     x, y = model_input(known, saved["plan"]), target_values(known, saved["task"], target, event)
     found: dict[str, list[Any]] = {}
-    for learn, rest in folds_of(x, y, saved["task"], bool(date), known[group] if group else None, 5):
+    for learn, rest in folds_of(x, y, saved["task"], bool(date), known[group] if group else None, 3 if date else 5):
         fitted = {**saved, "pipeline": clone(saved["pipeline"]).fit(x.iloc[learn], y.iloc[learn])}
         for name, values in apply_model(fitted, known.iloc[rest], threshold).items():
             column = found.setdefault(f"fold_{name}", [None] * len(frame))
@@ -1248,7 +1264,7 @@ def predict_one(parameters: dict[str, Any], _path: str):
     if saved["task"] == "anomalies":
         first = "Unusual" if first else "Not unusual"
     table = None
-    if saved["task"] in NOT_FOR and (found := explain(saved, model_input(frame, plan))):
+    if saved["task"] in TASKS and (found := explain(saved, model_input(frame, plan))):
         shown = {name: text(v, 6) if isinstance(v := frame[name].iloc[0], float) else "(blank)" if pd.isna(v) else str(v) for name in saved["features"]}
         table = {"columns": ["Column", "Value", "Part"], "rows": [["", "", text(found["start"], 6)], *[[name, shown[name], text(part, 6)] for name, part in found["parts"]]]}
     return {"metrics": details, "table": table, "conclusion": text(first, 6) if isinstance(first, float) else str(first)}

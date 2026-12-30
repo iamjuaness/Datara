@@ -2559,6 +2559,9 @@ mod tests {
         let model = ask("train_model", args);
         assert_eq!(model["result"]["report"]["level"], "good", "{model}");
         assert_eq!(model["result"]["report"].get("points"), None);
+        // The assistant gets the meaning of each chart, not its points.
+        let chart = &model["result"]["report"]["charts"][0];
+        assert!(chart["conclusion"].is_string() && chart.get("series").is_none());
         let args = json!({ "project_id": project_id });
         assert_eq!(ask("list_models", args)[0], model);
         let args = json!({ "model_id": model["model_id"], "table_id": table_id });
