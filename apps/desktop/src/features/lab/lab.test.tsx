@@ -161,6 +161,21 @@ describe("the lab", () => {
     expect(await screen.findByRole("button", { name: "Apply changes" })).toBeEnabled();
   });
 
+  it("does not let an old draft replace the steps of a newer version", async () => {
+    const documents = { lab: { version: 1, journal: [], drafts: { [dataset.id]: [{ op: "trim", column: "producto" }] }, draftBases: { [dataset.id]: 0 }, dismissed: [], research: {} } };
+    const calls = mockBackend(undefined, [dataset], [], [], documents);
+    renderApp(`${base}/data`);
+    expect(await screen.findByText("The table changed after you made these steps. They would replace the newer steps.")).toBeInTheDocument();
+    const apply = screen.getByRole("button", { name: "Apply changes" });
+    expect(apply).toBeDisabled();
+    // The ribbon asks too, and it does not save.
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(await screen.findByText(/Open the Data view and decide about them/)).toBeInTheDocument();
+    expect(calls.some((c) => c.cmd === "dataset_apply_recipe")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Replace them with mine" }));
+    expect(apply).toBeEnabled();
+  });
+
   it("writes each completed job one time", async () => {
     const documents = {};
     const done = { ...job, status: "completed", progress: 1, message: null, error_code: null, result_ref: dataset.id } as never;

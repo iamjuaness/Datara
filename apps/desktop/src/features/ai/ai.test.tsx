@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dataset, mockBackend, project as saved } from "../../test/backend";
+import { aiPlan, dataset, mockBackend, project as saved } from "../../test/backend";
 import { renderApp } from "../../test/render-app";
 import type { Step } from "../datasets/api";
 import { EMPTY_MODEL, type ModelDoc, type Table } from "../model/doc";
@@ -219,6 +219,48 @@ describe("the AI view", () => {
   afterEach(() => {
     clearMocks();
     localStorage.clear();
+    aiPlan.cleaning.length = 2;
+  });
+
+  it("lets the analyst change or dismiss a suggestion of the model", async () => {
+    localStorage.setItem("datara.ai.provider", "ollama");
+    aiPlan.cleaning.push({ table: "ventas", action: "fill_blanks", column: "precio", value: "median", reason: "A blank price hides a sale." });
+    const calls = mockBackend("C:\\data\\ventas.csv", [dataset]);
+    renderApp(`/projects/${saved.id}/guide`);
+    fireEvent.click(await screen.findByRole("button", { name: "Let the AI do it" }));
+    fireEvent.change(screen.getByLabelText("What must the dashboard answer?"), { target: { value: "Which product sells most?" } });
+    const make = screen.getByRole("button", { name: "Make a plan" });
+    await waitFor(() => expect(make).toBeEnabled());
+    fireEvent.click(make);
+
+    const fixes = within(await screen.findByRole("region", { name: "Corrections of ventas" }));
+    const card = within(fixes.getByRole("article", { name: "Suggestion: Fill the blanks of precio with the median" }));
+    expect(card.getByText("Proposed by AI")).toBeInTheDocument();
+    const trim = within(fixes.getByRole("article", { name: /^Suggestion: Remove the white space/ }));
+    fireEvent.click(trim.getByRole("button", { name: /^Dismiss:/ }));
+    fireEvent.change(trim.getByLabelText("Why do you dismiss it?"), { target: { value: "The spaces are a code." } });
+    fireEvent.click(trim.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(fixes.queryByRole("article", { name: /^Suggestion: Remove the white space/ })).not.toBeInTheDocument());
+    // A new plan of the model does not bring the dismissed suggestion back.
+    const again = screen.getByRole("button", { name: "Make another plan" });
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "ai_plan")).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create the dashboard" })).toBeEnabled());
+    expect(within(screen.getByRole("region", { name: "Corrections of ventas" })).queryByRole("article", { name: /^Suggestion: Remove the white space/ })).not.toBeInTheDocument();
+
+    const after = within(screen.getByRole("region", { name: "Corrections of ventas" }));
+    const later = within(after.getByRole("article", { name: "Suggestion: Fill the blanks of precio with the median" }));
+    fireEvent.click(later.getByRole("button", { name: /^Preview and change/ }));
+    fireEvent.click(await later.findByRole("button", { name: "Change the step" }));
+    fireEvent.change(later.getByLabelText("Fill with"), { target: { value: "mean" } });
+    fireEvent.click(later.getByRole("button", { name: "Save change" }));
+    const changed = await after.findByRole("article", { name: "Suggestion: Fill the blanks of precio with the mean" });
+    expect(changed).toHaveTextContent("Proposed by AI · changed by you");
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create the dashboard" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Create the dashboard" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "dataset_apply_recipe")?.args.steps?.at(-1)).toEqual({ op: "fill_null", column: "precio", strategy: "mean", value: null }));
   });
 
   it("makes a plan, shows the check, creates the dashboard and keeps only verified conclusions", async () => {

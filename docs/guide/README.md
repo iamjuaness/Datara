@@ -60,6 +60,23 @@ Press **Ctrl+K** to search a view, a table, a page of the report, a notebook or 
 Press **Ctrl+1** to **Ctrl+9** to open a view. Press **?** to see all the shortcuts.
 The shortcuts do not work while you type.
 
+## Decide about a suggestion
+
+Datara shows each suggestion as a card, in the **Guide** view and in the **Profile and quality** tool.
+The card tells what the step does, who proposed it, and why. The reason has the numbers of the column.
+
+1. Select **Preview and change** to see the cells before and after the step.
+2. To change the step, select **Change the step**. Change the method, the groups or the values.
+3. For blanks, read the groups that Datara proposes. The percentage tells how much of the column the groups explain.
+4. Select **Apply** to save the step as a new version.
+5. To refuse the suggestion, select **Dismiss** and write the reason.
+
+Nothing changes before you apply. The journal keeps the proposal, your change and the reason.
+A dismissed suggestion does not come back for the same data.
+
+If an assistant or a schedule changes a table after you started your steps, Datara does not apply them.
+The **Data** view asks you to replace the newer steps with yours, or to discard your steps.
+
 ## Follow the guide
 
 The **Guide** view has the steps of a data analyst, and it shows which steps are complete.

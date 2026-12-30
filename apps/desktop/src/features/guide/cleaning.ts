@@ -1,6 +1,7 @@
 import type { Profile, QualityIssue, Step } from "../datasets/api";
 import { suggestSteps } from "../datasets/steps";
 import { isKey } from "../report/fields";
+import { suggestionKey } from "../suggestions/evidence";
 
 export type Correction = {
   issue: QualityIssue;
@@ -128,4 +129,9 @@ export function stepsOf(list: Correction[], choice: (index: number) => number | 
     const at = choice(i);
     return at === null || !c.steps[at] ? [] : [c.steps[at]];
   });
+}
+
+/** The corrections that the analyst did not dismiss for the same data. */
+export function openCorrections(datasetId: string, profile: Profile, dismissed: string[]): Correction[] {
+  return corrections(profile).filter((c) => !dismissed.includes(suggestionKey(datasetId, c.steps[0], profile)));
 }

@@ -4,8 +4,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { cn, Select } from "../../components/ui";
 import { AiAnalystCard } from "../ai/AiAnalystCard";
 import { EmptyProject } from "../data/EmptyProject";
-import { useVersions, type DatasetDetail, type Step } from "../datasets/api";
-import { lineage } from "../datasets/lineage";
+import { type DatasetDetail, type Step } from "../datasets/api";
 import { ProfileCard } from "../datasets/ProfileCard";
 import type { Table } from "../model/doc";
 import { ModelsCard } from "../models/ModelsCard";
@@ -28,15 +27,9 @@ export const TOOLS: { id: string; label: string; text: string; icon: LucideIcon 
 
 const NO_STEPS: Step[] = [];
 
-/** The steps that made the current version. A new step goes after them. */
-function useAppliedSteps(datasetId: string): Step[] {
-  const versions = useVersions(datasetId).data;
-  return (versions && lineage(versions)?.steps) ?? NO_STEPS;
-}
-
 /** The analysis tools for one table (spec 11.20). */
 export function AnalyzeView() {
-  const { project, datasets, tables, tableId, selectTable, drafts, setDraft, notify, model, report } = useWorkspace();
+  const { project, datasets, tables, tableId, selectTable, notify, model, report } = useWorkspace();
   const navigate = useNavigate();
   const [search] = useSearchParams();
   const [toolId, setToolId] = useState(search.get("tool") ?? "profile");
@@ -44,12 +37,6 @@ export function AnalyzeView() {
   const table = tables.find((t) => t.id === tableId);
   const facts = useFacts(table);
   if (!dataset || !table) return <EmptyProject projectId={project.id} />;
-
-  /** Adds a step to the table. The user sees it in the Data view and applies it there. */
-  function addStep(target: DatasetDetail, steps: Step[], step: Step) {
-    setDraft(target.id, [...(drafts[target.id] ?? steps), step]);
-    notify({ kind: "info", text: "Datara added the step. Open the Data view to see the result and to apply it." });
-  }
 
   function addToReport(title: string, text: string) {
     report.change((doc) => addFinding(doc, title, text));
@@ -98,7 +85,6 @@ export function AnalyzeView() {
               table={table}
               // The tools also work without the facts, but they suggest no columns.
               roles={facts.isPending ? null : rolesOf(table, facts.data ?? null)}
-              onStep={addStep}
               onOpenSql={openSql}
               onFinding={addToReport}
             />
@@ -119,7 +105,6 @@ function Tool({
   dataset,
   table,
   roles,
-  onStep,
   onOpenSql,
   onFinding,
 }: {
@@ -128,11 +113,9 @@ function Tool({
   table: Table;
   /** `null` while Datara reads the columns. */
   roles: Roles | null;
-  onStep: (dataset: DatasetDetail, steps: Step[], step: Step) => void;
   onOpenSql: (query: string) => void;
   onFinding: (title: string, text: string) => void;
 }) {
-  const applied = useAppliedSteps(dataset.id);
   if (!roles && ["research", "statistics", "models"].includes(id)) return <p className="text-text-muted">Datara reads the columns…</p>;
   const props = { projectId: dataset.project_id, datasetId: dataset.id, versionId: null, steps: NO_STEPS, roles: roles as Roles, onFinding };
   switch (id) {
@@ -145,6 +128,6 @@ function Tool({
     case "ai":
       return <AiAnalystCard datasetId={dataset.id} versionId={null} steps={NO_STEPS} onOpenSql={onOpenSql} onFinding={onFinding} />;
     default:
-      return <ProfileCard dataset={dataset} version={null} onSuggest={(step) => onStep(dataset, applied, step)} />;
+      return <ProfileCard dataset={dataset} version={null} />;
   }
 }

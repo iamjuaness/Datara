@@ -6,30 +6,17 @@ import {
   useRunProfile,
   type ColumnProfile,
   type DatasetDetail,
-  type Profile,
-  type QualityIssue,
   type Version,
-  type Step,
 } from "./api";
 import { Correlations, Distribution } from "./Eda";
-import { DATE_FORMATS, describe, suggestSteps, typeName } from "./steps";
+import { typeName } from "./steps";
+import { TableSuggestions } from "../suggestions/TableSuggestions";
 
 /** The number of frequent values in a profile. A column with this many values or fewer shows no histogram. */
 const TOP_VALUES = 10;
 
-/**
- * Shows the saved profile of a version and starts the profile job (spec 11.12).
- * `onSuggest` adds a step to the table. It is absent for an old version, because the steps apply to the current version.
- */
-export function ProfileCard({
-  dataset,
-  version,
-  onSuggest,
-}: {
-  dataset: DatasetDetail;
-  version: Version | null;
-  onSuggest?: (step: Step) => void;
-}) {
+/** Shows the saved profile of a version and starts the profile job (spec 11.12). */
+export function ProfileCard({ dataset, version }: { dataset: DatasetDetail; version: Version | null }) {
   const versionId = version?.id ?? null;
   const number = version?.version_number ?? dataset.version_number;
   const profile = useProfile(dataset.id, versionId);
@@ -84,11 +71,24 @@ export function ProfileCard({
             {profile.data.row_count.toLocaleString()} {profile.data.row_count === 1 ? "row" : "rows"} ·{" "}
             {profile.data.columns.length} {profile.data.columns.length === 1 ? "column" : "columns"}
           </p>
-          <Issues
-            issues={profile.data.issues}
-            profile={profile.data}
-            onSuggest={onSuggest}
-          />
+          <section aria-label="Quality issues" className="mt-4">
+            <h3 className="text-sm font-semibold">Quality issues</h3>
+            {profile.data.issues.length === 0 ? (
+              <p className="mt-2 text-text-muted">The rules found no issues.</p>
+            ) : version === null ? (
+              <TableSuggestions dataset={dataset} profile={profile.data} />
+            ) : (
+              // The steps apply to the current version, so an old version has no suggestions.
+              <ul className="mt-2 flex flex-col gap-1.5">
+                {profile.data.issues.map((issue) => (
+                  <li key={`${issue.kind}-${issue.column ?? ""}`}>
+                    <span className="font-medium">{issue.column ?? "All rows"}</span>
+                    <span className="text-text-muted">: {issue.message}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
           <h3 className="mt-4 text-sm font-semibold">Correlations</h3>
           <Correlations correlations={profile.data.correlations} />
           <h3 className="mt-4 text-sm font-semibold">Distribution by category</h3>
@@ -104,66 +104,6 @@ export function ProfileCard({
         </>
       )}
     </Card>
-  );
-}
-
-const SEVERITY_STYLE = {
-  high: "bg-danger/20 text-danger-text",
-  medium: "bg-accent/20 text-text",
-  low: "bg-surface-raised text-text-muted",
-} as const;
-
-/** The quality issues of a version, high severity first (spec 11.12). */
-function Issues({
-  issues,
-  profile,
-  onSuggest,
-}: {
-  issues: QualityIssue[];
-  profile: Profile;
-  onSuggest?: (step: Step) => void;
-}) {
-  return (
-    <section aria-label="Quality issues" className="mt-4">
-      <h3 className="text-sm font-semibold">Quality issues</h3>
-      {issues.length === 0 ? (
-        <p className="mt-2 text-text-muted">The rules found no issues.</p>
-      ) : (
-        <ul className="mt-2 flex flex-col gap-1.5">
-          {issues.map((issue) => {
-            const all = onSuggest ? suggestSteps(issue, profile) : [];
-            // Only the user knows the order of a date. For the other issues, the first step is the best.
-            const steps = all[0]?.op === "parse_date" ? all : all.slice(0, 1);
-            return (
-            <li key={`${issue.kind}-${issue.column ?? ""}`} className="flex items-baseline gap-3">
-              <span className={`w-16 shrink-0 rounded px-1.5 py-0.5 text-center text-xs capitalize ${SEVERITY_STYLE[issue.severity]}`}>
-                {issue.severity}
-              </span>
-              <span className="min-w-0">
-                <span className="font-medium">{issue.column ?? "All rows"}</span>
-                <span className="text-text-muted">: {issue.message}</span>
-              </span>
-              {steps.map((step, index) => (
-                <Button
-                  key={index}
-                  variant="secondary"
-                  size="sm"
-                  className="shrink-0 first-of-type:ml-auto"
-                  title={describe(step)}
-                  aria-label={`Add step: ${describe(step)}`}
-                  onClick={() => onSuggest?.(step)}
-                >
-                  {steps.length > 1 && step.op === "parse_date"
-                    ? `Use ${DATE_FORMATS[step.format] ?? step.format}`
-                    : "Add step"}
-                </Button>
-              ))}
-            </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
   );
 }
 

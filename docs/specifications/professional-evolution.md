@@ -629,6 +629,8 @@ Objetivo: que el proyecto se sienta como un laboratorio, con su estado, sus deci
 
 ## 20. Etapa 30 — Sugerencias que el analista modifica
 
+Estado: terminada (2026-12-30). Pruebas en `docs/development/stage-30-acceptance.md`.
+
 Objetivo: que Datara recomiende, explique y acepte el cambio del analista en la misma sugerencia.
 
 **Alcance**

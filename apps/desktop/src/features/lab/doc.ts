@@ -16,12 +16,14 @@ export type LabDoc = {
   journal: Entry[];
   /** The steps of each table that the user did not apply. */
   drafts: Record<string, Step[]>;
+  /** The version number of the table when the analyst started each draft. */
+  draftBases: Record<string, number>;
   /** The keys of the suggestions that do not come back. */
   dismissed: string[];
   research: Record<string, SavedResearch>;
 };
 
-export const EMPTY_LAB: LabDoc = { version: 1, journal: [], drafts: {}, dismissed: [], research: {} };
+export const EMPTY_LAB: LabDoc = { version: 1, journal: [], drafts: {}, draftBases: {}, dismissed: [], research: {} };
 
 const text = z.string();
 const checkSchema = z.discriminatedUnion("kind", [
@@ -76,6 +78,7 @@ export const labSchema: z.ZodType<LabDoc> = z.looseObject({}).transform((body) =
     version: 1 as const,
     journal: [...journal.filter((e) => !lost.some((l) => l.id === e.id)), ...lost],
     drafts,
+    draftBases: Object.fromEntries(entries(body.draftBases).filter((e): e is [string, number] => typeof e[1] === "number")),
     dismissed: list(body.dismissed).flatMap((d) => read(text, d)),
     // The schema checks the parts that the view reads.
     research: Object.fromEntries(entries(body.research).flatMap(([id, r]) => read(researchSchema, r).map((ok) => [id, ok as unknown as SavedResearch]))),

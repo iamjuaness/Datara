@@ -10,7 +10,7 @@ import { valueKey, valuesOf, valueText, withMeasures } from "../report/quickRepo
 import { VisualBody } from "../report/VisualBody";
 import { useWorkspace, WorkspaceContext } from "../workspace/context";
 import { recommendCharts, type Recommendation } from "./charts";
-import { corrections } from "./cleaning";
+import { openCorrections } from "./cleaning";
 import { goalsOf } from "../models/goals";
 import { rolesOf } from "../analyze/roles";
 import type { TableProfile } from "./useProfiles";
@@ -46,7 +46,7 @@ export function ExploreStep({ profiles, onClean }: { profiles: Record<string, Ta
   const values = valuesOf(table, facts.data);
   const value = values.find((v) => valueKey(v) === key) ?? values[0];
   const profile = profiles[table.id]?.profile ?? null;
-  const faults = profile ? corrections(profile).filter((c) => c.recommended).length : 0;
+  const faults = profile ? openCorrections(table.id, profile, workspace.lab.doc.dismissed).filter((c) => c.recommended).length : 0;
   const list = recommendCharts(table, facts.data, profile, model.doc, value);
   const rest = list.filter((r) => !isIn(report.doc, r));
   const add = (chosen: Recommendation[]) => {
