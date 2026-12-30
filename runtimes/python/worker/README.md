@@ -23,6 +23,19 @@ Each answer has `metrics`, `table`, `conclusion` and `study`. The function `answ
 
 - A question selects its method from the data and gives the reason. A parameter can change the method.
 - `tests/test_research.py` compares the numbers with SciPy and statsmodels.
+- `methods.py` has the methods of stage 32: factors, counts, causes and customers. `tests/test_methods.py` has its tests.
+- `forecasts.py` has the forecast and the other questions about a series. `tests/test_forecasts.py` has its tests.
+
+### Forecast
+
+`MODELS` has the models, from the simplest one. Each model is a function. It gets the past, and gives the next values and their standard errors.
+
+1. `read_series` joins the rows of each period, and gives one series for each group.
+2. `compare_models` predicts from a maximum of 5 cut-offs. Each cut-off predicts other periods. No step of a test reads a period after its cut-off: not the gap line, not the choice of the blend, not the interval width.
+3. `Round.recommended` is the simplest model with an error of a maximum of 5% more than the best one.
+4. `width_of` makes the interval wider if the real errors were larger than the errors that the model expects.
+
+The time limit is 120 seconds for all the series. To add a model, add a function to `MODELS`, a value to `ForecastModel` in Rust, and a text to `FORECAST_MODELS` in the frontend.
 - `common.py` has the text and number functions of all the files.
 
 ## Models

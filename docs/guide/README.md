@@ -445,25 +445,42 @@ A model can also write a SQL query or Python code. Datara runs the query on your
 You do not need to know the names of the tests. You select a question, and Datara selects the method.
 
 1. Open **Analyze > Statistics**.
-2. Select a **Question**, for example **Is a number different between groups?**
-3. Check the columns. Datara suggests the ones that fit the question.
-4. Write what you expect. This step is optional, but it helps you to be honest with the result.
-5. Select **Get the answer**.
+2. Write a word in **Find a question**, or open the list. The questions are in groups by purpose.
+3. Select a **Question**, for example **Is a number different between groups?**
+4. Check the columns. Datara suggests the ones that fit the question.
+5. Write what you expect. This step is optional, but it helps you to be honest with the result.
+6. Select **Get the answer**.
 
-| Question | Example |
-| -------- | ------- |
-| What patterns does a measure have? | The groups and the months that explain the sales |
-| Is a number different between groups? | The price in each city |
-| Did a number change? | The weight before and after a treatment |
-| Which variant of an experiment is better? | The sales with the old page and with the new page |
-| Are two categories related? | The plan and the city of each client |
-| Do two numbers go up together? | The price and the quantity |
-| What changes a number? | The effect of the size and the city on the price |
-| What changes a yes or no? | The clients that leave |
-| What are the next values? | The sales of the next 12 months |
-| What is the chance to get to a target? | The chance to sell 50,000 in the next 3 months |
-| How long until something happens? | The months until a client leaves |
-| Which columns change together? | The columns that you can join into one, and a map of the rows |
+Many questions have a **Method**. **Automatic** uses the method that Datara recommends, and the result tells why. You can select another one.
+
+| Purpose | Question | Example |
+| ------- | -------- | ------- |
+| Compare | Is a number different between groups? | The price in each city |
+| Compare | Do two groups change a number together? | The price by city and by product |
+| Compare | Are the groups different with equal conditions? | The score of two courses, with equal age |
+| Compare | Did a number change? | The weight before and after a treatment |
+| Compare | Did a number change in three or more moments? | The weight in each month |
+| Compare | Do the groups have the same variance? | A check that a reviewer asks for |
+| Relate | Do two numbers go up together? | The price and the quantity |
+| Relate | Are two categories related? | The plan and the city of each client |
+| Relate | Which columns change together? | The columns that you can join into one, and a map of the rows |
+| Explain | What patterns does a measure have? | The groups and the months that explain the sales |
+| Explain | What changes a number? | The effect of the size and the city on the price |
+| Explain | What changes a yes or no? | The clients that leave |
+| Explain | What changes a number of events? | The visits of each patient |
+| Explain | What changes the low, middle or high values? | What makes the most expensive houses expensive |
+| Explain | What changes a number if the rows are in groups? | The scores of students in schools |
+| Time | What are the next values? | The sales of the next 12 months |
+| Time | What is the chance to get to a target? | The chance to sell 50,000 in the next 3 months |
+| Time | What are the trend and the season? | The months with more sales |
+| Time | Is a series stable? | A price that comes back to its level |
+| Time | How long until something happens? | The months until a client leaves |
+| Customers | Which segments do the customers have? | The best customers, and the ones who stopped |
+| Customers | Do the new customers come back? | The customers of January who buy in March |
+| Customers | Which products go together? | Bread and butter |
+| Cause | Which variant of an experiment is better? | The sales with the old page and with the new page |
+| Cause | Did an action work? | The shops with a campaign and the shops without it |
+| Cause | What is the effect of an action that was not random? | A course that the people selected |
 
 Read the result in this order:
 
@@ -476,7 +493,35 @@ A difference between groups is not a cause. Only an experiment with random varia
 
 If you make many tests, some of them find a difference by chance. Datara corrects the p-values and tells you when a result is not sufficient.
 
-For an experiment, open **Plan an experiment** before you start. It gives the number of rows that each variant needs.
+For an experiment, open **Plan an experiment with a rate** before you start. For a number, open **Plan a comparison of two means**. They give the number of rows that each group needs.
+
+The questions of the purpose **Cause** need more than data. Read their assumptions. If one of them is not true, the result is not the effect of the action.
+
+#### Forecast
+
+1. Select **What are the next values? (forecast)**.
+2. Select the date, the value, the period and the number of periods.
+3. Optional: open **Models** and select the ones that you want. Without a selection, Datara uses the fast ones.
+4. Optional: open **More options** for groups, the season, the interval and the periods without rows.
+5. Select **Get the answer**.
+
+Datara goes back to some earlier dates. From each one, each model predicts the periods after it, and it does not see them. **Comparison of the models** has the errors of these tests.
+
+| Column | Meaning |
+| ------ | ------- |
+| MAE | The mean error, in the unit of the value |
+| RMSE | Like MAE, but a large error counts more |
+| MAPE, sMAPE | The mean error in percent |
+| MASE | Less than 1 is better than the last season or the last value |
+| Inside the interval | The part of the real values that were in the interval. It must be near the interval that you selected. |
+
+Datara recommends the simplest model with an error near the smallest one. To use another model, select **Use** in its row. Datara leaves out a model that does not fit the data, and tells the reason.
+
+If the last period is not complete, Datara leaves it out and tells you. The interval never goes under 0 if the past never did.
+
+**Save as table** makes a table of the project with the history and the forecast. In the report, use **Date** for the axis, **Value** for the value and **Kind** for the legend.
+
+A forecast does not know new prices, new competitors or new rules. The comparison stops after 2 minutes. Then Datara tells which models it left out.
 
 **Add to report** puts the answer, the effect, the method, the cautions and the main limit on the page **Findings**.
 

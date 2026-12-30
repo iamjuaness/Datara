@@ -259,7 +259,33 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 | `normality` | `column` | Shapiro-Wilk test (5 000 values or fewer) or D'Agostino K² test. 8 or more values. |
 | `regression` | `target`, `features` | Linear regression with an intercept, 1 to 10 features. A feature is a number or a category. Rows with a null are not used. |
 | `discover` | `measure`, `dimensions`, `date` (or `null`) | Ranks up to 15 patterns of `measure`: a leader, a concentration and a mean gap for each of 1 to 10 dimensions, and a monthly trend and the last month change for the date. The table has `Finding`, `Detail` and `Strength` (0 to 1). |
-| `forecast` | `date`, `value`, `horizon` | Holt-Winters forecast of the sum of `value` by period of `date`, 1 to 365 periods. The table has the history and the forecast with a 95% interval. |
+| `forecast` | `date`, `value`, `horizon` and the settings below | Compares models with past periods and forecasts 1 to 365 periods. |
+| `decomposition` | `date`, `value`, `period`, `aggregation`, `season` (or `null`) | STL: the trend, the season and the rest of a series. `details` has the effect of each place in the season. |
+| `stationarity` | `date`, `value`, `period`, `aggregation` | ADF and KPSS tests. The table has the autocorrelation of each earlier period. |
+| `two_factors` | `column`, `first`, `second`, `method`: `auto`, `classic` or `robust` | Two-factor ANOVA with interaction, sums of type 2. `robust` uses HC3. `auto` selects it if the variances are different. |
+| `ancova` | `column`, `group`, `covariates`, `method`: `auto`, `classic` or `robust` | Compares the groups with equal covariates. The table has the adjusted means. It also tests equal slopes. |
+| `repeated` | `columns` (3 to 20), `method`: `auto`, `means` or `ranks` | ANOVA of repeated measures with the correction of Greenhouse and Geisser, or the Friedman test. |
+| `equal_variance` | `column`, `group` | Brown-Forsythe test, and the normality of each group. |
+| `counts` | `target`, `features`, `method`: `auto`, `poisson` or `negative_binomial` | Regression of a count. `auto` uses the negative binomial if the variance is too large. |
+| `quantiles` | `target`, `features`, `quantile` (0.05 to 0.95) | Quantile regression. `details` has the coefficients at five quantiles. |
+| `mixed` | `target`, `features`, `group` | Linear mixed model with a random intercept for each group. |
+| `difference` | `value`, `treated`, `after`, `unit` (or `null`), `date` (or `null`) | Difference in differences. With `unit`, the errors are clustered. With `date`, it tests the trends before the action. |
+| `treatment` | `treated`, `outcome`, `features`, `method`: `auto`, `weights` or `doubly_robust` | Mean effect with propensity weights (IPW), or with weights and a regression (AIPW, the usual one). The table has the balance. |
+| `rfm` | `customer`, `date`, `amount` | Segments of the customers. One row is one order. |
+| `cohorts` | `customer`, `date`, `period`: `month`, `week` or `quarter` | The part of the customers of each start period that comes back. |
+| `rules` | `order`, `item`, `support` (0.0005 to 0.5) | Association rules of 2 and 3 items. Each row is one item of an order. |
+
+The settings of a `forecast` are optional. A forecast before stage 32 has none, and it still runs:
+
+- `models`: a list of `naive`, `seasonal_naive`, `drift`, `simple`, `croston`, `theta`, `fourier`, `holt`, `holt_winters`, `holt_winters_mul`, `ets`, `arima`, `boosting` and `blend`. An empty list is a fast set.
+- `choice`: the model that makes the forecast. `null` is the recommended one.
+- `period`: `auto`, `hour`, `day`, `week`, `month`, `quarter` or `year`. The other questions about a series use the same values.
+- `aggregation`: `sum`, `mean`, `last` or `count`, the value of a period.
+- `season`: the periods of one season, from 1 (no season) to 400. `null` is the usual season of the period.
+- `level`: 80, 90 or 95. `gaps`: `auto`, `zero` or `interpolate`. `last_period`: `auto`, `keep` or `drop`.
+- `group`: a column. Each value gets its own series, with a maximum of 20.
+
+The table of a forecast has `Date`, `Kind` (`history`, `backtest` or `forecast`), `Value`, `Lower N%`, `Upper N%`, `Series` and `Model`. `details` has the errors of each model. `Choice` is `recommended`, `selected` or `left out`, and `Note` has the reason. A forecast before stage 32 has only the first five columns, and no `details`.
 
 `Analysis` is `{ "id", "dataset_id", "version_id", "title", "test", "steps", "result", "created_at" }`.
 `result` is `{ "metrics": [{ "name", "value": number | null }], "table": { "columns", "rows": string[][] } | null, "conclusion", "study"?: Study }`. The conclusion uses the level 0.05.

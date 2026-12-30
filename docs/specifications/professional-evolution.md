@@ -674,6 +674,8 @@ Objetivo: que el analista elija qué modelos comparar y con qué ajustes.
 
 ## 22. Etapa 32 — Pronóstico y estadística avanzada
 
+Estado: terminada (2026-12-30). La prueba de cada criterio está en `docs/development/stage-32-acceptance.md`.
+
 Objetivo: proyectar con el mejor modelo probado, y cubrir los métodos que un analista usa en investigación.
 
 **Alcance**

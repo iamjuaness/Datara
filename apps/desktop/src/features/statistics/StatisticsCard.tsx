@@ -2,15 +2,18 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Button, Card, Select, TextField } from "../../components/ui";
 import { ColumnChecks, ColumnSelect } from "../analyze/columns";
 import type { Roles } from "../analyze/roles";
-import type { Step } from "../datasets/api";
+import { useDeriveDataset, type Step } from "../datasets/api";
 import { StartedJob, useStartedJob } from "../jobs/StartedJob";
 import { columnRef } from "../model/doc";
 import { DATE_PARTS } from "../report/doc";
 import { DATE_FORMULAS } from "../report/query";
 import { AnalysisResult, findingText } from "./AnalysisResult";
-import { useAnalyses, useDeleteAnalysis, useRunTest, useStatisticsStatus, type StatTest } from "./api";
-import { correctedPValues, QUESTIONS, type Kind } from "./questions";
-import { SampleSize } from "./SampleSize";
+import { useAnalyses, useDeleteAnalysis, useRunTest, useStatisticsStatus, type Analysis, type StatTest } from "./api";
+import { answersOf, FIELDS, testOf, type Answers } from "./fields";
+import { forecastSteps } from "./forecast";
+import { QuestionFields } from "./QuestionFields";
+import { correctedPValues, findQuestions, QUESTIONS, type Kind } from "./questions";
+import { SampleSize, SampleSizeOfMeans } from "./SampleSize";
 
 type Period = "day" | "week" | "month";
 type Method = "auto" | "means" | "ranks" | "pearson" | "spearman" | "kendall";
@@ -22,8 +25,8 @@ const AUTOMATIC = "Automatic (recommended)";
 const COMPARISONS = { auto: AUTOMATIC, means: "Compare the means", ranks: "Compare the order of the values" };
 const CORRELATIONS = { auto: AUTOMATIC, pearson: "Pearson (straight line)", spearman: "Spearman (order)", kendall: "Kendall (order, few rows)" };
 
-/** The names of the columns of each question. A question without a second name has one column. */
-const COLUMNS: Record<Kind, [string?, string?]> = {
+/** The names of the columns of each question. A question without a second name has one column. The other questions are in `FIELDS`. */
+const COLUMNS: Partial<Record<Kind, [string?, string?]>> = {
   components: [],
   discover: ["Measure"],
   normality: ["Column"],
@@ -34,7 +37,6 @@ const COLUMNS: Record<Kind, [string?, string?]> = {
   correlation: ["First column", "Second column"],
   regression: ["Target"],
   logistic: ["Target"],
-  forecast: ["Date column", "Value column"],
   simulation: ["Date column", "Value column"],
   survival: ["Time column"],
 };
@@ -67,7 +69,11 @@ export function StatisticsCard({
   const run = useRunTest(projectId);
   const { running, job } = useStartedJob(projectId, run.data);
   const remove = useDeleteAnalysis(datasetId);
+  const save = useDeriveDataset(projectId);
+  const saved = useStartedJob(projectId, save.data);
   const [kind, setKind] = useState<Kind>("discover");
+  const [search, setSearch] = useState("");
+  const [answers, setAnswers] = useState<Answers>({});
   // `null` is the suggestion of Datara for the question.
   const [first, setFirst] = useState<string | null>(null);
   const [second, setSecond] = useState<string | null>(null);
@@ -85,7 +91,10 @@ export function StatisticsCard({
 
   const { numbers, groups, pairs, dates } = roles;
   const pairsFirst = [...pairs, ...groups.filter((g) => !pairs.includes(g))];
-  const ahead = kind === "forecast" || kind === "simulation";
+  const ahead = kind === "simulation";
+  const fields = FIELDS[kind];
+  const filled = fields ? answersOf(fields, answers, roles) : {};
+  const found = findQuestions(search);
   const explains = kind === "regression" || kind === "logistic";
   const suggestions = (): [string[], string[]] => {
     if (ahead) return [dates, numbers];
@@ -110,6 +119,7 @@ export function StatisticsCard({
   const monthName = `${a} (${DATE_PARTS[period]})`;
 
   function build(): StatTest | string {
+    if (fields) return testOf(kind, fields, filled, roles);
     switch (kind) {
       case "compare":
         if (a === b) return "Select a group column that is not the value column.";
@@ -139,15 +149,12 @@ export function StatisticsCard({
         if (chosen.length === 0 || chosen.length > MAX_FEATURES) return `Select from 1 to ${MAX_FEATURES} features.`;
         return kind === "regression" ? { test: kind, target: a, features: chosen } : { test: kind, target: a, features: chosen, positive: value.trim() || null };
       }
-      case "forecast":
       case "simulation": {
         const periods = Number(horizon);
         if (a === b) return "Select a value column that is not the date column.";
         if (!Number.isInteger(periods) || periods < 1 || periods > MAX_HORIZON) return `Enter from 1 to ${MAX_HORIZON} periods.`;
-        const common = { date: grouped ? monthName : a, value: b, horizon: periods };
-        if (kind === "forecast") return { test: kind, ...common };
         const wanted = target.trim() === "" ? null : Number(target);
-        return Number.isNaN(wanted) ? "Enter a number for the target." : { test: kind, ...common, target: wanted };
+        return Number.isNaN(wanted) ? "Enter a number for the target." : { test: kind, date: grouped ? monthName : a, value: b, horizon: periods, target: wanted };
       }
       case "discover": {
         const chosenDate = day && day !== a ? day : null;
@@ -155,6 +162,8 @@ export function StatisticsCard({
         if (chosen.length === 0 || chosen.length > MAX_FEATURES) return `Select from 1 to ${MAX_FEATURES} dimensions.`;
         return { test: kind, measure: a, dimensions: chosen, date: chosenDate };
       }
+      default:
+        return "Select a question.";
     }
   }
 
@@ -170,17 +179,27 @@ export function StatisticsCard({
     run.mutate({ datasetId, versionId, steps: all, test, expectation: expectation.trim() || null });
   }
 
+  const repeat = (analysis: Analysis, test: StatTest) => run.mutate({ datasetId, versionId, steps: analysis.steps, test, expectation: analysis.result.study?.expectation ?? null });
+
   function select(next: Kind) {
     setKind(next);
     setFirst(null);
     setSecond(null);
     setChecked(null);
+    setAnswers({});
     setMethod("auto");
     setValue("");
     setError(null);
   }
 
-  const [firstLabel, secondLabel] = COLUMNS[kind];
+  /** Shows only the questions with these words. The selected question must be one of them. */
+  function filter(text: string) {
+    setSearch(text);
+    const left = findQuestions(text).flatMap(([, questions]) => questions.map(([id]) => id));
+    if (left.length > 0 && !left.includes(kind)) select(left[0]);
+  }
+
+  const [firstLabel, secondLabel] = COLUMNS[kind] ?? [];
   const help = Object.values(QUESTIONS).find((questions) => questions[kind])?.[kind]?.help;
   const methods = kind === "compare" || kind === "paired" ? COMPARISONS : kind === "correlation" ? CORRELATIONS : null;
   const others = columns.filter((c) => c !== a);
@@ -194,19 +213,24 @@ export function StatisticsCard({
           </p>
         ) : (
           <form onSubmit={submit} aria-label="Ask a question" className="flex flex-col gap-3">
-            <Select label="Question" value={kind} onChange={(next) => select(next as Kind)} className="max-w-xl">
-              {Object.entries(QUESTIONS).map(([name, questions]) => (
-                <optgroup key={name} label={name}>
-                  {Object.entries(questions).map(([id, { label }]) => (
-                    <option key={id} value={id}>
-                      {label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </Select>
-            <p className="text-text-muted">{help}</p>
             <div className="flex flex-wrap items-end gap-3">
+              <TextField label="Find a question" type="search" placeholder="customers, before, trend…" value={search} onChange={(e) => filter(e.target.value)} className="w-56" />
+              <Select label="Question" value={kind} onChange={(next) => select(next as Kind)} className="max-w-xl flex-1">
+                {(found.length > 0 ? found : findQuestions("")).map(([name, questions]) => (
+                  <optgroup key={name} label={name}>
+                    {questions.map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </Select>
+            </div>
+            {found.length === 0 && <p role="status">No question has these words. The list shows all the questions.</p>}
+            <p className="text-text-muted">{help}</p>
+            {fields && <QuestionFields key={kind} fields={fields} answers={filled} roles={roles} onChange={(name, answer) => setAnswers((all) => ({ ...all, [name]: answer }))} />}
+            <div className={fields ? "hidden" : "flex flex-wrap items-end gap-3"}>
               {firstLabel && <ColumnSelect label={firstLabel} value={a} onChange={setFirst} best={best[0]} all={columns} />}
               {secondLabel && <ColumnSelect label={secondLabel} value={b} onChange={setSecond} best={best[1]} all={columns} />}
               {kind === "discover" && <ColumnSelect label="Date column" value={day} onChange={setDate} best={dates} all={others} optional />}
@@ -223,7 +247,7 @@ export function StatisticsCard({
                 <>
                   {dates.includes(a) && <Select label="Period" value={period} options={{ day: "Day", week: "Week", month: "Month" }} onChange={setPeriod} />}
                   <TextField
-                    label={kind === "forecast" ? "Periods to forecast" : "Next periods"}
+                    label="Next periods"
                     type="number"
                     min={1}
                     max={MAX_HORIZON}
@@ -244,6 +268,7 @@ export function StatisticsCard({
               />
             )}
             {kind === "ab_test" && <SampleSize />}
+            {(kind === "ab_test" || kind === "compare") && <SampleSizeOfMeans />}
             <div className="flex flex-wrap items-end gap-3">
               <TextField
                 label="What do you expect? (optional)"
@@ -267,6 +292,13 @@ export function StatisticsCard({
           </form>
         )}
 
+        <StartedJob job={saved.job} />
+        {saved.job?.status === "completed" && <p role="status">Datara saved the forecast as a table. You can use it in the report.</p>}
+        {save.error && (
+          <p role="alert" className="text-danger-text">
+            {save.error.message}
+          </p>
+        )}
         {analyses.length > 0 && (
           <ul aria-label="Analyses" className="flex flex-col gap-3">
             {analyses.map((analysis) => (
@@ -275,7 +307,14 @@ export function StatisticsCard({
                 analysis={analysis}
                 corrected={corrected.get(analysis.id)}
                 tests={corrected.size}
-                onAgain={() => run.mutate({ datasetId, versionId, steps: analysis.steps, test: analysis.test, expectation: analysis.result.study?.expectation ?? null })}
+                busy={run.isPending || running}
+                onAgain={() => repeat(analysis, analysis.test)}
+                onUse={(choice) => {
+                  if (analysis.test.test === "forecast") repeat(analysis, { ...analysis.test, choice });
+                }}
+                onSave={() => {
+                  if (analysis.test.test === "forecast" && analysis.result.table) save.mutate({ datasetId, name: `Forecast of ${analysis.test.value}`, steps: forecastSteps(analysis.result.table) });
+                }}
                 onDelete={() => remove.mutate(analysis.id)}
                 onFinding={() => onFinding(analysis.title, findingText(analysis))}
               />

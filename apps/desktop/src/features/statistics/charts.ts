@@ -1,6 +1,6 @@
 import type { Colors } from "../report/palette";
 import type { StatTable, StatTest } from "./api";
-import { forecastOption } from "./forecast";
+import { forecastOption, seriesOf } from "./forecast";
 
 const MAX_BOXES = 20;
 
@@ -10,8 +10,8 @@ export function box([low, q1, median, q3, high]: number[]): number[] {
   return [Math.max(low, q1 - reach), q1, median, q3, Math.min(high, q3 + reach)];
 }
 
-/** The chart of a result, or `null`. The numbers come from the table of the result. */
-export function chartOf(test: StatTest, table: StatTable | null, colors: Colors): Record<string, unknown> | null {
+/** The chart of a result, or `null`. The numbers come from the table of the result. `series` is the shown group of a forecast. */
+export function chartOf(test: StatTest, table: StatTable | null, colors: Colors, series?: string): Record<string, unknown> | null {
   if (!table || table.rows.length === 0) return null;
   const axis = (name: string, more = {}) => ({
     name,
@@ -26,7 +26,46 @@ export function chartOf(test: StatTest, table: StatTable | null, colors: Colors)
   const cells = table.rows.map((row) => row.map(Number));
   switch (test.test) {
     case "forecast":
-      return forecastOption(table, { text: colors.muted, accent: colors.series[0] });
+      return forecastOption(table, { text: colors.muted, accent: colors.series[0], test: colors.series[1] }, series ?? seriesOf(table)[0]);
+    case "decomposition": {
+      const dates = table.rows.map(([date]) => date);
+      const places = [["7%", "38%"], ["52%", "18%"], ["78%", "14%"]];
+      // The value and its trend, then the season and the rest, each one with its scale.
+      const line = (name: string, column: number, grid: number, color: string) => ({ name, type: "line", showSymbol: false, xAxisIndex: grid, yAxisIndex: grid, itemStyle: { color }, lineStyle: { width: 2, color }, data: cells.map((row) => row[column]) });
+      return {
+        ...base,
+        tooltip: { trigger: "axis" },
+        legend: { top: 0, textStyle: { color: colors.muted } },
+        grid: places.map(([top, height]) => ({ left: 72, right: 16, top, height })),
+        xAxis: places.map((_, i) => ({ ...axis(""), gridIndex: i, type: "category", data: dates, axisLabel: { show: i === 2, color: colors.muted } })),
+        yAxis: places.map((_, i) => ({ ...axis(""), gridIndex: i, type: "value", scale: true, splitNumber: i === 0 ? 4 : 2 })),
+        series: [line("Value", 1, 0, colors.quiet), line("Trend", 2, 0, colors.series[0]), line("Season", 3, 1, colors.series[2]), line("Rest", 4, 2, colors.series[1])],
+      };
+    }
+    case "stationarity": {
+      const limit = (name: string, column: number) => ({ name, type: "line", symbol: "none", itemStyle: { color: colors.muted }, lineStyle: { width: 1, type: "dashed", color: colors.muted }, data: cells.map((row) => row[column]) });
+      return {
+        ...base,
+        tooltip: { trigger: "axis" },
+        xAxis: axis(table.columns[0], { type: "category", data: table.rows.map(([place]) => place) }),
+        yAxis: axis("Correlation", { type: "value", nameGap: 48 }),
+        series: [{ name: "Correlation", type: "bar", data: cells.map((row) => row[1]) }, limit(table.columns[2], 2), limit(table.columns[3], 3)],
+      };
+    }
+    case "cohorts": {
+      const starts = table.rows.map(([start]) => start).reverse();
+      const ages = table.columns.slice(2);
+      const data = table.rows.flatMap((row, y) => row.slice(2).flatMap((cell, x) => (cell === "" ? [] : [[x, starts.length - 1 - y, Number.parseFloat(cell)]])));
+      return {
+        ...base,
+        grid: { left: 88, right: 88, top: 12, bottom: 32 },
+        tooltip: { trigger: "item" },
+        xAxis: { ...axis(""), type: "category", data: ages },
+        yAxis: { ...axis(""), type: "category", data: starts },
+        visualMap: { type: "continuous", min: 0, max: Math.max(1, ...data.map(([, , share]) => share)), right: 0, top: "middle", itemWidth: 12, text: ["%", ""], textStyle: { color: colors.muted }, inRange: { color: colors.ramp } },
+        series: [{ name: "Customers who came back (%)", type: "heatmap", itemStyle: { borderColor: colors.surface, borderWidth: 1 }, data }],
+      };
+    }
     case "correlation":
       return {
         ...base,
@@ -95,4 +134,4 @@ export function chartOf(test: StatTest, table: StatTable | null, colors: Colors)
 }
 
 /** The tests whose table is only the data of the chart. */
-export const ONLY_CHART: StatTest["test"][] = ["forecast", "correlation", "components", "survival", "simulation"];
+export const ONLY_CHART: StatTest["test"][] = ["forecast", "decomposition", "stationarity", "correlation", "components", "survival", "simulation"];

@@ -1,0 +1,107 @@
+{
+  "table": {
+    "columns": [
+      "Date",
+      "Kind",
+      "Value",
+      "Lower 90%",
+      "Upper 90%",
+      "Series",
+      "Model"
+    ],
+    "rows": [
+      [
+        "2026-01-01",
+        "history",
+        "10.5",
+        "",
+        "",
+        "O'Brien; T\u00e9",
+        ""
+      ],
+      [
+        "2026-02-01",
+        "history",
+        "12",
+        "",
+        "",
+        "O'Brien; T\u00e9",
+        ""
+      ],
+      [
+        "2026-02-01",
+        "backtest",
+        "11",
+        "",
+        "",
+        "O'Brien; T\u00e9",
+        "holt"
+      ],
+      [
+        "2026-03-01",
+        "forecast",
+        "-13",
+        "-20",
+        "16.25",
+        "O'Brien; T\u00e9",
+        "holt"
+      ],
+      [
+        "2026-02-01",
+        "history",
+        "3",
+        "",
+        "",
+        "007",
+        ""
+      ]
+    ]
+  },
+  "steps": [
+    {
+      "op": "sql",
+      "query": "SELECT '2026-01-01\u001fO''Brien; T\u00e9\u001fhistory\u001f10.5\u001f\u001f\u001f\u001e2026-02-01\u001fO''Brien; T\u00e9\u001fhistory\u001f12\u001f\u001f\u001f\u001e2026-03-01\u001fO''Brien; T\u00e9\u001fforecast\u001f-13\u001f-20\u001f16.25\u001fholt\u001e2026-02-01\u001f007\u001fhistory\u001f3\u001f\u001f\u001f' AS \"row\""
+    },
+    {
+      "op": "split_rows",
+      "column": "row",
+      "separator": "\u001e"
+    },
+    {
+      "op": "split",
+      "column": "row",
+      "separator": "\u001f",
+      "parts": 7,
+      "names": [
+        "Date",
+        "Series",
+        "Kind",
+        "Value",
+        "Lower 90%",
+        "Upper 90%",
+        "Model"
+      ],
+      "remove": true
+    },
+    {
+      "op": "parse_date",
+      "column": "Date",
+      "format": "%Y-%m-%d"
+    },
+    {
+      "op": "cast",
+      "column": "Value",
+      "to": "Float64"
+    },
+    {
+      "op": "cast",
+      "column": "Lower 90%",
+      "to": "Float64"
+    },
+    {
+      "op": "cast",
+      "column": "Upper 90%",
+      "to": "Float64"
+    }
+  ]
+}

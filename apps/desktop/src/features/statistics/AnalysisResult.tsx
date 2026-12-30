@@ -1,18 +1,28 @@
 import { CircleCheck, CircleHelp, RotateCw, TriangleAlert, X } from "lucide-react";
-import { useMemo } from "react";
-import { Button, cn } from "../../components/ui";
+import { useMemo, useState } from "react";
+import { Button, cn, Select } from "../../components/ui";
 import { useTheme } from "../../lib/theme";
 import { EChart } from "../report/EChart";
 import { AUTO, formatMetric, formatNumber, plain } from "../report/format";
 import { COLORS } from "../report/palette";
 import type { Analysis, StatTable } from "./api";
 import { chartOf, ONLY_CHART } from "./charts";
+import { seriesOf, type ForecastModel } from "./forecast";
+import { Leaderboard } from "./Leaderboard";
 
 const DETAILS: Partial<Record<Analysis["test"]["test"], string>> = {
   compare: "Comparison of each pair",
   chi_square: "The combinations that are different",
   survival: "Groups",
   components: "The weight of each column, from -1 to 1",
+  decomposition: "The season",
+  two_factors: "Analysis of variance",
+  ancova: "Analysis of variance",
+  repeated: "Comparison of each pair",
+  equal_variance: "Distribution of each group",
+  quantiles: "The same coefficient for the low and the high values",
+  mixed: "The level of each group",
+  rfm: "The 20 customers with the largest amount",
 };
 
 type Effect = NonNullable<NonNullable<Analysis["result"]["study"]>["effect"]>;
@@ -27,7 +37,7 @@ function effectText({ name, value, low, high, size }: Effect): string {
 export function findingText({ test, result }: Analysis): string {
   const { study } = result;
   const method = study ? [`Method: ${study.method}.`, ...study.assumptions.filter((a) => a.ok === false).map((a) => `Caution: ${a.name.toLowerCase()} is not true. ${a.detail}`), `Limit: ${study.limits.at(-1)}`] : [];
-  if (test.test === "forecast" && result.table) {
+  if (test.test === "forecast" && result.table && !test.group && ["sum", "count"].includes(test.aggregation)) {
     const sum = (rows: string[][]) => rows.reduce((total, row) => total + Number(row[2]), 0);
     const next = sum(result.table.rows.filter((row) => row[1] === "forecast"));
     const last = result.table.rows.filter((row) => row[1] === "history").slice(-test.horizon);
@@ -49,7 +59,10 @@ export function AnalysisResult({
   analysis,
   corrected,
   tests,
+  busy = false,
   onAgain,
+  onUse,
+  onSave,
   onDelete,
   onFinding,
 }: {
@@ -58,14 +71,24 @@ export function AnalysisResult({
   corrected: number | undefined;
   /** The number of tests of the correction. */
   tests: number;
+  /** A test runs now, so a new one must wait. */
+  busy?: boolean;
   onAgain: () => void;
+  /** Makes the forecast again with another model. `null` is the recommended one. */
+  onUse?: (model: ForecastModel | null) => void;
+  /** Saves the forecast as a table of the project. */
+  onSave?: () => void;
   onDelete: () => void;
   onFinding: () => void;
 }) {
   const { result, test } = analysis;
   const { study } = result;
   const theme = useTheme();
-  const chart = useMemo(() => chartOf(test, result.table, COLORS[theme]), [test, result.table, theme]);
+  const [series, setSeries] = useState<string>();
+  const chart = useMemo(() => chartOf(test, result.table, COLORS[theme], series), [test, result.table, theme, series]);
+  const names = test.test === "forecast" && result.table ? seriesOf(result.table) : [];
+  // A forecast before stage 32 has no comparison.
+  const models = test.test === "forecast" ? study?.details : null;
   const p = result.metrics.find((m) => m.name === "p-value")?.value ?? null;
   const broken = study?.assumptions.filter((a) => a.ok === false) ?? [];
   return (
@@ -76,6 +99,11 @@ export function AnalysisResult({
         <Button variant="ghost" size="sm" aria-label={`Run ${analysis.title} again`} title="Run again on the current data" onClick={onAgain}>
           <RotateCw size={14} aria-hidden />
         </Button>
+        {onSave && test.test === "forecast" && result.table && (
+          <Button variant="secondary" size="sm" onClick={onSave}>
+            Save as table
+          </Button>
+        )}
         <Button variant="secondary" size="sm" onClick={onFinding}>
           Add to report
         </Button>
@@ -115,13 +143,23 @@ export function AnalysisResult({
           </div>
         ))}
       </dl>
+      {names.length > 1 && (
+        <Select label="Series" value={series ?? names[0]} onChange={setSeries} className="max-w-60">
+          {names.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </Select>
+      )}
       {chart && (
         <div className="h-80">
           <EChart option={chart} label={analysis.title} />
         </div>
       )}
       {result.table && !ONLY_CHART.includes(test.test) && <ResultTable table={result.table} />}
-      {study?.details && (
+      {test.test === "forecast" && models && <Leaderboard table={models} choice={test.choice} grouped={test.group !== null} busy={busy} onUse={onUse && ((model) => onUse(model as ForecastModel | null))} />}
+      {study?.details && !models && (
         <section aria-label={DETAILS[test.test]} className="flex flex-col gap-1">
           <h4 className="font-medium">{DETAILS[test.test]}</h4>
           <ResultTable table={study.details} />
