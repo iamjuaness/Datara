@@ -10,6 +10,7 @@ import { useCheckModel, useDeleteModel, useModels, usePredict, useTrainModel, ty
 import { designSpec, groupOf, problemOf, promoted, RECOMMENDED, type Design } from "./design";
 import { Experiments } from "./Experiments";
 import { candidateName, featuresOf, goalsOf, hasTarget, metricsOf, type ModelTask } from "./goals";
+import { Leaks } from "./Leaks";
 import { ModelItem } from "./ModelItem";
 import { ModelLab } from "./ModelLab";
 import { NotebookResults } from "./NotebookResults";
@@ -167,6 +168,16 @@ export function ModelsCard({
               {!predicts ? TASKS[chosenTask] : algorithm === "auto" || algorithm === "blend" || algorithm === "stack" ? "Find the best model" : "Train the model"}
             </Button>
           </div>
+          {predicts && (
+            <Leaks
+              datasetId={datasetId}
+              versionId={versionId}
+              steps={steps}
+              target={chosenTarget}
+              features={canLearn.filter((c) => features.includes(c))}
+              onRemove={(leaks) => setChecked(features.filter((c) => !leaks.includes(c)))}
+            />
+          )}
           <details>
             <summary className="cursor-pointer">
               Options <span className="text-text-muted">({canLearn.filter((c) => features.includes(c)).length} columns to learn from)</span>

@@ -1,5 +1,5 @@
 import type { Profile, Step } from "../datasets/api";
-import { DATE_FORMATS, describe, splitStep } from "../datasets/steps";
+import { DATE_FORMATS, describe, roundFill, splitStep } from "../datasets/steps";
 import { columnRef, findMeasure, homeOf, type ModelDoc, type ModelMeasure, type Table } from "../model/doc";
 import { newId, type DatePart, type Field, type Filter, type Page, type Visual, type VisualKind, type Well } from "../report/doc";
 import type { Recipes } from "../report/engine";
@@ -113,7 +113,7 @@ export function toStep(item: PlanStep, table: Table, profile: Profile | null): S
     case "fill_blanks": {
       const text = value.trim();
       const known = (["median", "mean", "mode", "forward", "backward"] as const).find((s) => equal(s, text));
-      return text === "" ? "The new value is empty." : known ? { op: "fill_null", column, strategy: known } : { op: "fill_null", column, strategy: "value", value: text };
+      return text === "" ? "The new value is empty." : known ? { op: "fill_null", column, strategy: known, ...roundFill(known, found.type) } : { op: "fill_null", column, strategy: "value", value: text };
     }
     case "remove_blank_rows":
       return { op: "drop_nulls", columns: [column] };

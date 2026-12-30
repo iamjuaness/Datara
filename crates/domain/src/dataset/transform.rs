@@ -118,6 +118,10 @@ pub enum Step {
     FillNull {
         column: String,
         strategy: FillStrategy,
+        /// A mean or a median of a whole-number column goes to the nearest whole number.
+        /// A half goes away from zero. Without it, Datara removes the decimals.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        round: bool,
         /// The new value of the `value` strategy. The other strategies do not use it.
         #[serde(default)]
         value: Option<String>,
@@ -624,7 +628,7 @@ pub fn number(text: &str) -> Option<f64> {
 pub enum FillStrategy {
     /// The value of the step.
     Value,
-    /// The mean of the column. A number column only. An integer column gets the mean rounded toward zero.
+    /// The mean of the column. A number column only. An integer column gets the mean without its decimals, or the nearest integer with `round`.
     Mean,
     /// The median of the column. A number column only.
     Median,

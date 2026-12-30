@@ -368,6 +368,7 @@ pub(super) fn apply(
             Step::FillNull {
                 column,
                 strategy,
+                round,
                 value,
                 by,
                 bands,
@@ -377,6 +378,7 @@ pub(super) fn apply(
                 let options = prepare::Fill {
                     column,
                     strategy: *strategy,
+                    round: *round,
                     value: value.as_deref(),
                     by,
                     bands,
@@ -892,6 +894,7 @@ mod tests {
             Step::FillNull {
                 column: "name".into(),
                 strategy: FillStrategy::Mode,
+                round: false,
                 value: None,
                 by: vec![],
                 bands: vec![],
@@ -901,6 +904,7 @@ mod tests {
             Step::FillNull {
                 column: "amount".into(),
                 strategy: FillStrategy::Mean,
+                round: false,
                 value: None,
                 by: vec![],
                 bands: vec![],
@@ -910,6 +914,7 @@ mod tests {
             Step::FillNull {
                 column: "price".into(),
                 strategy: FillStrategy::Value,
+                round: false,
                 value: Some("9.5".into()),
                 by: vec![],
                 bands: vec![],
@@ -952,6 +957,7 @@ mod tests {
             Step::FillNull {
                 column: "name".into(),
                 strategy: FillStrategy::Median,
+                round: false,
                 value: None,
                 by: vec![],
                 bands: vec![],
@@ -1255,6 +1261,7 @@ mod tests {
             Step::FillNull {
                 column: "shop".into(),
                 strategy: FillStrategy::Forward,
+                round: false,
                 value: None,
                 by: vec![],
                 bands: vec![],
@@ -1925,6 +1932,25 @@ mod tests {
         );
         let expected: Vec<String> = (0..50).map(|n| n.to_string()).collect();
         assert_eq!(list(&df, "n"), expected);
+    }
+
+    #[test]
+    fn a_fill_with_round_gives_the_nearest_whole_number() {
+        // The means are 11 / 3 = 3.67, -11 / 3 = -3.67, and (3 + 4) / 2 = 3.5 in the group `c`.
+        let df = df!(
+            "g" => ["a", "a", "a", "a", "b", "b", "b", "b", "c", "c", "c"],
+            "n" => [Some(3_i64), Some(4), Some(4), None, Some(-3), Some(-4), Some(-4), None, Some(3), Some(4), None],
+        )
+        .unwrap();
+        let fill = |round: bool| {
+            let step = format!(
+                r#"{{"op":"fill_null","column":"n","strategy":"mean","by":["g"],"round":{round}}}"#
+            );
+            let filled = list(&after(&df, &step), "n");
+            [filled[3].clone(), filled[7].clone(), filled[10].clone()]
+        };
+        assert_eq!(fill(true), ["4", "-4", "4"]);
+        assert_eq!(fill(false), ["3", "-3", "3"]);
     }
 
     #[test]

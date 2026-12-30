@@ -46,7 +46,7 @@ import { lineage, type Lineage } from "../datasets/lineage";
 import { OPS, StepForm, type Op } from "../datasets/StepForm";
 import { SplitForm } from "./SplitForm";
 import { SplitTableDialog } from "./SplitTableDialog";
-import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_REMOVED_ROWS, MAX_STEPS, TEXT_CASES, TYPE_NAMES, type TextCase } from "../datasets/steps";
+import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_REMOVED_ROWS, MAX_STEPS, roundFill, TEXT_CASES, TYPE_NAMES, type TextCase } from "../datasets/steps";
 import { FormulaInput } from "../formulas/FormulaInput";
 import { columnRef } from "../model/doc";
 import { MeasureBar, type MeasureDraft } from "../model/MeasureBar";
@@ -246,7 +246,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
     return [
       ...strategies
         .filter(([s]) => s !== "value" && (number || (s !== "mean" && s !== "median")) && (s !== "interpolate" || number || isDateType(type)))
-        .map(([strategy, label]) => ({ label, onSelect: () => add({ op: "fill_null", column: name, strategy, value: null }) })),
+        .map(([strategy, label]) => ({ label, onSelect: () => add({ op: "fill_null", column: name, strategy, value: null, ...roundFill(strategy, type) }) })),
       { label: "A value, or by group…", onSelect: () => ask("fill_null", name) },
     ];
   }

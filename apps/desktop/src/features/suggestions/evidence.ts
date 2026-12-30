@@ -61,7 +61,8 @@ export function evidence(step: Step, profile: Profile | null): string {
 /** How the step fills the blanks, in a sentence. */
 export function method(step: Step): string {
   if (step.op !== "fill_null") return `${describe(step)}.`;
-  const what = step.strategy === "value" ? `the value ${step.value ?? ""}` : FILL_STRATEGIES[step.strategy].toLowerCase();
+  const name = step.strategy === "value" ? `the value ${step.value ?? ""}` : FILL_STRATEGIES[step.strategy].toLowerCase();
+  const what = step.round ? `${name}, rounded to a whole number,` : name;
   const grouped = (step.by?.length ?? 0) + (step.bands?.length ?? 0) > 0;
   const groups = [...(step.by ?? []), ...(step.bands ?? []).map((b) => `ranges of ${b.column}`)].join(" and ");
   if (!grouped) return `Each blank gets ${what}.`;

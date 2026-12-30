@@ -281,3 +281,13 @@ describe("the list of the steps", () => {
     await waitFor(() => expect(onOp).toHaveBeenCalledWith("split"));
   });
 });
+
+it("rounds the mean of a whole-number column", () => {
+  const { save, type } = show({ op: "fill_null", column: "Age" });
+  type("Fill with", "mean");
+  expect(screen.getByLabelText("Round to a whole number")).toBeChecked();
+  expect(save()).toMatchObject({ column: "Age", strategy: "mean", round: true });
+  type("Column", "Sales");
+  expect(screen.queryByLabelText("Round to a whole number")).not.toBeInTheDocument();
+  expect(save()).not.toHaveProperty("round", true);
+});

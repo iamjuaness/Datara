@@ -147,6 +147,8 @@ export const stepSchema = z.discriminatedUnion("op", [
     op: z.literal("fill_null"),
     column: z.string(),
     strategy: z.enum(["value", "mean", "median", "mode", "forward", "backward", "interpolate"]),
+    /** A mean or a median of a whole-number column goes to the nearest whole number. */
+    round: z.boolean().optional(),
     value: z.string().nullable().optional(),
     /** The rows with equal values in these columns are a group with its own value. */
     by: z.array(z.string()).optional(),
