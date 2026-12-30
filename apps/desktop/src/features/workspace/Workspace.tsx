@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ChartColumn, FlaskConical, Home, NotebookPen, ListChecks, Moon, Redo2, Save, Sun, SquareTerminal, Table2, Undo2, Waypoints, Workflow } from "lucide-react";
+import { ChartColumn, FlaskConical, Home, NotebookPen, ListChecks, Moon, Redo2, Save, Share2, Sun, SquareTerminal, Table2, Undo2, Waypoints, Workflow } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -15,6 +15,7 @@ import { datasetQuery, useApplyRecipe, useDatasets, type DatasetDetail, type Ste
 import { ImportDialog } from "../datasets/ImportDialog";
 import { describeChange, flowQuery, useRefreshFlow } from "../flow/api";
 import { FlowView } from "../flow/FlowView";
+import { HandoffDialog } from "../handoff/HandoffDialog";
 import { newWork } from "../ai/build";
 import { GuideView } from "../guide/GuideView";
 import { useJobEvents, useJobs, type Job } from "../jobs/api";
@@ -379,6 +380,7 @@ function TitleBar({
 }) {
   const theme = useTheme();
   const save = useSaveProject();
+  const [leaving, setLeaving] = useState(false);
   useEffect(() => {
     if (!history) return;
     const onKey = (event: KeyboardEvent) => {
@@ -415,6 +417,10 @@ function TitleBar({
       >
         <Save size={16} aria-hidden />
       </button>
+      <button type="button" aria-label="Take the project to another tool" title="Take the project to another tool: Power BI, Tableau, Excel, Python, R and more" className={icon} onClick={() => setLeaving(true)}>
+        <Share2 size={16} aria-hidden />
+      </button>
+      {leaving && <HandoffDialog onClose={() => setLeaving(false)} />}
       <button type="button" aria-label="Undo" title="Undo (Ctrl+Z)" className={icon} disabled={!history?.canUndo} onClick={history?.undo}>
         <Undo2 size={16} aria-hidden />
       </button>

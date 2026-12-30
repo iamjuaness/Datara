@@ -332,7 +332,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
       case "dataset_list":
         return datasets;
       case "plugin:dialog|open":
-        return [file];
+        // A selection of a folder gives one path.
+        return (args as { options?: { directory?: boolean } }).options?.directory ? file : [file];
       case "plugin_list":
         return [plugin];
       case "assistant_get":
@@ -463,6 +464,16 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
       case "dataset_export":
         jobs = [{ ...job, operation: "dataset.export", label: "Export ventas version 1 as XLSX", status: "running", progress: 0.1, message: "Writing the file" }];
         return jobs[0];
+      case "project_handoff": {
+        const start = (args as { start: boolean }).start;
+        if (start) jobs = [{ ...job, operation: "project.handoff", label: "Export Sales to Power BI", status: "completed", progress: 1 }];
+        return {
+          job: start ? jobs[0] : null,
+          path: start ? "C:\\exports\\Sales" : null,
+          untranslated: [{ tool: "Power BI", item: "Measure Rank", reason: "RANKX has no exact translation." }],
+          notes: ["An empty text becomes blank."],
+        };
+      }
       case "dataset_profile":
         return profile;
       case "job_get":

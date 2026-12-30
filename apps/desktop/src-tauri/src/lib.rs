@@ -202,6 +202,7 @@ pub fn run() {
             commands::datasets::dataset_derive,
             commands::datasets::dataset_rename,
             commands::datasets::dataset_export,
+            commands::handoff::project_handoff,
             commands::datasets::dataset_rules,
             commands::datasets::dataset_save_rules,
             commands::datasets::dataset_catalog,

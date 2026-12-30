@@ -8,6 +8,7 @@ mod detect;
 mod explorer;
 mod export;
 mod formula;
+mod handoff;
 mod mask;
 mod prepare;
 mod profile;

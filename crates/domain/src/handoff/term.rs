@@ -474,8 +474,9 @@ impl Reader<'_> {
             };
         }
         let (mut left, mut right) = (self.value(a, scope)?, self.value(b, scope)?);
-        for (one, other) in [(&mut left, &right.clone()), (&mut right, &left.clone())] {
-            if let (Term::Text(text), Some(kind)) = (&*one, other.kind())
+        let left_kind = left.kind();
+        for (one, other) in [(&mut left, right.kind()), (&mut right, left_kind)] {
+            if let (Term::Text(text), Some(kind)) = (&*one, other)
                 && kind.is_time()
             {
                 *one = moment(text, kind)?;

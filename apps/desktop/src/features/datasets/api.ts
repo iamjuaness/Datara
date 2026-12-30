@@ -586,7 +586,18 @@ export function useRunProfile(projectId: string) {
   });
 }
 
-export type ExportFormat = "csv" | "parquet" | "xlsx";
+/** The formats of an exported file, with their names. The key is also the extension. */
+export const EXPORT_FORMATS = {
+  csv: "CSV",
+  parquet: "Parquet",
+  xlsx: "Excel (XLSX)",
+  dta: "Stata (DTA)",
+  json: "JSON",
+  jsonl: "JSON Lines",
+  feather: "Feather (Arrow)",
+  sqlite: "SQLite",
+} as const;
+export type ExportFormat = keyof typeof EXPORT_FORMATS;
 
 /** Starts a job that writes a version to a file. A `null` version is the current version. */
 export function useExportDataset(projectId: string) {

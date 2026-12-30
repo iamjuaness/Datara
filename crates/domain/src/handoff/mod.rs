@@ -121,6 +121,31 @@ pub struct Document {
     pub findings: Vec<Finding>,
 }
 
+/// What the user selected.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HandoffRequest {
+    pub tool: Tool,
+    /// The format of the tool `files`.
+    #[serde(default)]
+    pub format: Option<ExportFormat>,
+    /// The name of the project in the export.
+    pub name: String,
+    /// The folder where the export goes, or the file of a tool that uses one file. A check can
+    /// have no path.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+    pub tables: Vec<DatasetId>,
+    #[serde(default)]
+    pub relationships: Vec<Relationship>,
+    #[serde(default)]
+    pub measures: Vec<ModelMeasure>,
+    /// The sentences of the steps of each version.
+    #[serde(default)]
+    pub texts: HashMap<DatasetVersionId, Vec<String>>,
+    #[serde(default)]
+    pub document: Document,
+}
+
 /// A step that made the current version of a table.
 #[derive(Debug, Clone)]
 pub struct Applied {
@@ -732,3 +757,6 @@ pub fn safe_text(step: &Step, text: &str) -> String {
         _ => text.to_owned(),
     }
 }
+
+#[cfg(test)]
+mod tests;
