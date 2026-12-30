@@ -31,7 +31,7 @@ Each answer has `metrics`, `table`, `conclusion` and `study`. The function `answ
 `MODELS` has the models, from the simplest one. Each model is a function. It gets the past, and gives the next values and their standard errors.
 
 1. `read_series` joins the rows of each period, and gives one series for each group.
-2. `compare_models` predicts from a maximum of 5 cut-offs. Each cut-off predicts other periods.
+2. `compare_models` predicts from a maximum of 5 cut-offs. Each cut-off predicts other periods. No step of a test reads a period after its cut-off: not the gap line, not the choice of the blend, not the interval width.
 3. `Round.recommended` is the simplest model with an error of a maximum of 5% more than the best one.
 4. `width_of` makes the interval wider if the real errors were larger than the errors that the model expects.
 

@@ -11,6 +11,7 @@ Run `cargo test --workspace`, `pnpm test` and `uv run --frozen pytest` (in `runt
 | 2 | The results are equal to the results of statsmodels, SciPy or scikit-learn. | `test_forecasts.py` and `test_methods.py`. The table below has the reference of each method. |
 | 3 | The saved forecast is good for a chart of the report. | `a_forecast_becomes_a_table_for_the_report`: the dates and the numbers have their types, and the chart query gives the correct sums. `forecast.test.ts` checks that the window makes the same steps. |
 | 4 | The analyses of an earlier version stay visible. | `forecast.test.ts` reads and draws an old forecast. The Rust tests of `statistics.rs` and `a_forecast_becomes_a_table_for_the_report` read and run an old request. |
+| Rule | A test of a forecast uses only earlier periods. | `test_the_backtest_does_not_use_a_later_period`, `test_the_coverage_uses_only_the_earlier_errors` |
 
 ## References
 

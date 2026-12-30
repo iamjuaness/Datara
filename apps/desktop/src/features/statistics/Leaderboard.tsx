@@ -36,7 +36,7 @@ export function Leaderboard({ table, choice, grouped, busy, onUse }: { table: St
             {table.rows.map((row) => {
               const [model] = row;
               const role = at(row, "Choice");
-              const used = choice ? choice === model : !grouped && role.startsWith("recommended");
+              const used = role !== "left out" && (choice ? choice === model : !grouped && role.startsWith("recommended"));
               const label = modelLabel(model);
               return (
                 <tr key={model} className="border-t border-border">

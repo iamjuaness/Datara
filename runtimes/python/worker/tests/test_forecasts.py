@@ -250,3 +250,31 @@ def test_stationarity_uses_the_two_tests(tmp_path, random):
     assert result["numbers"]["ADF p-value"] == pytest.approx(adfuller(walk)[1])
     assert result["numbers"]["KPSS statistic"] == pytest.approx(kpss(walk, regression="c", nlags="auto")[0])
     assert float(result["table"]["rows"][0][1]) == pytest.approx(acf(walk)[1], rel=1e-3)
+
+
+def test_the_backtest_does_not_use_a_later_period(random):
+    y = seasonal(random)
+    later = y.copy()
+    later[42:] += 500
+    names = ["naive", "seasonal_naive", "drift", "simple", "theta", "blend"]
+    one, two = (forecasts.compare_models(v, names, 12, (12.0,), 6, 95, False, float("inf")) for v in (y, later))
+    assert one.starts == [30, 36, 42]
+    for name, trial in one.trials.items():
+        assert two.trials[name].means == pytest.approx(trial.means), name
+    # A line across a cut-off has the value after it.
+    filled = np.zeros(48, dtype=bool)
+    filled[28:30] = True
+    assert list(forecasts.past_of(y, filled, 30)[-3:]) == [y[27]] * 3
+
+
+def test_the_coverage_uses_only_the_earlier_errors():
+    trial = forecasts.Trial(np.zeros((2, 1)), np.ones((2, 1)))
+    # The first error is 3 spreads. The second cut-off knows it, and the first one does not know the second.
+    scores = forecasts.scores_of(trial, np.array([[3.0], [2.5]]), np.ones(2), 95)
+    assert scores["coverage"] == 50
+
+
+def test_a_constant_group_does_not_lower_the_mean_mase(tmp_path, random):
+    frame = pd.concat([pd.DataFrame({"d": months(30), "g": "flat", "v": 5.0}), pd.DataFrame({"d": months(30), "g": "moves", "v": seasonal(random, 30)})])
+    result = ask(tmp_path, frame, test="forecast", date="d", value="v", horizon=2, models=["naive"], group="g")
+    assert result["numbers"]["Mean MASE"] == pytest.approx(float(board(result)["naive"]["MASE"] or "nan"), rel=1e-3, nan_ok=True)

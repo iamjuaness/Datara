@@ -47,6 +47,8 @@ class Series(NamedTuple):
 
     dates: Any
     values: Any
+    # True where the period had no rows, and a line between the values around it gave the number.
+    filled: Any
 
 
 class Data(NamedTuple):
@@ -174,11 +176,12 @@ def read_series(frame, date: str, value: str, period="auto", aggregation="sum", 
         if fill == "zero":
             # A row with a blank value is not a period without activity.
             series[[p for p in series.index[series.isna()] if (name, p) not in blank]] = 0.0
+        filled = series.isna().to_numpy()[-MAX_HISTORY:]
         series = series.interpolate("linear", limit_direction="both").iloc[-MAX_HISTORY:]
         if len(series) < MIN_POINTS:
             short.append(str(name))
             continue
-        found[str(name)] = Series(series.index.start_time, series.to_numpy(dtype=float))
+        found[str(name)] = Series(series.index.start_time, series.to_numpy(dtype=float), filled)
         if len(grid) > MAX_HISTORY:
             limits.append(f"Datara used the last {MAX_HISTORY} {period}s{f' of {name}' if group else ''}. The older ones tell little about the future.")
     if not found:
@@ -511,8 +514,8 @@ def scores_of(trial: Trial, actual, scales, level: int) -> dict[str, float | Non
     nonzero = actual != 0
     both = np.abs(actual) + np.abs(trial.means)
     good = scales > 0
-    # The errors of the other cut-offs give the width of an interval, so the coverage is honest.
-    widths = np.array([width_of(trial, actual, [j for j in range(len(errors)) if j != i]) for i in range(len(errors))])
+    # The errors of the earlier cut-offs give the width of an interval, so the coverage is honest.
+    widths = np.array([width_of(trial, actual, list(range(i))) for i in range(len(errors))])
     return {
         "mae": float(size.mean()),
         "rmse": float(np.sqrt((errors**2).mean())),
@@ -537,25 +540,39 @@ def best_of(errors: dict[str, float], count: int = 3) -> list[str]:
     return sorted(errors, key=lambda name: errors[name])[:count]
 
 
-def compare_models(y, names: list[str], season: int, seasons, horizon: int, level: int, floor: bool, deadline: float, most: int = MAX_CUTS) -> Round:
+def past_of(y, filled, start: int):
+    """The history before a cut-off. A line that ends after the cut-off would show the future, so the last value stays."""
+    import numpy as np
+
+    past = y[:start]
+    if filled is None or not filled[start - 1]:
+        return past
+    last = np.flatnonzero(~filled[:start])[-1]
+    past = past.copy()
+    past[last + 1 :] = past[last]
+    return past
+
+
+def compare_models(y, names: list[str], season: int, seasons, horizon: int, level: int, floor: bool, deadline: float, most: int = MAX_CUTS, filled=None) -> Round:
     """Predicts from each cut-off with each model, and recommends the simplest model near the best one."""
     import numpy as np
 
     starts, h = cuts_of(len(y), horizon, season, most)
     actual = np.array([y[start : start + h] for start in starts])
     step = season if season > 1 and starts[0] > season else 1
-    scales = np.array([np.abs(y[step:start] - y[: start - step]).mean() for start in starts])
+    pasts = [past_of(y, filled, start) for start in starts]
+    scales = np.array([np.abs(past[step:] - past[:-step]).mean() for past in pasts])
     trials, out = {}, {}
     for name in MODELS:
         if name not in names:
             continue
         means, spreads, memo = [], [], {}
         try:
-            for start in starts:
+            for past in pasts:
                 # The first models are fast, so the comparison always has some.
                 if time.monotonic() > deadline and name not in ("naive", "seasonal_naive", "drift"):
                     raise Unfit("The time limit came before this model.")
-                mean, spread = MODELS[name][1](Past(y[:start], h, season, seasons, memo, deadline))
+                mean, spread = MODELS[name][1](Past(past, h, season, seasons, memo, deadline))
                 if not (np.isfinite(mean).all() and np.isfinite(spread).all()):
                     raise Unfit("The model gave no number.")
                 means.append(np.clip(mean, 0, None) if floor else mean)
@@ -571,13 +588,13 @@ def compare_models(y, names: list[str], season: int, seasons, horizon: int, leve
         if len(trials) < 2 or len(starts) < 2:
             out[BLEND] = "It needs two other models and two cut-offs."
         else:
-            # The other cut-offs select the models, so the mean does not see its own answer.
+            # Only the earlier cut-offs select the models. The first one has none, so it takes the middle of all.
             means, spreads = [], []
             for i in range(len(starts)):
-                others = [j for j in range(len(starts)) if j != i]
-                chosen = best_of({name: float(np.abs(actual[others] - t.means[others]).mean()) for name, t in trials.items()})
-                means.append(np.mean([trials[name].means[i] for name in chosen], axis=0))
-                spreads.append(np.mean([trials[name].spreads[i] for name in chosen], axis=0))
+                chosen = best_of({name: float(np.abs(actual[:i] - t.means[:i]).mean()) for name, t in trials.items()}) if i else list(trials)
+                join = np.mean if i else np.median
+                means.append(join([trials[name].means[i] for name in chosen], axis=0))
+                spreads.append(join([trials[name].spreads[i] for name in chosen], axis=0))
             trials[BLEND] = Trial(np.array(means), np.array(spreads))
     if not trials:
         raise UserError("No selected model fits these data. " + " ".join(f"{label_of(name)}: {reason}" for name, reason in out.items()))
@@ -644,11 +661,11 @@ def forecast(
     began, rounds, chosen, rows, totals, lost = time.monotonic(), {}, {}, [], {}, []
     # The matrices are small, so more threads only wait for each other.
     with threadpool_limits(1):
-        for i, (name, (dates, y)) in enumerate(data.series.items()):
+        for i, (name, (dates, y, filled)) in enumerate(data.series.items()):
             # The time that stays, in equal parts for the series that stay.
             left = TIME_LIMIT - (time.monotonic() - began)
             floor = bool(y.min() >= 0)
-            found = compare_models(y, names, m, seasons, horizon, level, floor, time.monotonic() + left / (len(data.series) - i), CUTS_OF_MANY if len(data.series) > MANY else MAX_CUTS)
+            found = compare_models(y, names, m, seasons, horizon, level, floor, time.monotonic() + left / (len(data.series) - i), CUTS_OF_MANY if len(data.series) > MANY else MAX_CUTS, filled)
             use = choice if choice in found.scores else found.recommended
             if choice and use != choice:
                 lost.append(name)
@@ -767,7 +784,9 @@ def forecast_answer(data: Data, rounds, chosen, rows, totals, lost, *, value, gr
             gain = 1 - scores["mae"] / base
             effect = effect_of("Part of the error of the last value that the model removes", gain, "worse than the last value" if gain < 0 else size_name(gain, 0.05, 0.2, 0.5))
     else:
-        metrics.append(metric("Mean MASE", float(np.mean([r.scores[chosen[name]]["mase"] or 0.0 for name, r in rounds.items()]))))
+        # A constant series has no MASE.
+        found_mase = [v for name, r in rounds.items() if (v := r.scores[chosen[name]]["mase"]) is not None]
+        metrics.append(metric("Mean MASE", float(np.mean(found_mase)) if found_mase else None))
     return answer(
         method=f"Forecast with {label_of(use)}" if len(used) == 1 else "Forecast with the best model of each series",
         reason=reason,
@@ -804,7 +823,7 @@ def decomposition(frame, date: str, value: str, period: str = "auto", aggregatio
     from statsmodels.tsa.seasonal import STL
 
     data = read_series(frame, date, value, period, aggregation, season)
-    (dates, y), m, unit = data.series[""], data.season, data.unit
+    (dates, y, _), m, unit = data.series[""], data.season, data.unit
     if m < 2:
         raise UserError(f"A series by {unit} has no season. Select a shorter period, or write the length of the season.")
     if len(y) < 2 * m:
@@ -859,7 +878,7 @@ def stationarity(frame, date: str, value: str, period: str = "auto", aggregation
     from statsmodels.tsa.stattools import acf, adfuller, kpss
 
     data = read_series(frame, date, value, period, aggregation)
-    (_, y), m, unit = data.series[""], data.season, data.unit
+    (_, y, _), m, unit = data.series[""], data.season, data.unit
     if len(y) < 20:
         raise UserError(f"The question needs 20 or more {unit}s. The series has {len(y)}.")
     if np.ptp(y) == 0:
