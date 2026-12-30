@@ -472,3 +472,52 @@ fn names_are_safe_and_unique_in_each_place() {
         ["_up", "_CON", "ventas", "Ventas_2", "a_b", "Año 1"]
     );
 }
+
+#[test]
+fn a_hostile_name_does_not_start_a_line_in_any_file() {
+    const BAD: &str = "a\"\"\"'`=\\\nEVIL\r\u{2028}EVIL`r system('x')`<script>";
+    let mut project = with_measures(&[(BAD, "SUM([Unidades])")]);
+    project.name = BAD.into();
+    project.document = Document {
+        title: BAD.into(),
+        author: BAD.into(),
+        question: BAD.replace('\n', " ").replace('\r', " "),
+        ..Document::default()
+    };
+    let sales = &mut project.tables[0];
+    sales.name = BAD.into();
+    sales.description = BAD.into();
+    sales.columns[0].name = BAD.into();
+    project.relationships[0].from_column = BAD.into();
+    let before = sales.columns.clone();
+    sales.recipe = vec![Applied {
+        step: Step::Rename {
+            from: BAD.into(),
+            to: BAD.into(),
+        },
+        text: BAD.into(),
+        before,
+        private_input: false,
+    }];
+    for tool in [Tool::PowerBi, Tool::Tableau, Tool::Code, Tool::Quarto] {
+        let plan = plan(tool, &project);
+        let Output::Folder { files, .. } = &plan.output else {
+            panic!("the output is a folder");
+        };
+        for file in files {
+            let broken = file
+                .text
+                .split(['\n', '\r', '\u{2028}'])
+                .find(|line| line.trim_start().starts_with("EVIL"));
+            assert_eq!(broken, None, "{}", file.path);
+            if file.path.ends_with(".qmd") {
+                assert!(!file.text.contains("<script>"), "{}", file.text);
+                assert!(
+                    !file.text.replace("\\`", "").contains("`r "),
+                    "{}",
+                    file.text
+                );
+            }
+        }
+    }
+}

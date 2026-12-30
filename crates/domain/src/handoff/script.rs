@@ -303,11 +303,14 @@ pub(super) const R: Language = Language {
 
 /// A comment has one line.
 pub(super) fn one_line(text: &str) -> String {
-    text.split(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    // The marks that change the direction of the text can hide code.
+    text.split(|c: char| {
+        c.is_control() || matches!(c, '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    })
+    .map(str::trim)
+    .filter(|part| !part.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 /// Writes the script of all the tables and the list of the steps without a translation.

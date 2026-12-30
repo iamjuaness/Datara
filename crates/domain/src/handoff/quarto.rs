@@ -57,9 +57,10 @@ pub(super) fn plan(project: &Project) -> Plan {
         "" => &project.name,
         title => title,
     };
-    let mut text = format!("---\ntitle: {}\n", yaml(title));
+    // Quarto reads the title and the author as Markdown.
+    let mut text = format!("---\ntitle: {}\n", yaml(&plain(title)));
     if !document.author.trim().is_empty() {
-        text.push_str(&format!("author: {}\n", yaml(&document.author)));
+        text.push_str(&format!("author: {}\n", yaml(&plain(&document.author))));
     }
     text.push_str(
         "format:\n  html:\n    toc: true\n    embed-resources: true\nexecute:\n  echo: false\njupyter: python3\n---\n\n",

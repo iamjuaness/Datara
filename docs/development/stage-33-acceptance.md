@@ -16,7 +16,7 @@ The tests that use Python need `uv`.
 
 - **A failed export leaves nothing.** `a_cancelled_export_leaves_nothing`.
 - **A text with `=` stays a text in Excel.** `each_format_has_the_same_values_when_it_is_read_again`.
-- **No text of the data becomes code.** `a_document_shows_the_texts_and_no_text_becomes_code`, `a_script_stops_at_a_step_without_a_translation`.
+- **No text of the data becomes code.** `a_document_shows_the_texts_and_no_text_becomes_code`, `a_script_stops_at_a_step_without_a_translation`, `a_hostile_name_does_not_start_a_line_in_any_file`.
 - **A hidden value goes to no export.** `hidden_values_never_go_to_an_export`.
 
 ## Limits

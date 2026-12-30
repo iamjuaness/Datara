@@ -67,7 +67,8 @@ impl dax::Fields for Fields<'_> {
 
 /// A name in single quotes, for DAX and for TMDL.
 fn quoted(name: &str) -> String {
-    format!("'{}'", name.replace('\'', "''"))
+    // TMDL reads lines. A line break in the name of a table would start a new declaration.
+    format!("'{}'", one_line(name).replace('\'', "''"))
 }
 
 /// A name in TMDL. A name with other characters than letters, digits and `_` has quotes.
