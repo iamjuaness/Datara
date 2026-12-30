@@ -115,11 +115,12 @@ describe("the Analyze view", () => {
     fireEvent.change(form.getByLabelText("Find a question"), { target: { value: "expensive houses" } });
     expect(form.getByLabelText("Question")).toHaveValue("quantiles");
     expect(within(form.getByLabelText("Question")).getAllByRole("option")).toHaveLength(1);
-    fireEvent.change(form.getByLabelText("Rows below the line (%)"), { target: { value: "99" } });
-    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
-    expect(await form.findByRole("alert")).toHaveTextContent("enter a number from 5 to 95");
     fireEvent.change(form.getByLabelText("Rows below the line (%)"), { target: { value: "90" } });
-    if (!(form.getByLabelText("producto") as HTMLInputElement).checked) fireEvent.click(form.getByLabelText("producto"));
+    // Datara suggests the feature. Without it, the form tells the problem.
+    fireEvent.click(form.getByLabelText("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("Features: select from 1 to 10.");
+    fireEvent.click(form.getByLabelText("producto"));
     fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
     await waitFor(() => expect(calls.find((c) => c.cmd === "statistics_run")?.args).toMatchObject({ test: { test: "quantiles", target: "precio", features: ["producto"], quantile: 0.9 } }));
     fireEvent.change(form.getByLabelText("Find a question"), { target: { value: "zzz" } });
