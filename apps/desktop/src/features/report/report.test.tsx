@@ -28,6 +28,15 @@ afterEach(() => clearMocks());
 const page: Page = { id: "p", name: "Page 1", width: 1280, height: 720, filters: [], visuals: [] };
 
 describe("the Report view", () => {
+  it("keeps the buttons of an empty report on the page", async () => {
+    mockBackend(undefined, [dataset]);
+    renderApp(`/projects/${project.id}/report`);
+    const button = await screen.findByRole("button", { name: "Make a quick report" });
+    // jsdom has no layout: these are the two rules that keep the buttons on a small page.
+    expect(button.parentElement).toHaveClass("flex-wrap");
+    expect(screen.getByTestId("empty-page").style.aspectRatio).toBe("1280 / 720");
+  });
+
   it("makes a visual from fields, filters the page with a mark and saves the report", async () => {
     const calls = mockBackend(undefined, [dataset]);
     renderApp(`/projects/${project.id}/report`);

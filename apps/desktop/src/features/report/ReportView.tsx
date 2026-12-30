@@ -603,11 +603,13 @@ export function ReportView() {
             <div className="relative flex min-h-0 flex-1 flex-col">
               {canvas}
               {page.visuals.length === 0 && (
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                  <div className="flex max-w-md flex-col items-center gap-2 text-center">
+                /* The box has the shape of the page, so the text and the buttons stay on the page in a small window. */
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center p-4">
+                  <div data-testid="empty-page" style={{ aspectRatio: `${page.width} / ${page.height}` }} className="flex max-h-full w-full flex-col items-center justify-center">
+                  <div className="flex max-w-md flex-col items-center gap-2 px-4 text-center">
                     <h2 className="text-lg font-semibold">Build visuals with your data</h2>
                     <p className="text-text-muted">Drag fields from the Data pane to this page, or select a visual in the Visualizations pane.</p>
-                    <div className="pointer-events-auto mt-2 flex gap-2">
+                    <div className="pointer-events-auto mt-2 flex flex-wrap justify-center gap-2">
                       <Button onClick={() => setQuickOpen(true)}>
                         <WandSparkles size={16} aria-hidden />
                         Make a quick report
@@ -619,6 +621,7 @@ export function ReportView() {
                         </Button>
                       </Menu>
                     </div>
+                  </div>
                   </div>
                 </div>
               )}
