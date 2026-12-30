@@ -854,6 +854,11 @@ mod tests {
             json!([table["name"], table["row_count"], table["column_count"]]),
             json!(["shop_orders", 305, 10])
         );
+        // Days above 12 show the order of the day and the month, so the import makes the dates.
+        assert_eq!(
+            table["columns"][1],
+            json!({ "name": "order_date", "data_type": "Date" })
+        );
         let args = json!({ "datasetId": table["id"], "versionId": null });
         finished(
             &app,
@@ -868,7 +873,7 @@ mod tests {
             .collect();
         kinds.sort_unstable();
         kinds.dedup();
-        for kind in ["duplicate_rows", "nulls", "text_date", "variants"] {
+        for kind in ["duplicate_rows", "nulls", "variants", "whitespace"] {
             assert!(kinds.contains(&kind), "{kinds:?}");
         }
     }
