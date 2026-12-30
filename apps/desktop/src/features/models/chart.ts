@@ -1,5 +1,5 @@
 import type { Colors } from "../report/palette";
-import type { Curve } from "./api";
+import type { Curve, ModelChart } from "./api";
 
 /** The real value (x) and the prediction (y) of the test rows. On the line, both are equal. */
 export function predictionOption(points: [number, number][], target: string, colors: Colors) {
@@ -23,6 +23,38 @@ export function predictionOption(points: [number, number][], target: string, col
     series: [
       { name: "Equal", type: "line", silent: true, showSymbol: false, tooltip: { show: false }, lineStyle: { color: colors.axis, width: 2, type: "dashed" }, data: [[low, low], [high, high]] },
       { name: "Test rows (real, prediction)", type: "scatter", symbolSize: 8, itemStyle: { color: colors.series[0], opacity: 0.55 }, data: points },
+    ],
+  };
+}
+
+/** A chart of the errors, of the chances, of the rows or of one column. */
+export function modelChartOption({ kind, x, y, labels, series }: ModelChart, colors: Colors) {
+  const all = series.flatMap((s) => s.points);
+  const [left, right] = [Math.min(...all.map((p) => p[0])), Math.max(...all.map((p) => p[0]))];
+  // The line of a perfect answer: no error, or a chance that is equal to the real share.
+  const base = kind === "residuals" ? [[left, 0], [right, 0]] : kind === "calibration" ? [[0, 0], [1, 1]] : null;
+  const axis = { nameLocation: "middle", nameTextStyle: { color: colors.muted }, axisLabel: { color: colors.muted }, splitLine: { lineStyle: { color: colors.grid } } };
+  const limits = kind === "calibration" ? { min: 0, max: 1 } : { scale: true };
+  const bars = labels.length > 0;
+  return {
+    animation: false,
+    textStyle: { color: colors.text },
+    grid: { left: 64, right: 16, top: series.length > 1 ? 32 : 12, bottom: 44 },
+    tooltip: { trigger: "item" },
+    ...(series.length > 1 ? { legend: { top: 0, textStyle: { color: colors.text } } } : {}),
+    xAxis: bars ? { ...axis, type: "category", data: labels, name: x, nameGap: 28 } : { ...axis, ...limits, type: "value", name: x, nameGap: 28 },
+    // The length of a bar needs a start at 0.
+    yAxis: { ...axis, ...(bars ? {} : limits), type: "value", name: y, nameGap: 48 },
+    series: [
+      ...(base ? [{ name: "Perfect", type: "line", silent: true, showSymbol: false, tooltip: { show: false }, lineStyle: { color: colors.axis, width: 2, type: "dashed" }, data: base }] : []),
+      ...series.map((s, i) => ({
+        name: s.name,
+        type: kind === "residuals" ? "scatter" : bars ? "bar" : "line",
+        symbolSize: 8,
+        lineStyle: { color: colors.series[i], width: 2 },
+        itemStyle: { color: colors.series[i], opacity: kind === "residuals" ? 0.55 : 1 },
+        data: bars ? s.points.map((p) => p[1]) : s.points,
+      })),
     ],
   };
 }

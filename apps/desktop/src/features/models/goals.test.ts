@@ -3,6 +3,7 @@ import type { Roles } from "../analyze/roles";
 import { featuresOf, goalsOf } from "./goals";
 
 const roles: Roles = {
+  rows: 891,
   all: ["PassengerId", "Survived", "Pclass", "Sex", "Age", "Fare", "Day"],
   numbers: ["Fare", "Age", "Survived"],
   groups: ["Sex", "Pclass", "Survived"],

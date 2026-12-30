@@ -72,7 +72,7 @@ function show(model: Model) {
   const onPredict = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ModelItem model={model} open onPredict={onPredict} onCheck={vi.fn()} onDelete={vi.fn()} onFinding={vi.fn()} />
+      <ModelItem model={model} open onPredict={onPredict} onCheck={vi.fn()} onUse={vi.fn()} onDelete={vi.fn()} onFinding={vi.fn()} />
     </QueryClientProvider>,
   );
   return onPredict;
@@ -120,7 +120,9 @@ describe("ModelItem", () => {
 
   it("still shows a model of an earlier version", () => {
     show(old);
-    expect(screen.queryByRole("region", { name: /Decision|Checks/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /Decision|Checks|Conclusions/ })).not.toBeInTheDocument();
+    // Its comparison does not have the settings of the candidates.
+    expect(screen.queryByRole("button", { name: /Use this model/ })).not.toBeInTheDocument();
     expect(screen.getByText("Good model")).toBeInTheDocument();
   });
 });
