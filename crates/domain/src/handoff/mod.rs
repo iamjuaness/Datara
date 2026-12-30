@@ -5,6 +5,7 @@
 
 mod dax;
 mod model;
+mod pattern;
 mod power_bi;
 mod python;
 mod quarto;
@@ -371,40 +372,44 @@ fn code(project: &Project) -> Plan {
     };
     let mut known = HashSet::new();
     for table in &project.tables {
-        let checkpoint = (table.hidden..table.recipe.len())
-            .rev()
-            .find_map(|index| Some((index, script::as_data(table, index)?)));
-        let (first, path) = match &checkpoint {
-            Some((index, reason)) => {
-                notes.push(format!(
-                    "The scripts read the result of step {} of {} from a file: {reason}.",
-                    index + 1,
-                    table.name
-                ));
-                (index + 1, script::step_file(table, *index))
+        // The rows after the first `count` steps.
+        let after = |count: usize| {
+            let mut steps: Vec<Step> = table.recipe[..count]
+                .iter()
+                .map(|applied| applied.step.clone())
+                .collect();
+            let mut sources = StepInputs::new();
+            for (_, version) in steps.iter_mut().flat_map(Step::inputs) {
+                if let Some((id, other)) =
+                    version.and_then(|id| Some((id, project.inputs.get(&id)?)))
+                {
+                    sources.insert(id, other.path.clone());
+                }
             }
-            None => (table.hidden, format!("data/{}.parquet", table.file_name)),
-        };
-        let mut steps: Vec<Step> = table.recipe[..first].iter().map(|a| a.step.clone()).collect();
-        let mut sources = StepInputs::new();
-        for (_, version) in steps.iter_mut().flat_map(Step::inputs) {
-            if let Some((id, table)) = version.and_then(|id| Some((id, project.inputs.get(&id)?))) {
-                sources.insert(id, table.path.clone());
-            }
-        }
-        data.push(parquet(
-            path,
             Extract {
                 source: table.base.clone(),
                 steps,
                 inputs: sources,
-            },
+            }
+        };
+        data.push(parquet(
+            format!("data/{}.parquet", table.file_name),
+            after(table.hidden),
         ));
         data.push(parquet(
             format!("expected/{}.parquet", table.file_name),
             Extract::of(&table.current),
         ));
-        for applied in &table.recipe[first..] {
+        for (index, applied) in table.recipe.iter().enumerate().skip(table.hidden) {
+            if let Some(reason) = script::as_data(applied) {
+                notes.push(format!(
+                    "The scripts read the result of step {} of {} from a file: {reason}.",
+                    index + 1,
+                    table.name
+                ));
+                data.push(parquet(script::step_file(table, index), after(index + 1)));
+                continue;
+            }
             for (_, version) in applied.step.clone().inputs() {
                 if let Some(other) = version.and_then(|id| project.inputs.get(&id))
                     && known.insert(other.input.file.clone())
@@ -678,7 +683,7 @@ pub fn file_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
             let name: String = name
                 .chars()
                 .map(|c| {
-                    if c.is_control() || "<>:\"/\\|?*#%".contains(c) {
+                    if c.is_control() || "<>:\"/\\|?*#%[]".contains(c) {
                         '_'
                     } else {
                         c
@@ -719,6 +724,10 @@ pub fn safe_text(step: &Step, text: &str) -> String {
         } => format!("Fill the blanks of {column} with a value"),
         Step::AddColumn { name, .. } => format!("Calculate the column {name}"),
         Step::Aggregate { .. } => "Group the rows".to_owned(),
+        Step::Pivot { column, .. } => format!("Make one column for each value of {column}"),
+        Step::Encode { column, .. } => format!("Change the values of {column} to codes"),
+        Step::Extract { column, .. } => format!("Get a part of the text of {column}"),
+        Step::ReplacePattern { column, .. } => format!("Change a part of the text of {column}"),
         Step::Sql { .. } => "Run a SQL query".to_owned(),
         _ => text.to_owned(),
     }

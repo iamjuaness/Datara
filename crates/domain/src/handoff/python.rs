@@ -4,11 +4,17 @@
 //! error with its reason, so the script stops there and never continues with other numbers.
 
 use crate::dataset::transform::{
-    AggregateFunction, ColumnType, Condition, FillStrategy, JoinKind, Step, TextCase, split_names,
+    AggregateFunction, Band, BinMethod, ColumnType, Condition, EncodeMode, Fallback, FillStrategy,
+    JoinKind, OutlierAction, OutlierMethod, ScaleMode, Step, TextCase, WindowFunction, number,
+    numbers, split_names,
 };
 use crate::formula::BinaryOp;
 
-use super::script::{HIDDEN, Place, SQL, check_join, comparison, from_end, literal, number_text};
+use super::pattern::{self, Part};
+use super::script::{
+    HIDDEN, Place, RANDOM, SQL, check_join, comparison, edges, from_end, literal, number_text,
+    range_names,
+};
 use super::term::{self, DatePart, Kind, Math, Reason, Result, Statistic, Term, TextFunction};
 
 /// The functions that a script can use, with their names. A script gets only the ones that it calls.
@@ -33,14 +39,27 @@ pub(super) const HELPERS: &[(&str, &str)] = &[
     ("read_numbers", include_str!("python/read_numbers.py")),
     ("read_dates", include_str!("python/read_dates.py")),
     ("fill", include_str!("python/fill.py")),
+    ("interpolate", include_str!("python/interpolate.py")),
+    ("fill_groups", include_str!("python/fill_groups.py")),
+    ("group_numbers", include_str!("python/group_numbers.py")),
     ("most_frequent", include_str!("python/most_frequent.py")),
-    ("outliers", include_str!("python/outliers.py")),
+    ("outlier_limits", include_str!("python/outlier_limits.py")),
+    ("is_outlier", include_str!("python/is_outlier.py")),
+    ("cap", include_str!("python/cap.py")),
     ("one_spelling", include_str!("python/one_spelling.py")),
     ("is_total", include_str!("python/is_total.py")),
     ("split_text", include_str!("python/split_text.py")),
     ("split_rows", include_str!("python/split_rows.py")),
     ("by_group", include_str!("python/by_group.py")),
+    ("window", include_str!("python/window.py")),
+    ("days_between", include_str!("python/days_between.py")),
+    ("cut_points", include_str!("python/cut_points.py")),
+    ("range_names", include_str!("python/range_names.py")),
+    ("ranges", include_str!("python/ranges.py")),
+    ("scale", include_str!("python/scale.py")),
     ("join", include_str!("python/join.py")),
+    ("has_match", include_str!("python/has_match.py")),
+    ("add_rows", include_str!("python/add_rows.py")),
     ("check", include_str!("python/check.py")),
     ("save", include_str!("python/save.py")),
 ];
@@ -194,11 +213,24 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 }
             })
         }
-        Step::Sort { column, descending } => vec![format!(
-            "df = df.sort_values({}, ascending={}, kind=\"stable\", na_position=\"last\", ignore_index=True)",
-            text(column),
-            if *descending { "False" } else { "True" }
-        )],
+        Step::Sort {
+            column,
+            descending,
+            then,
+        } => {
+            let columns: Vec<&str> = std::iter::once(column.as_str())
+                .chain(then.iter().map(|k| k.column.as_str()))
+                .collect();
+            let ascending: Vec<&str> = std::iter::once(*descending)
+                .chain(then.iter().map(|k| k.descending))
+                .map(|descending| if descending { "False" } else { "True" })
+                .collect();
+            vec![format!(
+                "df = df.sort_values({}, ascending=[{}], kind=\"stable\", na_position=\"last\", ignore_index=True)",
+                list(&columns),
+                ascending.join(", ")
+            )]
+        }
         Step::Dedupe { columns } => {
             let subset = if columns.is_empty() {
                 String::new()
@@ -220,18 +252,10 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 let result = match aggregation.function {
                     AggregateFunction::Count if rows == "g" => "len(g)".to_owned(),
                     AggregateFunction::Count => "groups.size()".to_owned(),
-                    AggregateFunction::Sum => format!("{x}.sum()"),
-                    AggregateFunction::Mean => format!("{x}.mean()"),
-                    AggregateFunction::Min => format!("{x}.min()"),
-                    AggregateFunction::Max => format!("{x}.max()"),
-                    AggregateFunction::Median => format!("{x}.median()"),
-                    AggregateFunction::Std => format!("{x}.std()"),
-                    AggregateFunction::Q1 => format!("{x}.quantile(0.25)"),
-                    AggregateFunction::Q3 => format!("{x}.quantile(0.75)"),
-                    AggregateFunction::Distinct => format!("{x}.nunique()"),
                     AggregateFunction::Measure => {
                         self::term(&at.measure(step, column)?, "g", false)?
                     }
+                    function => summary(function, &x),
                 };
                 results.push(if rows == "g" {
                     format!("    {name}: lambda g: {result},")
@@ -272,46 +296,101 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 .iter()
                 .map(|k| format!("({}, {})", text(&k.left), text(&k.right)))
                 .collect();
-            let how = match how {
-                JoinKind::Inner => "inner",
-                JoinKind::Left => "left",
-            };
+            let on = on.join(", ");
             let prefix = prefix
                 .as_ref()
                 .map(|p| format!(", prefix={}", text(p)))
                 .unwrap_or_default();
-            vec![
-                format!("other = read_table({})", text(&other.file)),
-                format!("df = join(df, other, \"{how}\", on=[{}]{prefix})", on.join(", ")),
-            ]
+            let joined =
+                |how: &str| vec![format!("df = join(df, other, \"{how}\", on=[{on}]{prefix})")];
+            let mut lines = vec![format!("other = read_table({})", text(&other.file))];
+            lines.extend(match how {
+                JoinKind::Inner => joined("inner"),
+                JoinKind::Left => joined("left"),
+                JoinKind::Full => joined("full"),
+                JoinKind::Semi => keep(&format!("has_match(df, other, on=[{on}])")),
+                JoinKind::Anti => keep(&format!("~has_match(df, other, on=[{on}])")),
+            });
+            lines
         }
-        Step::Union { version_id, .. } => {
+        Step::Union {
+            version_id, source, ..
+        } => {
             let other = at.input(*version_id)?;
             at.same_kinds(other)?;
-            vec![
-                format!("other = read_table({})", text(&other.file)),
-                "df = pd.concat([df, other[df.columns]], ignore_index=True)".to_owned(),
-            ]
+            let mut lines = vec![format!("other = read_table({})", text(&other.file))];
+            if source.is_some() {
+                lines.push("rows = len(df)".to_owned());
+            }
+            lines.push("df = add_rows(df, other)".to_owned());
+            if let Some(source) = source {
+                lines.extend(set(
+                    &source.name,
+                    &format!(
+                        "pd.array([{}] * rows + [{}] * len(other), dtype=\"large_string[pyarrow]\")",
+                        text(&source.this),
+                        text(&source.other)
+                    ),
+                ));
+            }
+            lines
         }
         Step::FillNull {
             column,
             strategy,
             value: new,
+            by,
+            bands,
+            fallback,
+            flag,
         } => {
             let kind = kind(column)?;
             let x = cell(column);
             let whole = if kind == Kind::Int { ", whole_number=True" } else { "" };
-            let filled = match strategy {
-                FillStrategy::Value => {
-                    format!("{x}.fillna({})", value(new.as_deref().unwrap_or_default(), kind)?)
-                }
-                FillStrategy::Mean => format!("fill({x}, {x}.mean(){whole})"),
-                FillStrategy::Median => format!("fill({x}, {x}.median(){whole})"),
-                FillStrategy::Mode => format!("fill({x}, most_frequent({x}))"),
-                FillStrategy::Forward => format!("{x}.ffill()"),
-                FillStrategy::Backward => format!("{x}.bfill()"),
+            let filled = |x: &str| {
+                Ok::<_, Reason>(match strategy {
+                    FillStrategy::Value => {
+                        let new = value(new.as_deref().unwrap_or_default(), kind)?;
+                        format!("{x}.fillna({new})")
+                    }
+                    FillStrategy::Mean => format!("fill({x}, {x}.mean(){whole})"),
+                    FillStrategy::Median => format!("fill({x}, {x}.median(){whole})"),
+                    FillStrategy::Mode => format!("fill({x}, most_frequent({x}))"),
+                    FillStrategy::Forward => format!("{x}.ffill()"),
+                    FillStrategy::Backward => format!("{x}.bfill()"),
+                    FillStrategy::Interpolate if !kind.is_number() => return Err(LINE.to_owned()),
+                    FillStrategy::Interpolate => format!("interpolate({x}{whole})"),
+                })
             };
-            set(column, &filled)
+            let grouped =
+                *strategy != FillStrategy::Value && !(by.is_empty() && bands.is_empty());
+            let mut lines = Vec::new();
+            if flag.is_some() {
+                lines.push(format!("blank = {x}.isna()"));
+            }
+            lines.extend(set(
+                column,
+                &if grouped {
+                    format!(
+                        "fill_groups(df, {}, lambda x: {}{}{}{})",
+                        text(column),
+                        filled("x")?,
+                        by_option(by),
+                        bands_option(bands)?,
+                        if *fallback == Some(Fallback::Blank) {
+                            ", overall=False"
+                        } else {
+                            ""
+                        }
+                    )
+                } else {
+                    filled(&x)?
+                },
+            ));
+            if let Some(flag) = flag {
+                lines.extend(set(flag, &format!("blank & {x}.notna()")));
+            }
+            lines
         }
         Step::DropNulls { columns } => {
             let subset = if columns.is_empty() {
@@ -342,7 +421,44 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
                 &format!("choose({x} == {}, {to}, {x})", value(from, kind)?),
             )
         }
-        Step::RemoveOutliers { column } => keep(&format!("~outliers({})", cell(column))),
+        Step::RemoveOutliers {
+            column,
+            method,
+            limit,
+            action,
+            by,
+            name,
+        } => {
+            let x = cell(column);
+            let method = method.unwrap_or_default();
+            let limit = limit
+                .as_deref()
+                .and_then(number)
+                .unwrap_or_else(|| method.limit());
+            let method = match method {
+                OutlierMethod::Iqr => "iqr",
+                OutlierMethod::ZScore => "zscore",
+                OutlierMethod::Mad => "mad",
+                OutlierMethod::Percentile => "percentile",
+            };
+            let mut lines = vec![format!(
+                "low, high = outlier_limits(df, {}, \"{method}\", {}{})",
+                text(column),
+                number_text(limit),
+                by_option(by)
+            )];
+            let found = format!("is_outlier({x}, low, high)");
+            lines.extend(match action.unwrap_or_default() {
+                OutlierAction::Remove => keep(&format!("~{found}")),
+                OutlierAction::Blank => set(column, &format!("choose({found}, pd.NA, {x})")),
+                OutlierAction::Cap => set(column, &format!("cap({x}, low, high)")),
+                OutlierAction::Flag => {
+                    let name = name.clone().unwrap_or_else(|| format!("{column}_outlier"));
+                    set(&name, &found)
+                }
+            });
+            lines
+        }
         Step::Split {
             column,
             separator,
@@ -395,7 +511,9 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
             text(name)
         )],
         Step::Limit { rows } => vec![format!("df = df.head({rows})")],
-        Step::Sample { rows } => vec![format!(
+        // The rows of a random step come from a file.
+        Step::Partition { .. } => return Err(RANDOM.to_owned()),
+        Step::Sample { rows, .. } => vec![format!(
             "df = df.iloc[:: max(1, (len(df) + {}) // {rows})].reset_index(drop=True)",
             rows.saturating_sub(1)
         )],
@@ -444,8 +562,274 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
             lines
         }
         Step::RemoveTotals { column } => keep(&format!("~is_total({})", cell(column))),
+        Step::Pivot {
+            rows,
+            column,
+            values,
+            value: summarized,
+            function,
+        } => {
+            let column_kind = kind(column)?;
+            let mut lines = vec![format!("df = by_group(df, {}, {{", list(rows))];
+            for name in values {
+                let same = format!(
+                    "is_true(g[{}] == {})",
+                    text(column),
+                    value(name, column_kind)?
+                );
+                let result = if *function == AggregateFunction::Count {
+                    format!("int({same}.sum())")
+                } else {
+                    summary(*function, &format!("g.loc[{same}, {}]", text(summarized)))
+                };
+                lines.push(format!("    {}: lambda g: {result},", text(name)));
+            }
+            lines.push("})".to_owned());
+            lines
+        }
+        Step::Window {
+            name,
+            function,
+            column,
+            by,
+            order_by,
+            descending,
+            size,
+        } => {
+            let column = column.as_deref().unwrap_or_default();
+            let x = format!("g[{}]", text(column));
+            let near = |usual: u32| size.unwrap_or(usual);
+            let before = format!("{x}.shift({})", near(1));
+            let mut ordered = true;
+            let mut rank = |method: &str| {
+                ordered = false;
+                format!(
+                    "whole({x}.rank(method=\"{method}\", ascending={}))",
+                    if *descending { "False" } else { "True" }
+                )
+            };
+            let rolling = |function: &str| {
+                format!("{x}.rolling({}, min_periods=1).{function}()", near(3))
+            };
+            let result = match function {
+                WindowFunction::Rank => rank("min"),
+                WindowFunction::DenseRank => rank("dense"),
+                WindowFunction::RowNumber => "np.arange(len(g)) + 1".to_owned(),
+                WindowFunction::Lag => before,
+                WindowFunction::Lead => format!("{x}.shift(-{})", near(1)),
+                WindowFunction::Difference if kind(column)?.is_time() => {
+                    format!("days_between({x}, {before})")
+                }
+                WindowFunction::Difference => format!("{x} - {before}"),
+                WindowFunction::PercentChange => format!("divide({x}, {before}) - 1"),
+                WindowFunction::RunningTotal => format!("{x}.fillna(0).cumsum()"),
+                WindowFunction::MovingAverage => rolling("mean"),
+                WindowFunction::MovingSum if kind(column)? == Kind::Int => {
+                    format!("whole({})", rolling("sum"))
+                }
+                WindowFunction::MovingSum => rolling("sum"),
+                WindowFunction::ShareOfTotal => {
+                    ordered = false;
+                    format!("divide({x}, {x}.sum())")
+                }
+            };
+            let order = match order_by.as_ref().filter(|_| ordered) {
+                Some(column) => format!(
+                    ", order_by={}{}",
+                    text(column),
+                    if *descending { ", descending=True" } else { "" }
+                ),
+                None => String::new(),
+            };
+            set(
+                name,
+                &format!("window(df, lambda g: {result}{}{order})", by_option(by)),
+            )
+        }
+        Step::Bin {
+            column,
+            name,
+            method,
+            count,
+            edges: limits,
+            labels,
+        } => {
+            let x = cell(column);
+            let (points, names) = if *method == BinMethod::Edges {
+                let limits = numbers(limits)?;
+                let names = if labels.is_empty() {
+                    range_names(&limits)
+                } else {
+                    labels.clone()
+                };
+                (format!("[{}]", edges(&limits)), list(&names))
+            } else {
+                let points = format!(
+                    "cut_points({x}, {}, equal_width={}{})",
+                    count.unwrap_or(2),
+                    if *method == BinMethod::Width { "True" } else { "False" },
+                    if kind(column)? == Kind::Int { ", whole_number=True" } else { "" }
+                );
+                let names = if labels.is_empty() {
+                    format!("range_names({x}, points)")
+                } else {
+                    list(labels)
+                };
+                (points, names)
+            };
+            let mut lines = vec![format!("points = {points}")];
+            lines.extend(set(name, &format!("ranges({x}, points, {names})")));
+            lines
+        }
+        Step::Encode {
+            column,
+            how,
+            values,
+            remove,
+        } => {
+            let kind = kind(column)?;
+            let x = cell(column);
+            let known: Vec<String> =
+                values.iter().map(|v| value(v, kind)).collect::<Result<_>>()?;
+            let new: Vec<(String, String)> = match how {
+                EncodeMode::OneHot => values
+                    .iter()
+                    .zip(&known)
+                    .map(|(name, value)| {
+                        let same = format!("is_true({x} == {value}).astype(\"int64[pyarrow]\")");
+                        (format!("{column}_{name}"), same)
+                    })
+                    .collect(),
+                EncodeMode::Ordinal => vec![(
+                    format!("{column}_code"),
+                    format!(
+                        "each_text({x}, {{v: i for i, v in enumerate([{}])}}.get, \"int64\")",
+                        known.join(", ")
+                    ),
+                )],
+            };
+            if *remove {
+                let mut lines = vec![
+                    format!("place = df.columns.get_loc({})", text(column)),
+                    format!("new = pd.DataFrame({{"),
+                ];
+                lines.extend(new.iter().map(|(name, code)| format!("    {}: {code},", text(name))));
+                lines.push("})".to_owned());
+                lines.push(
+                    "df = pd.concat([df.iloc[:, :place], new, df.iloc[:, place + 1 :]], axis=1)"
+                        .to_owned(),
+                );
+                lines
+            } else {
+                new.iter().flat_map(|(name, code)| set(name, code)).collect()
+            }
+        }
+        Step::Scale { column, how, name } => {
+            let how = match how {
+                ScaleMode::Standard => "standard",
+                ScaleMode::MinMax => "min_max",
+                ScaleMode::Robust => "robust",
+                ScaleMode::Log => "log",
+            };
+            set(
+                name.as_ref().unwrap_or(column),
+                &format!("scale({}, \"{how}\")", cell(column)),
+            )
+        }
+        Step::Extract {
+            column,
+            pattern,
+            name,
+        } => {
+            let pattern = pattern::read(pattern)?;
+            let mut lines = vec![compiled(&pattern)];
+            lines.extend(set(
+                name,
+                &format!(
+                    "each_text({}, lambda t: (m := pattern.search(t)) and m[{}])",
+                    cell(column),
+                    u32::from(pattern.groups > 0)
+                ),
+            ));
+            lines
+        }
+        Step::ReplacePattern {
+            column,
+            pattern,
+            to,
+        } => {
+            let pattern = pattern::read(pattern)?;
+            if pattern.empty {
+                return Err(EMPTY.to_owned());
+            }
+            let to: String = pattern::replacement(to, pattern.groups)?
+                .into_iter()
+                .map(|part| match part {
+                    Part::Text(text) => text.replace('\\', "\\\\"),
+                    Part::Group(group) => format!("\\g<{group}>"),
+                })
+                .collect();
+            let mut lines = vec![compiled(&pattern)];
+            lines.extend(set(
+                column,
+                &format!(
+                    "each_text({}, lambda t: pattern.sub({}, t))",
+                    cell(column),
+                    text(&to)
+                ),
+            ));
+            lines
+        }
         Step::Sql { .. } => return Err(SQL.to_owned()),
     })
+}
+
+/// Why a script does not fill dates on a straight line.
+pub(super) const LINE: &str = "Datara rounds the dates between two dates in its own way";
+/// Why a script does not use some patterns.
+pub(super) const EMPTY: &str = "the pattern fits an empty text, and each tool changes it in its own way";
+
+fn compiled(pattern: &pattern::Pattern) -> String {
+    format!("pattern = re.compile({})", text(&pattern.text("\\Z")))
+}
+
+fn by_option(by: &[String]) -> String {
+    if by.is_empty() {
+        String::new()
+    } else {
+        format!(", by={}", list(by))
+    }
+}
+
+fn bands_option(bands: &[Band]) -> Result<String> {
+    if bands.is_empty() {
+        return Ok(String::new());
+    }
+    let bands: Vec<String> = bands
+        .iter()
+        .map(|band| {
+            let limits = edges(&numbers(&band.edges)?);
+            Ok(format!("({}, [{limits}])", text(&band.column)))
+        })
+        .collect::<Result<_>>()?;
+    Ok(format!(", bands=[{}]", bands.join(", ")))
+}
+
+/// The summary of a column or of a group. `Count` and `Measure` have their own code.
+fn summary(function: AggregateFunction, x: &str) -> String {
+    let code = match function {
+        AggregateFunction::Sum => "sum()",
+        AggregateFunction::Mean => "mean()",
+        AggregateFunction::Min => "min()",
+        AggregateFunction::Max => "max()",
+        AggregateFunction::Median => "median()",
+        AggregateFunction::Std => "std()",
+        AggregateFunction::Q1 => "quantile(0.25)",
+        AggregateFunction::Q3 => "quantile(0.75)",
+        AggregateFunction::Distinct => "nunique()",
+        AggregateFunction::Count | AggregateFunction::Measure => "size",
+    };
+    format!("{x}.{code}")
 }
 
 fn cast(column: &str, from: Kind, to: ColumnType) -> Result<Vec<String>> {

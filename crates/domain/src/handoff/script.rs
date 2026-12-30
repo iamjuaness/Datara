@@ -5,14 +5,16 @@ use std::collections::HashMap;
 
 use datara_shared::ids::DatasetVersionId;
 
-use super::term::{self, Found, Kind, Names, Reason, Result, Term};
-use super::{Table, Untranslated, python, r};
+use super::term::{self, Found, Kind, Names, Result, Term};
+use super::{Applied, Table, Untranslated, python, r};
 use crate::dataset::transform::{JoinKind, Measure, SplitMode, Step};
 use crate::formula::BinaryOp;
 use crate::import::ColumnInfo;
 
 /// A step that hides values is always in the data that the script reads.
 pub(super) const HIDDEN: &str = "it hides values, and the code would show them";
+/// The rows of a random step come from a file.
+pub(super) const RANDOM: &str = "other tools cannot select the same random rows";
 pub(super) const SQL: &str = "the dialect of SQL is not the same in other tools";
 
 /// A table that a join or a union reads.
@@ -44,9 +46,10 @@ impl Place<'_> {
             .ok_or_else(|| "the other table is not in the project now".to_owned())
     }
 
-    /// Checks that the two tables of a union have the same types.
+    /// Checks that the common columns of a union have the same types.
     pub fn same_kinds(&self, other: &Input) -> Result<()> {
-        for column in self.before {
+        let both = |c: &&ColumnInfo| other.columns.iter().any(|o| o.name == c.name);
+        for column in self.before.iter().filter(both) {
             let (a, b) = (
                 self.kind(&column.name)?,
                 kind_of(&other.columns, &column.name)?,
@@ -198,6 +201,27 @@ pub(super) fn number_text(n: f64) -> String {
     }
 }
 
+/// Numbers with commas between them.
+pub(super) fn edges(limits: &[f64]) -> String {
+    let limits: Vec<String> = limits.iter().map(|n| number_text(*n)).collect();
+    limits.join(", ")
+}
+
+/// The names of the ranges when the user writes the limits, as the engine writes them.
+pub(super) fn range_names(limits: &[f64]) -> Vec<String> {
+    let between = limits.windows(2).map(|pair| {
+        let (low, high) = (pair[0], pair[1]);
+        if low < 0.0 || high < 0.0 {
+            format!("{low} to {high}")
+        } else {
+            format!("{low}-{high}")
+        }
+    });
+    let first = limits.first().map(|n| format!("Under {n}"));
+    let last = limits.last().map(|n| format!("{n} or more"));
+    first.into_iter().chain(between).chain(last).collect()
+}
+
 /// The sign of a comparison in SQL, DAX and Tableau.
 pub(super) fn comparison(op: BinaryOp) -> &'static str {
     match op {
@@ -229,73 +253,16 @@ pub(super) fn check_join(steps: &[Step]) -> Result<()> {
     }
 }
 
-/// Tells if the result of the step depends on the order of the rows.
-fn needs_order(step: &Step) -> bool {
-    use crate::dataset::transform::FillStrategy;
-    match step {
-        Step::FillNull { strategy, .. } => matches!(
-            strategy,
-            FillStrategy::Mode | FillStrategy::Forward | FillStrategy::Backward
-        ),
-        Step::Dedupe { columns } => !columns.is_empty(),
-        Step::AddIndex { .. }
-        | Step::Limit { .. }
-        | Step::Sample { .. }
-        | Step::RemoveRows { .. }
-        | Step::SkipRows { .. }
-        | Step::PromoteHeader
-        | Step::Sql { .. } => true,
-        Step::Select { .. }
-        | Step::Drop { .. }
-        | Step::Rename { .. }
-        | Step::Cast { .. }
-        | Step::ParseDate { .. }
-        | Step::ParseNumber { .. }
-        | Step::Filter { .. }
-        | Step::Sort { .. }
-        | Step::Aggregate { .. }
-        | Step::AddColumn { .. }
-        | Step::Join { .. }
-        | Step::Union { .. }
-        | Step::DropNulls { .. }
-        | Step::Trim { .. }
-        | Step::ChangeCase { .. }
-        | Step::Mask { .. }
-        | Step::Replace { .. }
-        | Step::RemoveOutliers { .. }
-        | Step::Split { .. }
-        | Step::SplitRows { .. }
-        | Step::Unpivot { .. }
-        | Step::Unify { .. }
-        | Step::BlankValues { .. }
-        | Step::MapValues { .. }
-        | Step::RemoveTotals { .. } => false,
-    }
-}
-
-fn inner_join(step: &Step) -> bool {
-    matches!(
-        step,
-        Step::Join {
-            how: JoinKind::Inner,
-            ..
-        }
-    )
-}
-
 /// The reason why the scripts read the result of a step from a file. The other steps have code.
-pub(super) fn as_data(table: &Table, index: usize) -> Option<Reason> {
-    let step = &table.recipe[index].step;
-    if inner_join(step) && table.recipe[index + 1..].iter().any(|s| needs_order(&s.step)) {
-        return Some(
-            "the order of the rows after an inner join is different in other tools, and a later step uses the order"
-                .to_owned(),
-        );
+pub(super) fn as_data(applied: &Applied) -> Option<&'static str> {
+    if applied.private_input {
+        return Some("a later version of the other table hides values");
     }
-    table.recipe[index].private_input.then(|| {
-        "the other table hides values in a later version, so the export does not have this version"
-            .to_owned()
-    })
+    match &applied.step {
+        Step::Partition { .. } => Some(RANDOM),
+        Step::Sample { seed, by, .. } if seed.is_some() || !by.is_empty() => Some(RANDOM),
+        _ => None,
+    }
 }
 
 /// The file with the result of a step that has no code.
@@ -423,26 +390,23 @@ fn section(
     let read = |file: &str| (language.read)(file);
     let mut lines = vec![format!("# ---- {} ----", one_line(&table.name))];
     let mut stops = false;
-    // The steps before the last one with a file are in the data of that file.
-    let start = (0..table.recipe.len())
-        .rev()
-        .find(|index| *index >= table.hidden && as_data(table, *index).is_some());
-    let first = start.map_or(table.hidden, |index| index + 1);
-    for (index, applied) in table.recipe[..first].iter().enumerate() {
+    for (index, applied) in table.recipe[..table.hidden].iter().enumerate() {
         lines.push(format!(
             "# {}. {} (This step is in the data.)",
             index + 1,
             one_line(&applied.text)
         ));
     }
-    lines.push(match start {
-        Some(index) => read(&step_file(table, index)),
-        None => read(&format!("data/{}.parquet", table.file_name)),
-    });
+    lines.push(read(&format!("data/{}.parquet", table.file_name)));
     let related = |step: &Step| matches!(step, Step::Join { prefix: Some(_), .. });
-    for (index, applied) in table.recipe.iter().enumerate().skip(first) {
+    for (index, applied) in table.recipe.iter().enumerate().skip(table.hidden) {
         lines.push(String::new());
         lines.push(format!("# {}. {}", index + 1, one_line(&applied.text)));
+        if let Some(reason) = as_data(applied) {
+            lines.push(format!("# This result comes from a file: {reason}."));
+            lines.push(read(&step_file(table, index)));
+            continue;
+        }
         let after = table
             .recipe
             .get(index + 1)
@@ -475,7 +439,16 @@ fn section(
             }
         }
     }
-    let ordered = !table.recipe[first..].iter().any(|s| inner_join(&s.step));
+    // Versions before stage 28 can have another order of the rows after an inner join.
+    let ordered = !table.recipe[table.hidden..].iter().any(|applied| {
+        matches!(
+            applied.step,
+            Step::Join {
+                how: JoinKind::Inner,
+                ..
+            }
+        )
+    });
     lines.push(String::new());
     lines.push("# Compare the table with Datara and save it.".to_owned());
     lines.extend((language.end)(
