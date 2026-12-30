@@ -180,6 +180,8 @@ const aboutSchema = z.object({
   cover: z.boolean().default(true),
   /** The pages with the method, the sources, the dictionary and the limits. */
   annex: z.boolean().default(true),
+  /** The annex also has the journal of the project. */
+  journal: z.boolean().default(false),
 });
 export type About = z.infer<typeof aboutSchema>;
 

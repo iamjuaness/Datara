@@ -91,6 +91,8 @@ pub enum DocumentKind {
     NotebookOutputs,
     /// The results of the models that the notebooks logged.
     Experiments,
+    /// The journal, the steps that are not applied and the research.
+    Lab,
 }
 
 impl DocumentKind {
@@ -102,6 +104,7 @@ impl DocumentKind {
             Self::Notebook => "notebook",
             Self::NotebookOutputs => "notebook_outputs",
             Self::Experiments => "experiments",
+            Self::Lab => "lab",
         }
     }
 }

@@ -21,6 +21,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `project_delete` | `{ "projectId" }` | `null` |
 | `import_list_sheets` | `{ "path" }` | `string[]`, sheet names of an XLSX or XLS file, or tables and views of a SQLite database |
 | `import_zip_files` | `{ "path" }` | `{ "name", "size" }[]`: the files of a ZIP file that Datara can import. A damaged file, a file with a password or a file without data gives `IMPORT_FAILED`. |
+| `import_sample` | `{ "projectId" }` | `string`: the path of the sample file `shop_orders.csv` in the folder `files` of the project. The app has the file, so the command needs no internet. |
 | `import_unzip` | `{ "projectId", "path", "names": string[] }` | `string[]`: the paths of the extracted files, in the same order. The project keeps them in its folder `files`. |
 | `import_layout` | `{ "path", "options": ImportOptions }` | `Layout`: the first 100 rows of a sheet or of a text file as they are, and the tables that Datara found. Other formats give `VALIDATION_FAILED`. |
 | `import_preview` | `{ "path", "options": ImportOptions }` | `Preview`, first 100 data rows |
@@ -55,7 +56,7 @@ Use `invokeCommand` in `apps/desktop/src/lib/ipc.ts` for every call. It validate
 | `job_list` | `{ "projectId" }` | `Job[]`, the newest 50, newest first |
 | `job_cancel` | `{ "jobId" }` | `null`. A pending job stops at once. A running job stops at its next step and removes its partial results. `VALIDATION_FAILED` for a finished job. |
 | `chart_list` | `{ "projectId" }` | `Chart[]`, the charts of older versions, the chart changed last first. The first report of a project uses them. |
-| `document_get` | `{ "projectId", "kind": "report" \| "model" \| "notebook" \| "notebook_outputs" \| "experiments" }` | The JSON document of the project, or `null` if the project has none. The frontend owns the format (`doc.ts` in `features/report`, `features/model` and `features/notebook`, and `logged.ts` in `features/models`). |
+| `document_get` | `{ "projectId", "kind": "report" \| "model" \| "notebook" \| "notebook_outputs" \\| "experiments" \| "lab" }` | The JSON document of the project, or `null` if the project has none. The frontend owns the format (`doc.ts` in `features/report`, `features/model` and `features/notebook`, and `logged.ts` in `features/models`). The kind `lab` has the journal, the steps that are not applied, the dismissed suggestions and the research (`features/lab/doc.ts`). |
 | `document_save` | `{ "projectId", "kind", "body": object }` | `null`. Replaces the document. A body that is not a JSON object, or that is larger than 20 MB, gives `VALIDATION_FAILED`. |
 | `chart_export_png` | `{ "path", "bytes": number[] }` | `null`. Writes the PNG image of a chart. `path` must be a full path that ends with `.png`, and `bytes` must start with the PNG signature, or the command gives `VALIDATION_FAILED`. An existing file is replaced only when the write succeeds. |
 | `report_save` | `{ "path", "html" }` | `null`. Writes the report as one HTML file, in the folder that the user selected. `path` must be a full path that ends with `.html`. `html` must start with `<!DOCTYPE html>` and have a maximum of 50 MB, or the command gives `VALIDATION_FAILED`. |

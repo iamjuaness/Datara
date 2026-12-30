@@ -180,6 +180,7 @@ pub fn run() {
             commands::imports::import_web,
             commands::imports::import_zip_files,
             commands::imports::import_unzip,
+            commands::imports::import_sample,
             commands::imports::import_layout,
             commands::imports::import_preview,
             commands::imports::import_dataset,

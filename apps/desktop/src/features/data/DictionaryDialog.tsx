@@ -150,7 +150,7 @@ function Editor({ dataset, steps, baseId, onStep, onClose, dictionary }: Props &
       {profile.data === null && (
         <p className="text-xs text-text-muted">
           Without the profile of the table, Datara finds personal data only from the names of the columns.{" "}
-          <button type="button" className="text-accent underline" disabled={makeProfile.isPending} onClick={() => makeProfile.mutate({ datasetId: dataset.id, versionId: null })}>
+          <button type="button" className="text-accent-text underline" disabled={makeProfile.isPending} onClick={() => makeProfile.mutate({ datasetId: dataset.id, versionId: null })}>
             Make the profile now
           </button>
         </p>

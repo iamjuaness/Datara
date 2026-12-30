@@ -92,7 +92,7 @@ export function CellCard({
             </button>
           ) : (
             <button type="button" aria-label={`Run ${label}`} title="Run (Ctrl+Enter)" className={button} onClick={onRun}>
-              <Play size={14} aria-hidden className="fill-accent text-accent" />
+              <Play size={14} aria-hidden className="fill-accent text-accent-text" />
             </button>
           ))}
         <span className="font-medium">{KIND[cell.kind]}</span>

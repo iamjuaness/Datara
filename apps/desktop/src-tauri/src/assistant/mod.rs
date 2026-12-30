@@ -28,7 +28,7 @@ const MAX_ACTIONS: usize = 100;
 const MAX_CALL_BYTES: u64 = 10 * 1024 * 1024;
 
 const OFF: &str = "The user does not let an assistant use Datara. Ask the user to turn on \
-    \"Let an assistant use Datara\" on the start page of Datara.";
+    \"Let an assistant use Datara\" in the Settings of Datara.";
 
 /// The file that the window and the process of the assistant share.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +67,7 @@ pub struct Action {
     pub error: Option<String>,
 }
 
-/// What the start page shows.
+/// What the settings show.
 #[derive(Debug, Clone, Serialize)]
 pub struct AssistantDto {
     pub enabled: bool,

@@ -122,7 +122,7 @@ class Compiler {
     const path = this.paths.get(dataset);
     if (!path) {
       throw new QueryError(
-        `${table(this.model, this.base).name} has no relationship with ${table(this.model, dataset).name}. Make one in the Model view.`,
+        `${table(this.model, this.base).name} has no relationship with ${table(this.model, dataset).name}. Make one in the Relationships view.`,
       );
     }
     for (const { from, fromColumn, to, toColumn } of path) {
@@ -284,7 +284,7 @@ function commonBase(model: Model, ids: string[]): string {
   });
   if (base) return base;
   const names = unique.map((id) => table(model, id).name).join(" and ");
-  throw new QueryError(`${names} have no relationship. Make one in the Model view.`);
+  throw new QueryError(`${names} have no relationship. Make one in the Relationships view.`);
 }
 
 /** The page of rows that the engine gives for a query. */

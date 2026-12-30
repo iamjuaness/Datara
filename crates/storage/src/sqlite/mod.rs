@@ -264,6 +264,46 @@ mod tests {
         );
     }
 
+    /// Migration 0019 makes the table of the documents again, so it must keep the old rows.
+    #[tokio::test]
+    async fn an_older_database_keeps_its_documents() {
+        let options = SqliteConnectOptions::from_str("sqlite::memory:")
+            .unwrap()
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        MIGRATOR.run_to(18, &pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO projects VALUES ('p', 'p', NULL, 'x', 'x', 0);
+             INSERT INTO project_documents VALUES ('p', 'report', '{}', 'x'),
+             ('p', 'experiments', '[1]', 'y');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        MIGRATOR.run(&pool).await.unwrap();
+
+        let rows = "SELECT group_concat(kind || body || updated_at, ' ') FROM \
+             (SELECT * FROM project_documents ORDER BY kind)";
+        let kept: String = sqlx::query_scalar(rows).fetch_one(&pool).await.unwrap();
+        assert_eq!(kept, "experiments[1]y report{}x");
+        sqlx::raw_sql(
+            "INSERT INTO project_documents VALUES ('p', 'lab', '{}', 'z'); DELETE FROM projects;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM project_documents")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
     #[tokio::test]
     async fn file_database_uses_wal_and_keeps_migrations() {
         let dir = std::env::temp_dir().join(format!("datara-db-test-{}", std::process::id()));

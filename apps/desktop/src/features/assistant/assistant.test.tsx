@@ -22,6 +22,7 @@ describe("the assistant", () => {
   it("is off at the start, and the user turns on each part", async () => {
     const calls = mockBackend();
     renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     const use = await screen.findByRole("checkbox", { name: /Let an assistant use Datara/ });
     expect(use).not.toBeChecked();
     expect(screen.queryByRole("checkbox", { name: /Let it run Python code/ })).not.toBeInTheDocument();
@@ -46,7 +47,7 @@ describe("the assistant", () => {
   it("shows a new project on the start page without a reload", async () => {
     const calls = mockBackend();
     renderApp();
-    await screen.findByRole("checkbox", { name: /Let an assistant use Datara/ });
+    await screen.findByRole("button", { name: "Settings" });
     const lists = () => calls.filter((c) => c.cmd === "project_list").length;
     const before = lists();
     await act(() => emit("assistant:action", { time: "2026-12-26T10:00:00Z", project_id: null, project: null, text: "Make the project Houses", detail: null, error: null }));

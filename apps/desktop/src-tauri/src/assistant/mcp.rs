@@ -23,7 +23,7 @@ const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const SERVER_KEY: &str = "io.modelcontextprotocol/serverInfo";
 
 const CLOSED: &str = "Datara is not open. Ask the user to open Datara and to turn on \
-    \"Let an assistant use Datara\" on its start page.";
+    \"Let an assistant use Datara\" in Settings, on its start page.";
 
 const INSTRUCTIONS: &str = "Datara is an application on the computer of the user to clean, analyze \
     and model tables. The user sees your changes in its window. Start with list_projects, then \
