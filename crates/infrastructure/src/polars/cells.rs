@@ -1,7 +1,7 @@
 //! The typed values of a column, for the file formats that have no writer in Polars.
 
 use jiff::civil::{Date, DateTime, date};
-use jiff::{SignedDuration, ToSpan};
+use jiff::{SignedDuration, Span};
 use polars::prelude::*;
 
 /// One value of a table.
@@ -98,7 +98,7 @@ impl Cells {
             Values::Text(values) => values.get(row).map(Cell::Text),
             Values::Date(values) => values
                 .get(row)
-                .and_then(|days| epoch.checked_add(days.try_days().ok()?).ok())
+                .and_then(|days| epoch.checked_add(Span::new().try_days(days).ok()?).ok())
                 .map(Cell::Date),
             Values::Datetime(values) => values
                 .get(row)

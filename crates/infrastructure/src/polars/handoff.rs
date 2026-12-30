@@ -201,7 +201,7 @@ fn write_csv(df: &mut DataFrame, path: &Path) -> Result<(), DomainError> {
     let file = fs::File::create(path).map_err(|e| save_error(path, &e.to_string()))?;
     CsvWriter::new(file)
         .include_header(true)
-        .with_datetime_format(Some("%Y-%m-%d %H:%M:%S%.f".to_owned()))
+        .with_datetime_format(Some("%Y-%m-%d %H:%M:%S%.f".into()))
         .finish(&mut df)
         .map_err(error)
 }

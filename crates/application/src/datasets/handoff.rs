@@ -14,7 +14,7 @@ use datara_domain::handoff::{
     Tool,
 };
 use datara_domain::storage::StorageProvider;
-use datara_shared::ids::{DatasetId, DatasetVersionId, ProjectId};
+use datara_shared::ids::{DatasetVersionId, ProjectId};
 
 use super::DatasetService;
 use crate::jobs::JobContext;
