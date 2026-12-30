@@ -855,7 +855,7 @@ mod tests {
     use super::*;
 
     /// The first rows of the last 20% of 1000 rows with the seed 42.
-    const SEED_42: [i32; 5] = [0; 5];
+    const SEED_42: [i32; 5] = [10, 11, 14, 27, 29];
 
     fn sales() -> LazyFrame {
         df!(
