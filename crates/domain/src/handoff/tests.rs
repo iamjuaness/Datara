@@ -481,7 +481,7 @@ fn a_hostile_name_does_not_start_a_line_in_any_file() {
     project.document = Document {
         title: BAD.into(),
         author: BAD.into(),
-        question: BAD.replace('\n', " ").replace('\r', " "),
+        question: BAD.replace(['\n', '\r'], " "),
         ..Document::default()
     };
     let sales = &mut project.tables[0];
