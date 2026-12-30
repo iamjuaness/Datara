@@ -607,6 +607,8 @@ Objetivo: preparar los datos sin escribir código, con el método que el analist
 
 ## 19. Etapa 29 — Laboratorio
 
+Estado: terminada (2026-12-29). Pruebas en `docs/development/stage-29-acceptance.md`.
+
 Objetivo: que el proyecto se sienta como un laboratorio, con su estado, sus decisiones y sus conclusiones en un lugar.
 
 **Alcance**

@@ -154,7 +154,7 @@ function ImportForm({ projectId, path, address, waiting, onDone, onAll }: Import
         <TablePicker layout={layout.data} tables={tables} onChange={setChoice} />
       ) : (
         found && (
-          <button type="button" className="self-start text-accent underline" onClick={() => setChoice(found)}>
+          <button type="button" className="self-start text-accent-text underline" onClick={() => setChoice(found)}>
             Select the cells of the table
           </button>
         )

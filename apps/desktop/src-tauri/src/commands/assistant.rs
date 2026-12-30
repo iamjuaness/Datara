@@ -1,4 +1,4 @@
-//! The commands of the start page for the assistant: `assistant_get` and `assistant_set` (stage 27).
+//! The commands of the settings for the assistant: `assistant_get` and `assistant_set` (stage 27).
 
 use datara_domain::error::{DomainError, ErrorCode};
 use tauri::State;

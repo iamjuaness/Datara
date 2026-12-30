@@ -75,7 +75,7 @@ export function AiBuilder({ profiles, onCheck }: { profiles: Record<string, Tabl
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
       <header className="flex items-start gap-3">
-        <WandSparkles size={22} aria-hidden className="mt-0.5 shrink-0 text-accent" />
+        <WandSparkles size={22} aria-hidden className="mt-0.5 shrink-0 text-accent-text" />
         <div>
           <h2 className="text-lg font-semibold">Let the AI make the analysis</h2>
           <p className="text-text-muted">The AI proposes how to clean the tables, which columns and measures to add, and which charts answer your question. Datara runs each item on your data and shows you the result. Nothing changes before you approve it.</p>
@@ -246,7 +246,7 @@ function ItemRow({ item, note, ...props }: ItemProps & { note: string }) {
   }
   return (
     <li className="flex items-start gap-3 py-2">
-      <Check size={16} aria-label="Datara ran it" className="mt-0.5 shrink-0 text-accent" />
+      <Check size={16} aria-label="Datara ran it" className="mt-0.5 shrink-0 text-accent-text" />
       <div className="min-w-0 flex-1">
         <p>{item.text}</p>
         <p className="text-xs text-text-muted">{[item.reason, note].filter(Boolean).join(" · ")}</p>
@@ -291,7 +291,7 @@ export function Conclusions<E extends Evidence>({ list, source }: { list: Conclu
             {good.map((c, i) => (
               <li key={i} className="grid gap-4 rounded-md border border-border p-3 md:grid-cols-2">
                 <div className="flex gap-3">
-                  <Check size={16} aria-label="Verified" className="mt-0.5 shrink-0 text-accent" />
+                  <Check size={16} aria-label="Verified" className="mt-0.5 shrink-0 text-accent-text" />
                   <div>
                     <p className="font-medium">{c.title}</p>
                     <p>{c.text}</p>

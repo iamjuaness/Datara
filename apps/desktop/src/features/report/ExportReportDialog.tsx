@@ -39,7 +39,7 @@ export function ExportReportDialog({ mode, onClose, onExport }: { mode: ExportMo
                 <TextField label="Title" maxLength={120} placeholder={project.name} value={about.title} onChange={(e) => set({ title: e.target.value })} />
                 <TextField label="Author" maxLength={120} value={about.author} onChange={(e) => set({ author: e.target.value })} />
               </div>
-              {!model.doc.question && <p className="text-xs text-text-muted">The project has no question yet. Write it in the first step of the guide, and the cover shows it.</p>}
+              {!model.doc.question && <p className="text-xs text-text-muted">The project has no question yet. Write it in the Lab view, and the cover shows it.</p>}
               <label className="flex flex-col gap-1.5">
                 <span className="font-medium">Conclusions</span>
                 <textarea rows={4} maxLength={1200} placeholder="Write one conclusion on each line." className={area} value={about.conclusions} onChange={(e) => set({ conclusions: e.target.value })} />
@@ -54,10 +54,19 @@ export function ExportReportDialog({ mode, onClose, onExport }: { mode: ExportMo
             </span>
           </label>
           {about.annex && (
-            <label className="flex flex-col gap-1.5 pl-6">
-              <span className="font-medium">Other limits</span>
-              <textarea rows={2} maxLength={2000} placeholder="What can the data not tell? Write one point on each line." className={area} value={about.limits} onChange={(e) => set({ limits: e.target.value })} />
-            </label>
+            <div className="flex flex-col gap-3 pl-6">
+              <label className="flex flex-col gap-1.5">
+                <span className="font-medium">Other limits</span>
+                <textarea rows={2} maxLength={2000} placeholder="What can the data not tell? Write one point on each line." className={area} value={about.limits} onChange={(e) => set({ limits: e.target.value })} />
+              </label>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" className="mt-0.5 accent-accent" checked={about.journal} onChange={(e) => set({ journal: e.target.checked })} />
+                <span>
+                  Add the journal
+                  <span className="block text-xs text-text-muted">Each decision with its date, its author and its reason. Your notes are there too: read them first.</span>
+                </span>
+              </label>
+            </div>
           )}
           <Button type="submit" className="self-end">
             Export

@@ -554,7 +554,7 @@ function Matrix({ visual, filters, onPick, onDrill }: BodyProps) {
             <th key={i} scope="col" className="border-b-2 border-border px-2 py-1 font-semibold whitespace-nowrap">
               {fieldLabel(f)}
               {i === 0 && nested && onDrill && (
-                <button type="button" className="ml-2 font-normal text-accent underline" onClick={() => setClosed(closed.length > 0 ? [] : groupKeys)}>
+                <button type="button" className="ml-2 font-normal text-accent-text underline" onClick={() => setClosed(closed.length > 0 ? [] : groupKeys)}>
                   {closed.length > 0 ? "Open all" : "Close all"}
                 </button>
               )}
@@ -836,7 +836,7 @@ function RangeSlicer({ field, type, visual, filters, onChange }: { field: Field;
         <input aria-label="To" type={date ? "date" : "number"} step="any" min={min} max={max} value={to || max || ""} onChange={(e) => set(from, e.target.value === max ? "" : e.target.value)} className={input} />
       </div>
       {(from || to) && (
-        <button type="button" className="self-start text-xs text-accent underline" onClick={() => set("", "")}>
+        <button type="button" className="self-start text-xs text-accent-text underline" onClick={() => set("", "")}>
           Clear
         </button>
       )}

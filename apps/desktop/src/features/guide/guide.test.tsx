@@ -148,7 +148,7 @@ describe("the guide", () => {
 
   it("finds the problems, applies the recommended corrections and adds charts", async () => {
     const calls = mockBackend("C:\\data\\ventas.csv", [dataset]);
-    renderApp(`/projects/${project.id}`);
+    renderApp(`/projects/${project.id}/guide`);
     const steps = await screen.findByRole("navigation", { name: "Steps of the analysis" });
     expect(await screen.findByRole("heading", { name: "Clean the data" })).toBeInTheDocument();
     // The mock has one safe correction and one that the user must decide.

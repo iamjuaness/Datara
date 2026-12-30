@@ -6,3 +6,5 @@ export { cn } from "./cn";
 export { Menu, type MenuItem } from "./Menu";
 export { Popover, PopoverClose } from "./Popover";
 export { Select } from "./Select";
+export { CommandDialog, Keys, type Command } from "./CommandDialog";
+export { Pane } from "./Pane";

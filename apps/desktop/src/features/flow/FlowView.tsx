@@ -141,7 +141,7 @@ export function FlowView() {
                 style={place}
               >
                 <span className="flex items-center gap-2 font-semibold">
-                  <Table2 size={14} aria-hidden className="shrink-0 text-accent" />
+                  <Table2 size={14} aria-hidden className="shrink-0 text-accent-text" />
                   <span className="truncate">{dataset.name}</span>
                 </span>{" "}
                 <span className="text-[11px] text-text-muted">
@@ -164,7 +164,7 @@ export function FlowView() {
           )}
           {job && (
             <p role="status" className="flex items-start gap-2 rounded-md border border-border p-2">
-              <LoaderCircle size={14} aria-hidden className="mt-px shrink-0 animate-spin text-accent" />
+              <LoaderCircle size={14} aria-hidden className="mt-px shrink-0 animate-spin text-accent-text" />
               <span className="min-w-0 break-words">{job.message ?? "The refresh starts soon."}</span>
             </p>
           )}

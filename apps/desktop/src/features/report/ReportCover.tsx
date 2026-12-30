@@ -6,6 +6,7 @@ import { typeName } from "../datasets/steps";
 import { Card } from "../../components/ui";
 import { ChartList, TableProcess, useTableProcess } from "../guide/evidence";
 import { useProfiles, type TableProfile } from "../guide/useProfiles";
+import { ACTORS } from "../lab/journal";
 import { useWorkspace } from "../workspace/context";
 import { limitsOf } from "./limits";
 
@@ -62,7 +63,42 @@ export function ReportAnnex() {
       {datasets.map((dataset) => (
         <TableDictionary key={dataset.id} dataset={dataset} />
       ))}
+      {report.doc.about.journal && <JournalTable />}
     </>
+  );
+}
+
+/** The journal of the project, the oldest entry first. The refreshes repeat, so they stay out. */
+function JournalTable() {
+  const { lab } = useWorkspace();
+  const entries = lab.doc.journal.filter((e) => e.kind !== "refreshed");
+  return (
+    <Card title="Journal" description="What was done in the project, who did it and why.">
+      {entries.length === 0 && <p className="text-text-muted">The journal has no entries.</p>}
+      {entries.length > 0 && (
+        <table className="w-full text-left">
+          <thead>
+            <tr className="text-xs text-text-muted">
+              {["Date", "Who", "What", "Why"].map((head) => (
+                <th key={head} className="py-1 pr-4 font-medium">
+                  {head}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((entry) => (
+              <tr key={entry.id} className="border-t border-border align-top">
+                <td className="py-1.5 pr-4 whitespace-nowrap">{new Date(entry.at).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" })}</td>
+                <td className="py-1.5 pr-4">{ACTORS[entry.actor]}</td>
+                <td className="py-1.5 pr-4 whitespace-pre-wrap">{[entry.title, entry.detail].filter(Boolean).join("\n")}</td>
+                <td className="py-1.5">{entry.why}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </Card>
   );
 }
 

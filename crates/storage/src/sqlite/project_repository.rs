@@ -70,8 +70,12 @@ impl ProjectRepository for SqliteProjectRepository {
 
     async fn list(&self) -> Result<Vec<Project>, DomainError> {
         let rows = sqlx::query(
-            "SELECT id, name, description, private, created_at, updated_at FROM projects \
-             ORDER BY created_at DESC, id DESC",
+            // The last change can be in a document or in a table of the project.
+            "SELECT id, name, description, private, created_at, max(updated_at, \
+             coalesce((SELECT max(d.updated_at) FROM project_documents d WHERE d.project_id = p.id), ''), \
+             coalesce((SELECT max(v.created_at) FROM datasets t JOIN dataset_versions v \
+             ON v.dataset_id = t.id WHERE t.project_id = p.id), '')) AS updated_at \
+             FROM projects p ORDER BY created_at DESC, id DESC",
         )
         .fetch_all(&self.pool)
         .await
@@ -120,7 +124,8 @@ mod tests {
     use jiff::{SignedDuration, Timestamp};
 
     use super::*;
-    use crate::sqlite::open_in_memory;
+    use crate::sqlite::{SqliteVisualRepository, open_in_memory};
+    use datara_domain::visual::{DocumentKind, VisualRepository};
 
     async fn repository() -> SqliteProjectRepository {
         SqliteProjectRepository::new(open_in_memory().await.unwrap())
@@ -165,6 +170,20 @@ mod tests {
             .map(|p| p.name.as_str().to_owned())
             .collect();
         assert_eq!(names, ["New", "Old"]);
+    }
+
+    #[tokio::test]
+    async fn the_list_tells_the_last_change_of_a_document() {
+        let repo = repository().await;
+        let sales = project("Sales", 0);
+        repo.create(&sales).await.unwrap();
+        assert_eq!(repo.list().await.unwrap()[0].updated_at, sales.updated_at);
+        let later = sales.updated_at + SignedDuration::from_mins(9);
+        SqliteVisualRepository::new(repo.pool.clone())
+            .save_document(sales.id, DocumentKind::Lab, "{}", later)
+            .await
+            .unwrap();
+        assert_eq!(repo.list().await.unwrap()[0].updated_at, later);
     }
 
     #[tokio::test]

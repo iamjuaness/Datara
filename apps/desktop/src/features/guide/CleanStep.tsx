@@ -98,7 +98,7 @@ function CorrectionRow({ correction, choice, onChoose }: { correction: Correctio
         </p>
         <p className="mt-1">
           {describe(steps[choice ?? 0])}
-          {recommended && <span className="ml-2 text-xs font-medium text-accent">Recommended</span>}
+          {recommended && <span className="ml-2 text-xs font-medium text-accent-text">Recommended</span>}
           {!recommended && steps.length > 1 && !dates && (choice ?? 0) === 0 && <span className="ml-2 text-xs text-text-muted">Best option for these data</span>}
         </p>
         <p className="text-xs text-text-muted">{reason}</p>

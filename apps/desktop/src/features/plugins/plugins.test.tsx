@@ -34,6 +34,7 @@ it("installs and removes a plugin", async () => {
     }
   });
   renderApp();
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
   expect(await screen.findByText("No plugins.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Install plugin" }));
   expect(await screen.findByText(/\.jsonl, \.ndjson/)).toBeInTheDocument();

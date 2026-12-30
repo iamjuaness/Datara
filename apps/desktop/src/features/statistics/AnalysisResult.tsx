@@ -167,7 +167,7 @@ export function AnalysisResult({
       )}
       {study && (
         <details>
-          <summary className="cursor-pointer text-accent">Method, assumptions and limits</summary>
+          <summary className="cursor-pointer text-accent-text">Method, assumptions and limits</summary>
           <div className="mt-2 flex flex-col gap-2 border-l-2 border-border pl-3">
             <p>
               <span className="font-medium">{study.method}. </span>
