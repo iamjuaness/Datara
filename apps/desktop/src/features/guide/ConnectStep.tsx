@@ -28,7 +28,7 @@ export function ConnectStep() {
       {tables.length < 2 ? (
         <p>You have one table, so there is nothing to connect.</p>
       ) : relationships.length === 0 ? (
-        <p>Datara found no equal keys. If two tables have the same key, connect them in the Model view.</p>
+        <p>Datara found no equal keys. If two tables have the same key, connect them in the Relationships view.</p>
       ) : (
         <ul className="flex flex-col divide-y divide-border">
           {relationships.map((r) => (
@@ -37,7 +37,7 @@ export function ConnectStep() {
         </ul>
       )}
       <Button variant="secondary" className="mt-4" onClick={() => void navigate(`/projects/${project.id}/model`)}>
-        Open the Model view
+        Open the Relationships view
       </Button>
     </Card>
   );

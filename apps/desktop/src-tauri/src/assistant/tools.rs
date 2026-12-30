@@ -367,7 +367,7 @@ pub(super) async fn run<R: Runtime>(
         Tool::RunPython { .. } if !python => {
             return Err(invalid(
                 "The user does not let an assistant run Python code. Ask the user to turn on \
-                 \"Let it run Python code\" on the start page of Datara.",
+                 \"Let it run Python code\" in the Settings of Datara.",
             ));
         }
         Tool::RunPython { project_id, code } => return cell(&wait, project_id, code).await,

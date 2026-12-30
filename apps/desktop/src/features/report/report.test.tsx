@@ -80,8 +80,9 @@ describe("the Report view", () => {
 });
 
 describe("the export", () => {
-  it("adds a cover, the method, the dictionary and the limits to the file", async () => {
-    const calls = mockBackend(undefined, [dataset]);
+  it("adds a cover, the method, the dictionary, the limits and the journal to the file", async () => {
+    const note = { id: "n", at: "2026-12-20T10:00:00.000Z", actor: "you", kind: "note", title: "The prices have no tax.", why: "Finance told it." };
+    const calls = mockBackend(undefined, [dataset], [], [], { lab: { journal: [note, { ...note, id: "r", kind: "refreshed", title: "Scheduled refresh" }] } });
     const catalog = { description: "One row for each sale.", columns: [{ name: "precio", description: "In dollars.", personal: null }] };
     await invoke("dataset_save_catalog", { datasetId: dataset.id, catalog });
     renderApp(`/projects/${project.id}/report`);
@@ -92,6 +93,9 @@ describe("the export", () => {
     fireEvent.change(dialog.getByLabelText("Author"), { target: { value: "Ana" } });
     fireEvent.change(dialog.getByLabelText("Conclusions"), { target: { value: "Coffee sells the most.\nTea is second." } });
     fireEvent.change(dialog.getByLabelText("Other limits"), { target: { value: "Only one shop." } });
+    // The journal has notes of the user, so it goes out only if the user selects it.
+    expect(dialog.getByRole("checkbox", { name: /^Add the journal/ })).not.toBeChecked();
+    fireEvent.click(dialog.getByRole("checkbox", { name: /^Add the journal/ }));
     fireEvent.click(dialog.getByRole("button", { name: "Export" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "report_save")).toBe(true), { timeout: 4000 });
     const file = new DOMParser().parseFromString(calls.find((c) => c.cmd === "report_save")?.args.html ?? "", "text/html");
@@ -99,9 +103,10 @@ describe("the export", () => {
     expect(names).toEqual(["Cover", "Page 1", "Method and sources"]);
     const [cover, , method] = [...file.querySelectorAll("body > section")].map((s) => s.textContent);
     for (const text of [project.name, "Ana", "Coffee sells the most.", "Tea is second."]) expect(cover).toContain(text);
-    for (const text of ["Only one shop.", "Later changes of", "Calculation of each chart", "Dictionary of ventas", "One row for each sale.", "In dollars."]) expect(method).toContain(text);
+    for (const text of ["Only one shop.", "Later changes of", "Calculation of each chart", "Dictionary of ventas", "One row for each sale.", "In dollars.", "The prices have no tax.", "Finance told it."]) expect(method).toContain(text);
+    expect(method).not.toContain("Scheduled refresh");
     // The texts stay in the report for the next export.
-    await waitFor(() => expect((calls.filter((c) => c.cmd === "document_save").pop()?.args.body as ReportDoc).about.author).toBe("Ana"));
+    await waitFor(() => expect((calls.filter((c) => c.cmd === "document_save" && c.args.kind === "report").pop()?.args.body as ReportDoc).about.author).toBe("Ana"));
   });
 });
 

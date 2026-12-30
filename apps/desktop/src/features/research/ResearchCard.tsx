@@ -146,7 +146,7 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
           </div>
           {research.error && <ErrorText message={research.error} />}
           <details>
-            <summary className="cursor-pointer text-accent">Ask an AI model for more ideas (optional)</summary>
+            <summary className="cursor-pointer text-accent-text">Ask an AI model for more ideas (optional)</summary>
             <div className="mt-3 flex flex-col gap-3">
               <ProviderPicker choice={choice} />
               {choice.ready && <ModelSelect choice={choice} />}
@@ -189,7 +189,7 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
                   <p className="text-xs text-text-muted">{[methodOf(idea), idea.byModel ? "Idea of the AI" : "", idea.reason].filter(Boolean).join(" · ")}</p>
                   {idea.check.kind !== "test" && (
                     <details>
-                      <summary className="cursor-pointer text-xs text-accent">See the code</summary>
+                      <summary className="cursor-pointer text-xs text-accent-text">See the code</summary>
                       <pre className="mt-1 rounded bg-surface-raised p-2 font-mono text-xs whitespace-pre-wrap">{idea.check.kind === "sql" ? idea.check.query : idea.check.code}</pre>
                     </details>
                   )}
@@ -250,7 +250,7 @@ export function ResearchCard({ table, roles, onOpenSql, onFinding }: { table: Ta
                       <>
                         <VerdictLine {...answer} />
                         <details>
-                          <summary className="cursor-pointer text-accent">See the complete result</summary>
+                          <summary className="cursor-pointer text-accent-text">See the complete result</summary>
                           <ul className="mt-2">
                             <AnalysisResult
                               analysis={answer.analysis}

@@ -104,3 +104,6 @@ export function useOpenProjectFile() {
 export async function askProjectFile(): Promise<string | null> {
   return open({ filters: FILTERS });
 }
+
+/** Writes the sample file in the folder of a project. Gives its path for the import. */
+export const importSample = (projectId: string) => invokeCommand("import_sample", z.string(), { projectId });

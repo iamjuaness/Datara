@@ -25,7 +25,7 @@ export function TextField({ label, hint, error, id, className, ...props }: TextF
         aria-describedby={message ? messageId : undefined}
         className={cn(
           "h-9 rounded-md border bg-bg px-3 text-text placeholder:text-text-muted",
-          error ? "border-danger" : "border-border",
+          error ? "border-danger" : "border-control-border",
         )}
         {...props}
       />

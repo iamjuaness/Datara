@@ -287,7 +287,7 @@ export function ModelView() {
                   className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-surface-raised"
                   onClick={() => setMeasure({ name: m.name, dataset: m.dataset })}
                 >
-                  <Sigma size={12} aria-hidden className="shrink-0 text-accent" />
+                  <Sigma size={12} aria-hidden className="shrink-0 text-accent-text" />
                   <span className="min-w-0">
                     <span className="block truncate">{m.name}</span>
                     <code className="block truncate text-text-muted">{m.formula}</code>

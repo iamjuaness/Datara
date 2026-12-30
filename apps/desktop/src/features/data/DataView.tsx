@@ -627,7 +627,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
                       className="flex min-w-0 flex-1 items-center gap-1.5 rounded px-1 py-1 text-left hover:bg-surface-raised"
                       onClick={() => setMeasure({ name: m.name, dataset: m.dataset })}
                     >
-                      <Sigma size={12} aria-hidden className="shrink-0 text-accent" />
+                      <Sigma size={12} aria-hidden className="shrink-0 text-accent-text" />
                       <span className="truncate">{m.name}</span>
                     </button>
                     <button

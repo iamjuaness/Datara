@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { invokeCommand, type IpcError } from "./ipc";
 
-export type DocumentKind = "model" | "report" | "notebook" | "notebook_outputs" | "experiments";
+export type DocumentKind = "model" | "report" | "notebook" | "notebook_outputs" | "experiments" | "lab";
 
 /** The states of a document that undo and redo use. */
 type History<T> = { past: T[]; present: T; future: T[]; key: string | null };
@@ -51,7 +51,8 @@ export function useDocument<T>(
   });
   const [history, setHistory] = useState<History<T> | null>(null);
   const [error, setError] = useState<IpcError | null>(null);
-  const [saved, setSaved] = useState(true);
+  /** The last document that the disk has. `undefined` before the first save. */
+  const [stored, setStored] = useState<T>();
   const current = history?.present ?? query.data;
   const pending = useRef<T | null>(null);
 
@@ -63,7 +64,7 @@ export function useDocument<T>(
     try {
       await invokeCommand("document_save", z.null(), { projectId, kind, body });
       setError(null);
-      if (pending.current === null) setSaved(true);
+      setStored(() => body);
     } catch (e) {
       // Keep the change, so the next change or the unmount saves it again.
       pending.current ??= body;
@@ -93,10 +94,11 @@ export function useDocument<T>(
       setHistory((h) => {
         const before = h ?? { past: [], present: loaded, future: [], key: null };
         const after = next(before);
+        // A function that changes nothing gives the same history, so it must not start a save.
+        if (after === before) return h;
         if (after.present !== before.present) pending.current = after.present;
         return after;
       });
-      setSaved(false);
     },
     [loaded],
   );
@@ -134,7 +136,7 @@ export function useDocument<T>(
     ),
     canUndo: (history?.past.length ?? 0) > 0,
     canRedo: (history?.future.length ?? 0) > 0,
-    saved,
+    saved: history === null || (stored === undefined ? history.past.length === 0 : history.present === stored),
     error: error ?? (query.error as IpcError | null),
   };
 }

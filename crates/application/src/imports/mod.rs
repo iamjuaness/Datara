@@ -19,6 +19,9 @@ use crate::jobs::{JobContext, cancelled_error};
 /// The job operation of an import.
 pub const IMPORT_OPERATION: &str = "dataset.import";
 
+/// Made orders of a shop, with blanks, copies of rows, spelling variants and dates as text.
+const SAMPLE: &[u8] = include_bytes!("sample.csv");
+
 /// The first message of a job that reads a database server.
 pub const READING: &str = "Reading the database. The first time, Datara prepares Python";
 
@@ -192,6 +195,23 @@ where
             let _ = self.storage.delete_directory(&folder);
         }
         paths
+    }
+
+    /// Writes a small table with usual problems to the project, and returns its path for the import.
+    ///
+    /// # Errors
+    ///
+    /// `PROJECT_NOT_FOUND`, `FILE_ACCESS_DENIED` or `STORAGE_ERROR`.
+    pub async fn sample(&self, project_id: ProjectId) -> Result<PathBuf, DomainError> {
+        self.check_project(project_id).await?;
+        let path = self
+            .storage
+            .project_root(project_id)
+            .join("files")
+            .join(SourceId::new().to_string())
+            .join("shop_orders.csv");
+        self.storage.write_atomic(&path, SAMPLE)?;
+        Ok(path)
     }
 
     /// Reads the first [`PREVIEW_ROWS`] rows of a sheet or of a text file as they are, and finds

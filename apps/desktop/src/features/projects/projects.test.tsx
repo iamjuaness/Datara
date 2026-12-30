@@ -41,6 +41,8 @@ function mockProjects(initial: Project[] = [], chosen?: string) {
       }
       case "dataset_list":
         return payload.projectId === sales.id ? [{ id: "d", project_id: sales.id, name: "ventas", row_count: 2, column_count: 2, created_at: sales.created_at }] : [];
+      case "import_sample":
+        return "C:\\data\\files\\shop_orders.csv";
       case "project_save_file":
         saved.push(args);
         return null;
@@ -99,6 +101,37 @@ describe("projects", () => {
     expect(await screen.findByRole("dialog", { name: "Import file" })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("link", { name: "Start page", hidden: true }));
     expect(await screen.findByRole("link", { name: /superstore/ })).toBeInTheDocument();
+  });
+
+  it("opens the sample project without a file of the user", async () => {
+    mockProjects();
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Open the sample project" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/projects/new-0"));
+    expect(await screen.findByRole("dialog", { name: "Import file" })).toHaveTextContent("shop_orders.csv");
+  });
+
+  it("puts the project with the last change first, and finds a project in a long list", async () => {
+    const more = Array.from({ length: 9 }, (_, i): Project => ({ ...sales, id: `p${i}`, name: `Project ${i}`, description: null, updated_at: `2026-12-19T10:0${i}:00Z` }));
+    mockProjects([sales, ...more]);
+    renderApp();
+    const links = async () => (await screen.findAllByRole("link")).map((l) => l.textContent);
+    expect((await links())[0]).toContain("Project 8");
+    // A project without tables tells what to do, and the other one tells its table.
+    expect(await screen.findAllByText("No tables yet: add a source")).toHaveLength(9);
+    expect(screen.getByText("ventas")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "quarterly" } });
+    expect(await links()).toEqual([expect.stringContaining("Sales")]);
+  });
+
+  it("changes the theme in the settings", async () => {
+    mockProjects();
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
   });
 
   it("shows the backend validation message in the dialog", async () => {
