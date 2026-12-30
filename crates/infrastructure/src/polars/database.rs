@@ -116,7 +116,6 @@ fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "it goes to map_err")]
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }

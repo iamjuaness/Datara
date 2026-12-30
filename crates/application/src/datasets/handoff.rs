@@ -268,7 +268,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader + HandoffWriter>
                 version_id,
                 InputTable {
                     input: Input {
-                        file: format!("data/input_{number}_{name}.parquet"),
+                        file: format!("data/input_{number}_{name}.feather"),
                         columns,
                     },
                     path,

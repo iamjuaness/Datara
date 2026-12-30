@@ -267,7 +267,7 @@ pub(super) fn as_data(applied: &Applied) -> Option<&'static str> {
 
 /// The file with the result of a step that has no code.
 pub(super) fn step_file(table: &Table, index: usize) -> String {
-    format!("data/{}_step_{}.parquet", table.file_name, index + 1)
+    format!("data/{}_step_{}.feather", table.file_name, index + 1)
 }
 
 /// One of the two languages.
@@ -399,7 +399,7 @@ fn section(
             one_line(&applied.text)
         ));
     }
-    lines.push(read(&format!("data/{}.parquet", table.file_name)));
+    lines.push(read(&format!("data/{}.feather", table.file_name)));
     let related = |step: &Step| {
         matches!(
             step,
@@ -462,7 +462,7 @@ fn section(
     lines.push(String::new());
     lines.push("# Compare the table with Datara and save it.".to_owned());
     lines.extend((language.end)(
-        &format!("expected/{}.parquet", table.file_name),
+        &format!("expected/{}.feather", table.file_name),
         &format!("results/{}.parquet", table.file_name),
         ordered,
     ));

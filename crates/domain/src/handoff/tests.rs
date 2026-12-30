@@ -381,7 +381,7 @@ fn a_script_stops_at_a_step_without_a_translation() {
     };
     assert!(
         data.iter()
-            .any(|d| d.path.ends_with("_step_3.parquet") && d.rows.steps.len() == 3)
+            .any(|d| d.path.ends_with("_step_3.feather") && d.rows.steps.len() == 3)
     );
     assert!(
         plan.notes

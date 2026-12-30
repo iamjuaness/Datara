@@ -1,6 +1,6 @@
 # Reads a table. All the numbers become decimal numbers, which are exact up to 2^53.
 read_table <- function(file) {
-  df <- as_tibble(read_parquet(file.path(folder, file)))
+  df <- as_tibble(read_feather(file.path(folder, file)))
   for (name in names(df)) {
     x <- df[[name]]
     if (inherits(x, "integer64") || is.integer(x)) {

@@ -135,8 +135,18 @@ fn sales() -> DataFrame {
     .unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_python_script_gives_the_tables_of_the_engine() {
+#[test]
+fn the_python_script_gives_the_tables_of_the_engine() {
+    // The same stack as the threads of the app.
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()
+        .unwrap()
+        .block_on(script_and_engine());
+}
+
+async fn script_and_engine() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
@@ -216,7 +226,7 @@ async fn the_python_script_gives_the_tables_of_the_engine() {
         version,
         InputTable {
             input: Input {
-                file: "data/input_1_products.parquet".into(),
+                file: "data/input_1_products.feather".into(),
                 columns: PolarsDatasetReader::default()
                     .schemas(&Extract {
                         source: products.clone(),

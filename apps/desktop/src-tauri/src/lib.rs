@@ -58,6 +58,14 @@ pub fn run_mcp() {
     reason = "the app cannot continue if the Tauri runtime does not start"
 )]
 pub fn run() {
+    // A table with many steps makes a deep plan. The default stack of 2 MB can be too small for it,
+    // and then the app stops. This runtime lives until the app ends.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()
+        .expect("the Tokio runtime starts");
+    tauri::async_runtime::set(runtime.handle().clone());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

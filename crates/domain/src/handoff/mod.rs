@@ -390,9 +390,11 @@ fn code(project: &Project) -> Plan {
         "To run the Python script, use pandas 2.2 or later with pyarrow. To run the R script, use dplyr 1.1 or later with arrow."
             .to_owned(),
     ];
-    let parquet = |path: String, rows: Extract| DataFile {
+    // Feather keeps the types, and pandas and R read its texts. Parquet of Polars has a text type
+    // that pandas does not read.
+    let feather = |path: String, rows: Extract| DataFile {
         path,
-        format: ExportFormat::Parquet,
+        format: ExportFormat::Feather,
         rows,
     };
     let mut known = HashSet::new();
@@ -417,12 +419,12 @@ fn code(project: &Project) -> Plan {
                 inputs: sources,
             }
         };
-        data.push(parquet(
-            format!("data/{}.parquet", table.file_name),
+        data.push(feather(
+            format!("data/{}.feather", table.file_name),
             after(table.hidden),
         ));
-        data.push(parquet(
-            format!("expected/{}.parquet", table.file_name),
+        data.push(feather(
+            format!("expected/{}.feather", table.file_name),
             Extract::of(&table.current),
         ));
         for (index, applied) in table.recipe.iter().enumerate().skip(table.hidden) {
@@ -432,14 +434,14 @@ fn code(project: &Project) -> Plan {
                     index + 1,
                     table.name
                 ));
-                data.push(parquet(script::step_file(table, index), after(index + 1)));
+                data.push(feather(script::step_file(table, index), after(index + 1)));
                 continue;
             }
             for (_, version) in applied.step.clone().inputs() {
                 if let Some(other) = version.and_then(|id| project.inputs.get(&id))
                     && known.insert(other.input.file.clone())
                 {
-                    data.push(parquet(other.input.file.clone(), Extract::of(&other.path)));
+                    data.push(feather(other.input.file.clone(), Extract::of(&other.path)));
                 }
             }
         }

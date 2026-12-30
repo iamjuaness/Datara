@@ -748,7 +748,7 @@ pub(super) fn step(step: &Step, at: &Place<'_>) -> Result<Vec<String>> {
             if *remove {
                 let mut lines = vec![
                     format!("place = df.columns.get_loc({})", text(column)),
-                    format!("new = pd.DataFrame({{"),
+                    "new = pd.DataFrame({".to_owned(),
                 ];
                 lines.extend(
                     new.iter()
