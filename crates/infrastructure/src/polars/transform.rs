@@ -848,7 +848,9 @@ fn data_type(column_type: ColumnType) -> DataType {
 
 #[cfg(test)]
 mod tests {
-    use datara_domain::dataset::transform::{Aggregation, Measure, SplitMode, ValuePair};
+    use datara_domain::dataset::transform::{
+        Aggregation, FillStrategy, Measure, SplitMode, ValuePair,
+    };
 
     use super::*;
 

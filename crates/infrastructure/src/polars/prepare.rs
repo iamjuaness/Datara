@@ -624,7 +624,7 @@ pub(super) fn encode(
                     .map_err(|_| format!("a value of the list is not a valid {column_type:?}."))?
             };
             let mut codes: HashMap<String, i64> = HashMap::new();
-            for (code, text) in (0_i64..).zip(texts.str().map_err(|e| e.to_string())?) {
+            for (code, text) in (0_i64..).zip(texts.str().map_err(|e| e.to_string())?.iter()) {
                 let text = text.unwrap_or_default().to_owned();
                 if codes.insert(text, code).is_some() {
                     return Err("a value is two times in the list.".to_owned());
