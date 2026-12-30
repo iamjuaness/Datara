@@ -1376,6 +1376,71 @@ mod tests {
         assert!(list.as_array().unwrap().is_empty());
     }
 
+    #[test]
+    fn a_forecast_becomes_a_table_for_the_report() {
+        let app = app();
+        let project_id = create_project(&app);
+        let file = app.data.path().join("months.csv");
+        let lines: Vec<String> = (0..24)
+            .map(|i| format!("{}-{:02}-01,{}", 2024 + i / 12, i % 12 + 1, 10 + i))
+            .collect();
+        fs::write(&file, format!("day,sales\n{}\n", lines.join("\n"))).unwrap();
+        let dataset = import(&app, &project_id, &file, options());
+
+        // The frontend makes the same steps from the same table: see `forecast.test.ts`.
+        let shared: Value = serde_json::from_str(include_str!(
+            "../../../src/features/statistics/forecast-table.json"
+        ))
+        .unwrap();
+        let args = json!({ "datasetId": dataset["id"], "name": "Forecast of sales", "steps": shared["steps"] });
+        let job = finished(&app, &invoke(&app, "dataset_derive", args).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        let saved = json!({ "id": job["result_ref"] });
+        assert_eq!(
+            types(&app, &saved),
+            [
+                "Date", "String", "String", "Float64", "Float64", "Float64", "String"
+            ]
+        );
+        assert_eq!(
+            rows(&app, &saved)[2],
+            json!([
+                "2026-03-01",
+                "O'Brien; Té",
+                "forecast",
+                "-13.0",
+                "-20.0",
+                "16.25",
+                "holt"
+            ])
+        );
+        assert_eq!(rows(&app, &saved)[3][1], "007");
+        // A chart of the report asks for the sum of the values by date and kind.
+        let chart = json!([{ "op": "aggregate", "by": ["Date", "Kind"], "aggregations": [{ "column": "Value", "function": "sum" }] }]);
+        let page = json!({ "datasetId": saved["id"], "page": { "offset": 0, "limit": 10, "steps": chart } });
+        let page = invoke(&app, "dataset_preview", page).unwrap();
+        assert_eq!(page["rows"][1], json!(["2026-02-01", "history", "15.0"]));
+
+        // A request of an earlier version has no settings of the forecast.
+        if invoke(&app, "statistics_status", json!({})).unwrap()["available"] != true {
+            eprintln!("skipped: uv is not installed");
+            return;
+        }
+        let test = json!({ "test": "forecast", "date": "day", "value": "sales", "horizon": 2 });
+        let args =
+            json!({ "datasetId": dataset["id"], "versionId": null, "steps": [], "test": test });
+        let job = worker_job(&app, &invoke(&app, "statistics_run", args).unwrap());
+        assert_eq!(job["status"], "completed", "{job}");
+        let list = invoke(&app, "analysis_list", json!({ "datasetId": dataset["id"] })).unwrap();
+        assert_eq!(list[0]["test"]["level"], 95);
+        let table = &list[0]["result"]["table"]["rows"];
+        let last = table.as_array().unwrap().last().unwrap();
+        assert_eq!(
+            (&last[0], &last[1]),
+            (&json!("2026-02-01"), &json!("forecast"))
+        );
+    }
+
     /// Waits up to 5 minutes for a job of the Python Worker.
     fn worker_job(app: &TestApp, job: &Value) -> Value {
         (0..3000)

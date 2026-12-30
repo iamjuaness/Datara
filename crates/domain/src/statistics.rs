@@ -48,6 +48,160 @@ pub enum Correlation {
     Kendall,
 }
 
+/// The columns that a question about repeated measures compares.
+pub const REPEATED_COLUMNS: std::ops::RangeInclusive<usize> = 3..=20;
+
+/// The longest season, in periods.
+pub const MAX_SEASON: u32 = 400;
+
+/// The parts of the real values that an interval of a forecast can have, in percent.
+pub const LEVELS: [u8; 3] = [80, 90, 95];
+
+/// The time that one value of a series covers. `Auto` lets the engine read it from the dates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Period {
+    #[default]
+    Auto,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Quarter,
+    Year,
+}
+
+impl Period {
+    const fn month() -> Self {
+        Self::Month
+    }
+}
+
+/// How the rows of one period become one value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeriodValue {
+    #[default]
+    Sum,
+    Mean,
+    Last,
+    Count,
+}
+
+/// The value of a period without rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gaps {
+    #[default]
+    Auto,
+    Zero,
+    Interpolate,
+}
+
+/// What to do with the last period, because its rows can be incomplete.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LastPeriod {
+    #[default]
+    Auto,
+    Keep,
+    Drop,
+}
+
+/// A model of a forecast. `Blend` is the mean of the best models.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForecastModel {
+    Naive,
+    SeasonalNaive,
+    Drift,
+    Simple,
+    Croston,
+    Theta,
+    Fourier,
+    Holt,
+    HoltWinters,
+    HoltWintersMul,
+    Ets,
+    Arima,
+    Boosting,
+    Blend,
+}
+
+/// The settings of a forecast. The forecasts before stage 32 have none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ForecastOptions {
+    /// The models to compare. With none, the engine selects a fast set.
+    pub models: Vec<ForecastModel>,
+    /// The model that makes the forecast. Without it, the engine uses the one that it recommends.
+    pub choice: Option<ForecastModel>,
+    pub period: Period,
+    pub aggregation: PeriodValue,
+    /// The periods of one season. `None` is the usual season of the period, and 1 is no season.
+    pub season: Option<u32>,
+    /// The part of the real values in the interval, in percent.
+    pub level: u8,
+    pub gaps: Gaps,
+    pub last_period: LastPeriod,
+    /// Makes one series for each value of this column.
+    pub group: Option<String>,
+}
+
+impl Default for ForecastOptions {
+    fn default() -> Self {
+        Self {
+            models: Vec::new(),
+            choice: None,
+            period: Period::Auto,
+            aggregation: PeriodValue::Sum,
+            season: None,
+            level: 95,
+            gaps: Gaps::Auto,
+            last_period: LastPeriod::Auto,
+            group: None,
+        }
+    }
+}
+
+/// The errors of a comparison of means. `Robust` does not need equal variances.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Variances {
+    #[default]
+    Auto,
+    Classic,
+    Robust,
+}
+
+/// The distribution of a count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CountMethod {
+    #[default]
+    Auto,
+    Poisson,
+    NegativeBinomial,
+}
+
+/// How the engine makes two groups similar before it compares them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Adjustment {
+    #[default]
+    Auto,
+    Weights,
+    DoublyRobust,
+}
+
+const fn half() -> f64 {
+    0.5
+}
+
+const fn one_percent() -> f64 {
+    0.01
+}
+
 /// A question about the columns of a dataset version.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "test", rename_all = "snake_case")]
@@ -116,11 +270,116 @@ pub enum StatTest {
         target: String,
         features: Vec<String>,
     },
-    /// Forecasts `horizon` periods of the sum of `value` by `date` (Holt-Winters, spec 11.15).
+    /// Compares models with the past, and forecasts `horizon` periods of `value` by `date`.
     Forecast {
         date: String,
         value: String,
         horizon: u32,
+        #[serde(flatten)]
+        options: ForecastOptions,
+    },
+    /// What are the trend, the season and the rest of a series?
+    Decomposition {
+        date: String,
+        value: String,
+        #[serde(default)]
+        period: Period,
+        #[serde(default)]
+        aggregation: PeriodValue,
+        #[serde(default)]
+        season: Option<u32>,
+    },
+    /// Is the level of a series stable, and does a period depend on the ones before it?
+    Stationarity {
+        date: String,
+        value: String,
+        #[serde(default)]
+        period: Period,
+        #[serde(default)]
+        aggregation: PeriodValue,
+    },
+    /// Do two groups change a number, and does one change the effect of the other?
+    TwoFactors {
+        column: String,
+        first: String,
+        second: String,
+        #[serde(default)]
+        method: Variances,
+    },
+    /// Is a number different between groups with equal `covariates`?
+    Ancova {
+        column: String,
+        group: String,
+        covariates: Vec<String>,
+        #[serde(default)]
+        method: Variances,
+    },
+    /// Are three or more numbers of the same row different?
+    Repeated {
+        columns: Vec<String>,
+        #[serde(default)]
+        method: Comparison,
+    },
+    /// Are the variances of the groups equal, and are their values normal?
+    EqualVariance { column: String, group: String },
+    /// What changes a number of events?
+    Counts {
+        target: String,
+        features: Vec<String>,
+        #[serde(default)]
+        method: CountMethod,
+    },
+    /// What changes the low, the middle or the high values of a number?
+    Quantiles {
+        target: String,
+        features: Vec<String>,
+        #[serde(default = "half")]
+        quantile: f64,
+    },
+    /// What changes a number, if the rows are in groups?
+    Mixed {
+        target: String,
+        features: Vec<String>,
+        group: String,
+    },
+    /// Did an action change a number, compared with a group without the action? `unit` is the
+    /// object of the rows, and `date` lets the engine check the trends before the action.
+    Difference {
+        value: String,
+        treated: String,
+        after: String,
+        #[serde(default)]
+        unit: Option<String>,
+        #[serde(default)]
+        date: Option<String>,
+    },
+    /// What is the effect of an action that was not random, with equal `features`?
+    Treatment {
+        treated: String,
+        outcome: String,
+        features: Vec<String>,
+        #[serde(default)]
+        method: Adjustment,
+    },
+    /// Which segments do the customers have? One row is one order.
+    Rfm {
+        customer: String,
+        date: String,
+        amount: String,
+    },
+    /// Do the new customers come back?
+    Cohorts {
+        customer: String,
+        date: String,
+        #[serde(default = "Period::month")]
+        period: Period,
+    },
+    /// Which items are together in an order? `support` is the minimum part of the orders.
+    Rules {
+        order: String,
+        item: String,
+        #[serde(default = "one_percent")]
+        support: f64,
     },
     /// Ranks the patterns of `measure` by its dimensions and, with a date column, by month (spec 11.17).
     Discover {
@@ -135,7 +394,18 @@ impl StatTest {
     /// The columns that the test reads, without duplicates, in order.
     #[must_use]
     pub fn columns(&self) -> Vec<String> {
-        let mut columns: Vec<String> = match self {
+        let mut columns = self.names();
+        let mut seen = std::collections::HashSet::new();
+        columns.retain(|c| seen.insert(c.clone()));
+        columns
+    }
+
+    /// The columns of all the fields. A column in two fields is here two times.
+    fn names(&self) -> Vec<String> {
+        let many = |first: &[&String], rest: &[String]| {
+            first.iter().copied().chain(rest).cloned().collect()
+        };
+        match self {
             Self::Compare {
                 column: a,
                 group: b,
@@ -155,8 +425,23 @@ impl StatTest {
                 outcome: b,
                 ..
             }
-            | Self::Forecast {
+            | Self::Decomposition {
                 date: a, value: b, ..
+            }
+            | Self::Stationarity {
+                date: a, value: b, ..
+            }
+            | Self::EqualVariance {
+                column: a,
+                group: b,
+            }
+            | Self::Cohorts {
+                customer: a,
+                date: b,
+                ..
+            }
+            | Self::Rules {
+                order: a, item: b, ..
             }
             | Self::Simulation {
                 date: a, value: b, ..
@@ -179,16 +464,65 @@ impl StatTest {
                 .chain(date)
                 .cloned()
                 .collect(),
-            Self::Components { columns } => columns.clone(),
+            Self::Components { columns } | Self::Repeated { columns, .. } => columns.clone(),
+            Self::Forecast {
+                date,
+                value,
+                options,
+                ..
+            } => many(&[date, value], options.group.as_slice()),
+            Self::TwoFactors {
+                column: a,
+                first: b,
+                second: c,
+                ..
+            }
+            | Self::Rfm {
+                customer: a,
+                date: b,
+                amount: c,
+            } => many(&[a, b, c], &[]),
+            Self::Ancova {
+                column,
+                group,
+                covariates,
+                ..
+            } => many(&[column, group], covariates),
+            Self::Counts {
+                target, features, ..
+            }
+            | Self::Quantiles {
+                target, features, ..
+            } => many(&[target], features),
+            Self::Mixed {
+                target,
+                features,
+                group,
+            } => many(&[target, group], features),
+            Self::Treatment {
+                treated,
+                outcome,
+                features,
+                ..
+            } => many(&[treated, outcome], features),
+            Self::Difference {
+                value,
+                treated,
+                after,
+                unit,
+                date,
+            } => [value, treated, after]
+                .into_iter()
+                .chain(unit)
+                .chain(date)
+                .cloned()
+                .collect(),
             Self::Normality { column } => vec![column.clone()],
             Self::Regression { target, features }
             | Self::Logistic {
                 target, features, ..
             } => std::iter::once(target).chain(features).cloned().collect(),
-        };
-        let mut seen = std::collections::HashSet::new();
-        columns.retain(|c| seen.insert(c.clone()));
-        columns
+        }
     }
 
     /// The name that the UI shows.
@@ -220,7 +554,58 @@ impl StatTest {
                 date,
                 value,
                 horizon,
-            } => format!("Forecast of {value} by {date}, {horizon} periods"),
+                options,
+            } => match &options.group {
+                Some(group) => {
+                    format!("Forecast of {value} by {date} and {group}, {horizon} periods")
+                }
+                None => format!("Forecast of {value} by {date}, {horizon} periods"),
+            },
+            Self::Decomposition { value, .. } => format!("Trend and season of {value}"),
+            Self::Stationarity { value, .. } => format!("Stability of {value}"),
+            Self::TwoFactors {
+                column,
+                first,
+                second,
+                ..
+            } => format!("{column} by {first} and {second}"),
+            Self::Ancova {
+                column,
+                group,
+                covariates,
+                ..
+            } => format!("{column} by {group} with equal {}", covariates.join(", ")),
+            Self::Repeated { columns, .. } => format!("Change in {}", columns.join(", ")),
+            Self::EqualVariance { column, group } => format!("Variance of {column} by {group}"),
+            Self::Counts {
+                target, features, ..
+            } => format!("Count of {target}: {}", features.join(", ")),
+            Self::Quantiles {
+                target,
+                features,
+                quantile,
+            } => format!(
+                "{target} at {:.0}%: {}",
+                quantile * 100.0,
+                features.join(", ")
+            ),
+            Self::Mixed {
+                target,
+                features,
+                group,
+            } => format!(
+                "What changes {target} in each {group}: {}",
+                features.join(", ")
+            ),
+            Self::Difference { value, treated, .. } => {
+                format!("Effect of {treated} on {value}, before and after")
+            }
+            Self::Treatment {
+                treated, outcome, ..
+            } => format!("Effect of {treated} on {outcome}, adjusted"),
+            Self::Rfm { customer, .. } => format!("Segments of {customer}"),
+            Self::Cohorts { customer, .. } => format!("Return of {customer}"),
+            Self::Rules { item, order, .. } => format!("{item} together in {order}"),
             Self::Discover { measure, .. } => format!("Opportunities in {measure}"),
             Self::Regression { target, features } => {
                 format!("Regression of {target} on {}", features.join(", "))
@@ -306,6 +691,54 @@ impl StatTest {
             } if features.contains(target) || self.columns().len() != features.len() + 1 => Err(
                 invalid("Each feature must be a different column, not the target."),
             ),
+            Self::Forecast { options, .. } if !LEVELS.contains(&options.level) => {
+                Err(invalid("The interval must be 80, 90 or 95%."))
+            }
+            Self::Forecast {
+                options:
+                    ForecastOptions {
+                        season: Some(season),
+                        ..
+                    },
+                ..
+            }
+            | Self::Decomposition {
+                season: Some(season),
+                ..
+            } if *season > MAX_SEASON => Err(invalid(&format!(
+                "Enter a season from 1 to {MAX_SEASON} periods."
+            ))),
+            Self::Repeated { columns, .. } if !REPEATED_COLUMNS.contains(&columns.len()) => {
+                Err(invalid(&format!(
+                    "Select from {} to {} number columns.",
+                    REPEATED_COLUMNS.start(),
+                    REPEATED_COLUMNS.end()
+                )))
+            }
+            Self::Ancova {
+                covariates: features,
+                ..
+            }
+            | Self::Counts { features, .. }
+            | Self::Quantiles { features, .. }
+            | Self::Mixed { features, .. }
+            | Self::Treatment { features, .. }
+                if features.is_empty() || features.len() > MAX_FEATURES =>
+            {
+                Err(invalid(&format!(
+                    "Select from 1 to {MAX_FEATURES} features."
+                )))
+            }
+            Self::Quantiles { quantile, .. } if !(0.05..=0.95).contains(quantile) => {
+                Err(invalid("Enter a part of the rows from 5% to 95%."))
+            }
+            Self::Rules { support, .. } if !(0.0005..=0.5).contains(support) => {
+                Err(invalid("Enter a part of the orders from 0.05% to 50%."))
+            }
+            // The rules above give a more exact message for the other questions.
+            _ if self.columns().len() < self.names().len() => {
+                Err(invalid("Select a different column in each field."))
+            }
             _ => Ok(()),
         }
     }
@@ -499,6 +932,19 @@ mod tests {
             serde_json::from_str(r#"{"test":"survival","duration":"months","group":"plan"}"#)
                 .unwrap();
         assert_eq!(time.columns(), ["months", "plan"]);
+        // A forecast before stage 32 has no settings.
+        let forecast: StatTest =
+            serde_json::from_str(r#"{"test":"forecast","date":"d","value":"v","horizon":12}"#)
+                .unwrap();
+        assert_eq!(forecast, self::forecast("d", "v", 12));
+        assert_eq!(
+            serde_json::to_value(&forecast).unwrap(),
+            serde_json::json!({
+                "test": "forecast", "date": "d", "value": "v", "horizon": 12, "models": [],
+                "choice": null, "period": "auto", "aggregation": "sum", "season": null, "level": 95,
+                "gaps": "auto", "last_period": "auto", "group": null,
+            })
+        );
         assert!(time.validate().is_ok());
     }
 
@@ -584,6 +1030,54 @@ mod tests {
             date: date.into(),
             value: value.into(),
             horizon,
+            options: ForecastOptions::default(),
+        }
+    }
+
+    #[test]
+    fn the_questions_of_stage_32_check_their_columns_and_numbers() {
+        let read = |json: serde_json::Value| serde_json::from_value::<StatTest>(json).unwrap();
+        let good = [
+            serde_json::json!({"test":"forecast","date":"d","value":"v","horizon":3,"group":"g","models":["holt_winters_mul","blend"],"choice":"naive","season":1}),
+            serde_json::json!({"test":"two_factors","column":"v","first":"a","second":"b"}),
+            serde_json::json!({"test":"ancova","column":"v","group":"g","covariates":["x"],"method":"robust"}),
+            serde_json::json!({"test":"repeated","columns":["a","b","c"]}),
+            serde_json::json!({"test":"counts","target":"y","features":["x"],"method":"negative_binomial"}),
+            serde_json::json!({"test":"quantiles","target":"y","features":["x"]}),
+            serde_json::json!({"test":"mixed","target":"y","features":["x"],"group":"g"}),
+            serde_json::json!({"test":"difference","value":"v","treated":"t","after":"a","unit":"u"}),
+            serde_json::json!({"test":"treatment","treated":"t","outcome":"y","features":["x"],"method":"doubly_robust"}),
+            serde_json::json!({"test":"cohorts","customer":"c","date":"d"}),
+            serde_json::json!({"test":"rules","order":"o","item":"i"}),
+        ];
+        for json in good {
+            let test = read(json);
+            assert!(test.validate().is_ok(), "{test:?}");
+            assert!(!test.title().is_empty());
+            assert_eq!(read(serde_json::to_value(&test).unwrap()), test);
+        }
+        let group = read(
+            serde_json::json!({"test":"forecast","date":"d","value":"v","horizon":3,"group":"g"}),
+        );
+        assert_eq!(group.columns(), ["d", "v", "g"]);
+        let bad = [
+            serde_json::json!({"test":"forecast","date":"d","value":"v","horizon":3,"group":"v"}),
+            serde_json::json!({"test":"forecast","date":"d","value":"v","horizon":3,"level":50}),
+            serde_json::json!({"test":"forecast","date":"d","value":"v","horizon":3,"season":401}),
+            serde_json::json!({"test":"two_factors","column":"v","first":"a","second":"a"}),
+            serde_json::json!({"test":"repeated","columns":["a","b"]}),
+            serde_json::json!({"test":"counts","target":"y","features":[]}),
+            serde_json::json!({"test":"quantiles","target":"y","features":["x"],"quantile":1.0}),
+            serde_json::json!({"test":"mixed","target":"y","features":["g"],"group":"g"}),
+            serde_json::json!({"test":"rules","order":"o","item":"i","support":0.9}),
+        ];
+        for json in bad {
+            let test = read(json);
+            assert_eq!(
+                test.validate().unwrap_err().code(),
+                ErrorCode::ValidationFailed,
+                "{test:?}"
+            );
         }
     }
 
