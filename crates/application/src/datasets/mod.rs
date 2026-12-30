@@ -152,11 +152,7 @@ impl<D: DatasetRepository, S: StorageProvider, R: DatasetReader> DatasetService<
                 "Export {} version {} as {}",
                 detail.dataset.name,
                 version.version_number,
-                match format {
-                    ExportFormat::Csv => "CSV",
-                    ExportFormat::Parquet => "Parquet",
-                    ExportFormat::Xlsx => "XLSX",
-                }
+                format.label()
             ),
             source,
             format,

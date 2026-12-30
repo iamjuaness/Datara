@@ -2,6 +2,8 @@
 //! readers, workbooks through `crate::excel`, databases through `crate::sqlite`, JSON through `crate::json` and other files
 //! through a plugin of [`crate::plugins`].
 
+mod cells;
+mod database;
 mod detect;
 mod explorer;
 mod export;
@@ -9,6 +11,7 @@ mod formula;
 mod mask;
 mod profile;
 mod split;
+mod stata;
 mod submission;
 mod transform;
 
