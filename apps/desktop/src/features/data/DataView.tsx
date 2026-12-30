@@ -683,7 +683,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
               initial={dialog.index === undefined ? undefined : steps[dialog.index]}
               submitLabel={dialog.index === undefined ? "Add step" : "Save step"}
               onAdd={saveStep}
-              onSplit={(op) => setDialog({ ...dialog, op })}
+              onOp={(op) => setDialog({ ...dialog, op })}
             />
             )}
           </DialogContent>

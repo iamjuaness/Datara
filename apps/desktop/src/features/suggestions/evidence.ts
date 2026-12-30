@@ -28,6 +28,8 @@ export function suggestionKey(datasetId: string, step: Step, profile: Profile | 
   return JSON.stringify([datasetId, step.op, name, profile?.row_count, ...data]);
 }
 
+const different = (n: number) => `${n.toLocaleString("en")} different ${n === 1 ? "value" : "values"}`;
+
 /** The numbers of the data that support a step. */
 export function evidence(step: Step, profile: Profile | null): string {
   const name = columnOf(step);
@@ -40,7 +42,7 @@ export function evidence(step: Step, profile: Profile | null): string {
     case "drop_nulls":
       return blanks;
     case "drop":
-      return `${blanks} It has ${column.distinct_count.toLocaleString("en")} different values.`;
+      return `${blanks} It has ${different(column.distinct_count)}.`;
     case "trim":
       return `Values with a space at the start or the end: ${column.whitespace_count.toLocaleString("en")}.`;
     case "remove_outliers":
@@ -52,7 +54,7 @@ export function evidence(step: Step, profile: Profile | null): string {
       return `${blanks}${spread}${usual}`;
     }
     default:
-      return `${column.name} has ${column.distinct_count.toLocaleString("en")} different values.`;
+      return `${column.name} has ${different(column.distinct_count)}.`;
   }
 }
 

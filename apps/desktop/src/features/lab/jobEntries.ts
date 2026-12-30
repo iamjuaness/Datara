@@ -3,6 +3,7 @@ import type { Action } from "../assistant/api";
 import { datasetQuery, versionsQuery, type Dataset, type Step, type Version } from "../datasets/api";
 import { lineage } from "../datasets/lineage";
 import { describe } from "../datasets/steps";
+import { plain } from "../report/format";
 import type { Job } from "../jobs/api";
 import type { Entry, NewEntry } from "./journal";
 import { analysesQuery, modelsQuery } from "./results";
@@ -86,12 +87,12 @@ export async function jobEntry(client: QueryClient, job: Job, datasets: Dataset[
     case "statistics.test":
       for (const d of datasets) {
         const found = (await client.fetchQuery(analysesQuery(d.id))).find((a) => a.id === job.result_ref);
-        if (found) return { ...base, kind: "tested", title: found.title, why: found.result.study?.expectation || undefined, detail: found.result.conclusion, dataset_id: d.id };
+        if (found) return { ...base, kind: "tested", title: found.title, why: found.result.study?.expectation || undefined, detail: plain(found.result.conclusion), dataset_id: d.id };
       }
       return { ...base, kind: "tested" };
     case "model.train": {
       const found = (await client.fetchQuery(modelsQuery(job.project_id))).find((m) => m.id === job.result_ref);
-      return found ? { ...base, kind: "trained", title: `Trained ${found.name}`, detail: found.result.conclusion, dataset_id: found.dataset_id } : { ...base, kind: "trained" };
+      return found ? { ...base, kind: "trained", title: `Trained ${found.name}`, detail: plain(found.result.conclusion), dataset_id: found.dataset_id } : { ...base, kind: "trained" };
     }
     case "model.check":
       return { ...base, kind: "tested" };

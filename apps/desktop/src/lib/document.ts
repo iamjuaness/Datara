@@ -54,6 +54,7 @@ export function useDocument<T>(
   /** The last document that the disk has. `undefined` before the first save. */
   const [stored, setStored] = useState<T>();
   const current = history?.present ?? query.data;
+  const latest = useRef<History<T> | null>(null);
   const pending = useRef<T | null>(null);
 
   const save = useCallback(async () => {
@@ -91,14 +92,14 @@ export function useDocument<T>(
   const update = useCallback(
     (next: (h: History<T>) => History<T>) => {
       if (loaded === undefined) return;
-      setHistory((h) => {
-        const before = h ?? { past: [], present: loaded, future: [], key: null };
-        const after = next(before);
-        // A function that changes nothing gives the same history, so it must not start a save.
-        if (after === before) return h;
-        if (after.present !== before.present) pending.current = after.present;
-        return after;
-      });
+      // Not in a state updater: React can call an updater again, and a change with a random id then gives two documents.
+      const before = latest.current ?? { past: [], present: loaded, future: [], key: null };
+      const after = next(before);
+      // A function that changes nothing gives the same history, so it must not start a save.
+      if (after === before) return;
+      if (after.present !== before.present) pending.current = after.present;
+      latest.current = after;
+      setHistory(after);
     },
     [loaded],
   );

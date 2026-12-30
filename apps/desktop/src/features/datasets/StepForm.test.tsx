@@ -17,7 +17,7 @@ const columns = [
 ];
 const source = { datasetId: dataset.id, versionId: null, steps: [], name: "sales" };
 
-function show(props: { op?: Op; initial?: Step; column?: string; onSplit?: (op: Op) => void }) {
+function show(props: { op?: Op; initial?: Step; column?: string; onOp?: (op: Op) => void }) {
   const calls = mockBackend(undefined, [dataset]);
   const onAdd = vi.fn<(step: Step) => void>();
   render(
@@ -269,8 +269,8 @@ describe("the list of the steps", () => {
     expect(found("train test")).toEqual(["partition"]);
     expect(found("zzz")).toEqual([]);
 
-    const onSplit = vi.fn();
-    const { onAdd } = show({ onSplit });
+    const onOp = vi.fn();
+    const { onAdd } = show({ onOp });
     const search = screen.getByLabelText("Find a step");
     fireEvent.change(search, { target: { value: "regex replace" } });
     fireEvent.keyDown(search, { key: "Enter" });
@@ -278,6 +278,6 @@ describe("the list of the steps", () => {
     expect(onAdd).not.toHaveBeenCalled();
     fireEvent.change(search, { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("Step"), { target: { value: "split" } });
-    await waitFor(() => expect(onSplit).toHaveBeenCalledWith("split"));
+    await waitFor(() => expect(onOp).toHaveBeenCalledWith("split"));
   });
 });

@@ -240,7 +240,7 @@ def needs_season(p: Past, times: int) -> None:
     if p.season < 2:
         raise Unfit("The series has no season.")
     if len(p.y) < times * p.season + (times == 1):
-        raise Unfit(f"It needs {times} complete seasons of {p.season} periods before the first test.")
+        raise Unfit(f"It needs {times} complete season{"s" if times > 1 else ""} of {p.season} periods before the first test.")
 
 
 def seasonal_naive(p: Past):

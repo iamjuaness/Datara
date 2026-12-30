@@ -1,5 +1,7 @@
 """Tests of the forecast laboratory (stage 32). The libraries and hand calculations give the numbers to compare."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -278,3 +280,10 @@ def test_a_constant_group_does_not_lower_the_mean_mase(tmp_path, random):
     frame = pd.concat([pd.DataFrame({"d": months(30), "g": "flat", "v": 5.0}), pd.DataFrame({"d": months(30), "g": "moves", "v": seasonal(random, 30)})])
     result = ask(tmp_path, frame, test="forecast", date="d", value="v", horizon=2, models=["naive"], group="g")
     assert result["numbers"]["Mean MASE"] == pytest.approx(float(board(result)["naive"]["MASE"] or "nan"), rel=1e-3, nan_ok=True)
+
+
+def test_the_reason_of_a_left_out_model_uses_the_singular_for_one_season():
+    short = SimpleNamespace(season=12, y=[0.0] * 5)
+    for times, words in ((1, "1 complete season of 12"), (2, "2 complete seasons of 12")):
+        with pytest.raises(forecasts.Unfit, match=words):
+            forecasts.needs_season(short, times)
