@@ -100,6 +100,36 @@ export function originOf(steps: Step[], column: string): Origin {
   return { steps: found, columns };
 }
 
+/** `true` if a step calculated `column`, or a column that it uses, from `source`. */
+function madeFrom(steps: Step[], column: string, source: string): boolean {
+  let read = [column];
+  // The name of `source` at the current position in the recipe.
+  let name = source;
+  for (const step of [...steps].reverse()) {
+    const own = inputsOf(step, name);
+    const before = own === null ? name : step.op === "rename" ? step.from : own.includes(name) ? name : null;
+    // The source does not exist before this step, so no earlier step can use it.
+    if (before === null) return false;
+    const inputs = read.map((r) => inputsOf(step, r));
+    // A change of the source itself is not a calculation from it.
+    if (read.some((r, i) => r !== name && inputs[i]?.includes(before))) return true;
+    read = [...new Set(read.flatMap((r, i) => inputs[i] ?? [r]))];
+    name = before;
+  }
+  return false;
+}
+
+/**
+ * The features that give the answer to a model (data leakage): a step calculated them from the target,
+ * or calculated the target from them. A SQL step hides the origin of its columns.
+ */
+export function leaksOf(steps: Step[], target: string, features: string[]): { fromTarget: string[]; ofTarget: string[] } {
+  return {
+    fromTarget: features.filter((f) => f !== target && madeFrom(steps, f, target)),
+    ofTarget: features.filter((f) => f !== target && madeFrom(steps, target, f)),
+  };
+}
+
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** The measures, the charts and the relationships that use a column of a table. */

@@ -11,6 +11,7 @@ import { Checks } from "./Checks";
 import { countsAt, settingsText, usualPoint } from "./decide";
 import { Decision } from "./Decision";
 import { ALGORITHMS, candidateName, hasTarget, lowerIsBetter } from "./goals";
+import { Leaks } from "./Leaks";
 import { ModelCharts } from "./ModelCharts";
 import { Part } from "./Part";
 
@@ -93,6 +94,7 @@ export function ModelItem({
           <X size={14} aria-hidden />
         </Button>
       </div>
+      {hasTarget(spec.task) && <Leaks datasetId={model.dataset_id} versionId={model.version_id} steps={model.steps} target={spec.target} features={spec.features} />}
       {report && (
         <p>
           {level && (

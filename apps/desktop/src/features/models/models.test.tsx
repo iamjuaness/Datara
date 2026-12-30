@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { model as saved } from "../../test/backend";
+import { dataset, mockBackend, model as saved } from "../../test/backend";
+import type { Step } from "../datasets/api";
+import { ModelsCard } from "./ModelsCard";
 import { COLORS } from "../report/palette";
 import type { Curve, Model } from "./api";
 import { curveOption } from "./chart";
@@ -124,5 +126,29 @@ describe("ModelItem", () => {
     // Its comparison does not have the settings of the candidates.
     expect(screen.queryByRole("button", { name: /Use this model/ })).not.toBeInTheDocument();
     expect(screen.getByText("Good model")).toBeInTheDocument();
+  });
+});
+
+describe("ModelsCard", () => {
+  it("warns about a column that was calculated from the target and removes it", async () => {
+    mockBackend(undefined, [dataset]);
+    const roles = { rows: 100, all: ["ingreso", "acumulado", "ciudad"], numbers: ["ingreso", "acumulado"], groups: ["ciudad"], pairs: [], dates: [], period: "day" as const, features: ["acumulado", "ciudad"], target: { column: "ingreso", task: "regression" as const } };
+    const steps: Step[] = [{ op: "window", name: "acumulado", function: "running_total", column: "ingreso" }];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ModelsCard projectId="p" datasetId={dataset.id} versionId={null} steps={steps} roles={roles} onFinding={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const warning = await screen.findByRole("alert");
+    expect(warning).toHaveTextContent("These columns were calculated from ingreso: acumulado.");
+    fireEvent.click(within(warning).getByRole("button", { name: "Remove these columns" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("(1 columns to learn from)")).toBeInTheDocument();
+  });
+
+  it("keeps the warning with the result", () => {
+    mockBackend();
+    show({ ...churn, spec: { ...churn.spec, target: "ingreso", features: ["acumulado"] }, steps: [{ op: "window", name: "acumulado", function: "running_total", column: "ingreso" }] });
+    expect(screen.getByRole("alert")).toHaveTextContent("acumulado");
   });
 });

@@ -129,6 +129,8 @@ Open the **Data** view and select a table.
 
 ### Fill blanks with the value of a group
 
+For a column of whole numbers, **Round to a whole number** gives the nearest number: a mean of 3.99 is 4. Without it, Datara removes the decimals. A saved step stays as you saved it.
+
 A mean of the complete column can be wrong for some rows. This procedure uses the mean of similar rows, for example by gender and age.
 
 1. Open the menu of the column and select **Fill blanks > A value, or by group…**.
@@ -493,6 +495,8 @@ Open **Analyze** and select a table.
 - **Research** proposes hypotheses for your question, and tests the ones that you select.
 - **Statistics** answers a question about the table, and tells the method and its limits. The first run downloads Python and its packages.
 - **Machine learning** recommends what to predict, compares the models and tells you if you can use the best one.
+
+  Datara warns you when a column to learn from was calculated from the column to predict, or the opposite. The score of such a model can be false. Select **Remove these columns** before you train. The warning stays with the model.
 - **Add to report** puts a result on the page **Findings**.
 
 ### Research a question

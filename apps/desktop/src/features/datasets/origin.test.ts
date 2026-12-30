@@ -3,7 +3,7 @@ import { EMPTY_MODEL, type ModelDoc, type Table } from "../model/doc";
 import { emptyReport } from "../report/doc";
 import { newVisual } from "../report/fields";
 import type { Step } from "./api";
-import { originOf, usesOf } from "./origin";
+import { leaksOf, originOf, usesOf } from "./origin";
 
 const steps: Step[] = [
   { op: "trim", column: "name" },
@@ -70,4 +70,20 @@ describe("the uses of a column", () => {
     expect(uses("city")).toEqual(["Relationship with Cities"]);
     expect(uses("date")).toEqual([]);
   });
+});
+
+it("finds the columns that give the answer to a model", () => {
+  const recipe: Step[] = [
+    { op: "window", name: "running", function: "running_total", column: "ingreso" },
+    { op: "rename", from: "ingreso", to: "income" },
+    { op: "add_column", name: "double", formula: "[running] * 2" },
+    { op: "fill_null", column: "income", strategy: "mean", value: null },
+    { op: "add_column", name: "total", formula: "[price] * [quantity]" },
+    { op: "split", column: "full", separator: " ", parts: 2 },
+  ];
+  const all = ["running", "double", "total", "price", "city", "full_1", "full_2"];
+  expect(leaksOf(recipe, "income", all)).toEqual({ fromTarget: ["running", "double"], ofTarget: [] });
+  expect(leaksOf(recipe, "total", all)).toEqual({ fromTarget: [], ofTarget: ["price"] });
+  // Two parts of one text do not come from each other.
+  expect(leaksOf(recipe, "full_1", all)).toEqual({ fromTarget: [], ofTarget: [] });
 });
