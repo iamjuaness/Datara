@@ -327,7 +327,7 @@ export function StepFields({ step, columns, datasets, source, onChange }: Contex
             <NewName step={step} onChange={(name) => onChange({ ...step, name })} />
           </div>
           <p className="text-text-muted">A limit belongs to the range above it: with 18 and 30, the ranges are Under 18, 18-30 and 30 or more.</p>
-          <Lines label="Names of the ranges, one in each line (optional)" placeholder="Child" value={step.labels ?? []} rows={3} onChange={(labels) => onChange({ ...step, labels: labels.length ? labels : undefined })} />
+          <Lines key={step.method} label="Names of the ranges, one in each line (optional)" placeholder="Child" value={step.labels ?? []} rows={3} onChange={(labels) => onChange({ ...step, labels: labels.length ? labels : undefined })} />
         </>
       );
     case "encode": {
@@ -829,10 +829,12 @@ function Lines({ label, value, placeholder, rows = 6, onChange }: { label: strin
 
 function Edges({ label, value, onChange }: { label: string; value: string[]; onChange: (value: string[]) => void }) {
   const [text, setText] = useState(value.join(", "));
+  // A removed line gives the limits of the next line to this field.
+  const shown = numberList(text).join() === value.join() ? text : value.join(", ");
   return (
     <TextField
       label={label}
-      value={text}
+      value={shown}
       placeholder="18, 30, 45, 60"
       onChange={(e) => {
         setText(e.target.value);

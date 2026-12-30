@@ -1419,8 +1419,8 @@ mod tests {
             r#"{"op":"bin","column":"a","name":"n","method":"quantile","count":4}"#,
             r#"{"op":"encode","column":"a","how":"one_hot","values":["x"],"remove":true}"#,
             r#"{"op":"scale","column":"a","how":"min_max","name":"n"}"#,
-            r#"{"op":"extract","column":"a","pattern":"\d+","name":"n"}"#,
-            r#"{"op":"replace_pattern","column":"a","pattern":"\s+","to":" "}"#,
+            r#"{"op":"extract","column":"a","pattern":"\\d+","name":"n"}"#,
+            r#"{"op":"replace_pattern","column":"a","pattern":"\\s+","to":" "}"#,
             r#"{"op":"sample","rows":5,"seed":7,"by":["g"]}"#,
             r#"{"op":"partition","from":0,"to":80,"seed":42,"by":["g"]}"#,
         ] {

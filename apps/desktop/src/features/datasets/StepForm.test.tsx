@@ -224,6 +224,24 @@ it("fills the blanks with the mean of the gender and the range of ages", () => {
   expect(step && sentence(step)).toBe("Fill the blanks of Sales with the mean by Region and ranges of Age (18, 60). A group without values stays blank. Mark them in Filled");
 });
 
+it("shows the limits and names that the step has after a line or a method changes", () => {
+  const { save, type } = show({ op: "fill_null", column: "Sales" });
+  type("Fill with", "mean");
+  const add = screen.getByRole("button", { name: "Add ranges of a number column" });
+  fireEvent.click(add);
+  type("Limits", "1, 2");
+  fireEvent.click(add);
+  type("Limits 2", "3, 4");
+  fireEvent.click(screen.getByRole("button", { name: "Remove line 1" }));
+  expect(screen.getByLabelText("Limits")).toHaveValue("3, 4");
+  expect(save()).toMatchObject({ bands: [{ edges: ["3", "4"] }] });
+
+  type("Step", "bin");
+  type("Names of the ranges, one in each line (optional)", "Low");
+  type("Ranges with", "quantile");
+  expect(screen.getByLabelText("Names of the ranges, one in each line (optional)")).toHaveValue("");
+});
+
 it("gives the values of a column for a pivot and for the order of the codes", async () => {
   const { save, type } = show({ op: "pivot", column: "Producto" });
   fireEvent.click(screen.getByLabelText("Region"));
