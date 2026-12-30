@@ -85,7 +85,7 @@ const STEPS: { [O in Op]: Extract<Step, { op: O }>[] } = {
     { op: "fill_null", column: "Day", strategy: "interpolate", by: ["Region"] },
   ],
   trim: [{ op: "trim", column: "Region" }],
-  change_case: [{ op: "change_case", column: "Region", case: "title" }],
+  change_case: [{ op: "change_case", column: "Region", case: "upper" }],
   mask: [{ op: "mask", column: "Region", how: "partial" }],
   replace: [{ op: "replace", column: "Region", from: " a", to: null }],
   parse_date: [{ op: "parse_date", column: "Region", format: "%Y.%m" }],
