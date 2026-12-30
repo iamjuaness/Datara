@@ -7,7 +7,7 @@ import type { Field, Page } from "./doc";
 import { fetchAnswer } from "./engine";
 import { useFacts } from "./facts";
 import { formatNumber } from "./format";
-import { datesOf, groupsOf, periodOf, quickReport, shareMeasure, suggestGoal, valueField, valueKey, valuesOf, valueText, withMeasures, type TableFacts, type Value } from "./quickReport";
+import { datesOf, fieldLabel, groupsOf, periodOf, quickReport, shareMeasure, suggestGoal, valueField, valueKey, valuesOf, valueText, withMeasures, type TableFacts, type Value } from "./quickReport";
 
 const MAX_GROUPS = 3;
 const SUMMARIES = { sum: "Sum", mean: "Mean" } as const;
@@ -121,7 +121,7 @@ function Answers({ table, facts, onClose, onCreate }: { table: Table; facts: Tab
                     disabled={!checked && groups.length >= MAX_GROUPS}
                     onChange={() => setPicked(checked ? groups.filter((g) => !same(g, option)) : [...groups, option])}
                   />
-                  {option.column}
+                  {fieldLabel(option, options, tables)}
                 </label>
               );
             })}

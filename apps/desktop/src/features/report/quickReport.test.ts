@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_MODEL, type Table } from "../model/doc";
 import { reportSchema } from "./doc";
-import { datesOf, groupsOf, periodOf, quickReport, suggestGoal, valuesOf, withMeasures, type TableFacts } from "./quickReport";
+import { datesOf, fieldLabel, groupsOf, periodOf, quickReport, suggestGoal, valuesOf, withMeasures, type TableFacts } from "./quickReport";
 
 type Column = [name: string, type: string, distinct: number, min: string | number, max: string | number];
 
@@ -86,4 +86,10 @@ describe("the quick report", () => {
     const yes = quickReport({ table: churn.table, value: { fn: "share", column: "Churn" }, date: null, groups: [], goal: 0.2, lowerIsBetter: true }, churn.facts, EMPTY_MODEL);
     expect(yes.measures[0].formula).toBe('DIVIDE(CALCULATE(COUNTROWS(), [Churn] = "Yes"), COUNTROWS())');
   });
+});
+
+it("adds the table to a column name that two tables have", () => {
+  const all = [{ dataset: "s", column: "segment" }, { dataset: "c", column: "segment" }, { dataset: "s", column: "region" }];
+  const tables = [{ id: "s", name: "sales" }, { id: "c", name: "clients" }];
+  expect(all.map((f) => fieldLabel(f, all, tables))).toEqual(["segment (sales)", "segment (clients)", "region"]);
 });

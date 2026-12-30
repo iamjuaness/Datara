@@ -69,6 +69,12 @@ export function groupsOf(facts: TableFacts, value: Value): ColumnFacts[] {
   return facts.columns.filter(fits).sort((a, b) => score(a) - score(b));
 }
 
+/** The name of a column, with its table if another column of the list has the same name. */
+export function fieldLabel(field: { dataset: string; column: string }, all: { column: string }[], tables: { id: string; name: string }[]): string {
+  if (all.filter((f) => f.column === field.column).length < 2) return field.column;
+  return `${field.column} (${tables.find((t) => t.id === field.dataset)?.name})`;
+}
+
 /** The period that gives a readable line for the dates of a column. */
 export function periodOf(facts: TableFacts, dataset: string, date: string): Period {
   const column = facts.columns.find((c) => c.dataset === dataset && c.name === date);
