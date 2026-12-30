@@ -220,6 +220,67 @@ describe("the Data view", () => {
     await waitFor(() => expect(lastPage()?.steps?.[2]).toEqual({ op: "add_column", name: "doble", formula: "[precio] * 2" }));
   });
 
+  it("edits a step with the columns before it and keeps its other options", async () => {
+    const { lastPage } = setup();
+    const steps = within(await screen.findByRole("list", { name: "Applied steps" }));
+    fireEvent.click(steps.getByRole("button", { name: /^Edit: Keep the rows/ }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit step 1" }));
+    fireEvent.change(await dialog.findByLabelText("Value"), { target: { value: "2" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Save step" }));
+    await waitFor(() => expect(lastPage()?.steps?.[0]).toEqual({ ...saved[0], value: "2" }));
+  });
+
+  it("splits a table into train and test tables, and tries a failed table again", async () => {
+    const { calls } = setup();
+    const made = () => calls.filter((c) => c.cmd === "dataset_derive").map((c) => c.args);
+    await command("ventas", "Split the table…");
+    const dialog = within(await screen.findByRole("dialog", { name: "Split ventas" }));
+    fireEvent.change(dialog.getByLabelText("Train (%)"), { target: { value: "70" } });
+    fireEvent.change(dialog.getByLabelText("Keep the shares of"), { target: { value: "producto" } });
+    expect(await dialog.findAllByText("120")).toHaveLength(2);
+    fireEvent.change(dialog.getByLabelText("Name of table 2"), { target: { value: "broken" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Make 2 tables" }));
+
+    expect(await dialog.findByText("The disk is full.")).toBeInTheDocument();
+    expect(dialog.getByText("Ready")).toBeInTheDocument();
+    const part = { op: "partition", seed: 42, by: ["producto"] };
+    expect(made()).toEqual([
+      expect.objectContaining({ datasetId: dataset.id, name: "ventas train", steps: [{ ...part, from: 0, to: 70 }] }),
+      expect.objectContaining({ name: "broken", steps: [{ ...part, from: 70, to: 100 }] }),
+    ]);
+    fireEvent.change(dialog.getByLabelText("Name of table 2"), { target: { value: "ventas test" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Try the failed tables again" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    // The table that is ready is not made again.
+    expect(made().map((args) => (args as { name?: string }).name)).toEqual(["ventas train", "broken", "ventas test"]);
+  });
+
+  it("splits a table by the values of a column or by a limit", async () => {
+    const { calls } = setup();
+    const made = () => calls.filter((c) => c.cmd === "dataset_derive").map((c) => (c.args as { steps?: unknown[] }).steps?.[0]);
+    await command("ventas", "Split the table…");
+    let dialog = within(await screen.findByRole("dialog", { name: "Split ventas" }));
+    fireEvent.change(dialog.getByLabelText("Split into"), { target: { value: "values" } });
+    expect(dialog.getByRole("button", { name: /^Make/ })).toBeDisabled();
+    fireEvent.click(await dialog.findByLabelText("Select all"));
+    expect(dialog.getByLabelText("Name of table 1")).toHaveValue("ventas Café");
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Make 2 tables" })).toBeEnabled());
+    fireEvent.click(dialog.getByRole("button", { name: "Make 2 tables" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const value = { op: "filter", column: "producto", condition: "in", value: null };
+    expect(made()).toEqual([{ ...value, values: ["Café"] }, { ...value, values: ["Té"] }]);
+
+    await command("ventas", "Split the table…");
+    dialog = within(await screen.findByRole("dialog", { name: "Split ventas" }));
+    fireEvent.change(dialog.getByLabelText("Split into"), { target: { value: "limit" } });
+    fireEvent.change(dialog.getByLabelText("Limit"), { target: { value: "1.5" } });
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Make 2 tables" })).toBeEnabled());
+    fireEvent.click(dialog.getByRole("button", { name: "Make 2 tables" }));
+    await waitFor(() => expect(made()).toHaveLength(4));
+    const limit = { op: "filter", column: "precio", value: "1.5" };
+    expect(made().slice(2)).toEqual([{ ...limit, condition: "less" }, { ...limit, condition: "greater_or_equal" }]);
+  });
+
   it("exports a table as a job", async () => {
     const { calls } = setup();
     await command("ventas", "Export");

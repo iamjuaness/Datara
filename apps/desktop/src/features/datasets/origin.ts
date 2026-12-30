@@ -2,7 +2,7 @@ import { findMeasure, measureClosure, references, type ModelDoc, type Table } fr
 import type { ReportDoc } from "../report/doc";
 import { autoTitle, VISUAL_NAMES } from "../report/fields";
 import type { Step } from "./api";
-import { outputName } from "./steps";
+import { hasOrder, outputName } from "./steps";
 
 export type Origin = {
   /** The steps that change the values or the name of the column, in order. */
@@ -31,6 +31,27 @@ function inputsOf(step: Step, name: string): string[] | null {
       return step.name === name || step.value === name ? step.columns : null;
     case "add_index":
       return step.name === name ? [] : null;
+    case "pivot":
+      return step.values.includes(name) ? [step.column, ...(step.function === "count" ? [] : [step.value])] : null;
+    case "window":
+      return step.name === name ? [...(step.column ? [step.column] : []), ...(step.by ?? []), ...(step.order_by && hasOrder(step.function) ? [step.order_by] : [])] : null;
+    case "bin":
+    case "extract":
+      return step.name === name ? [step.column] : null;
+    case "encode":
+      return (step.how === "ordinal" ? name === `${step.column}_code` : step.values.some((v) => name === `${step.column}_${v}`)) ? [step.column] : null;
+    case "scale":
+      return (step.name ?? step.column) === name ? [step.column] : null;
+    case "fill_null": {
+      const groups = step.strategy === "value" ? [] : [...(step.by ?? []), ...(step.bands ?? []).map((b) => b.column)];
+      return name === step.column || name === step.flag ? [...new Set([step.column, ...groups])] : null;
+    }
+    case "remove_outliers": {
+      const changed = { remove: null, cap: step.column, blank: step.column, flag: step.name ?? `${step.column}_outlier` }[step.action ?? "remove"];
+      return changed === name ? [step.column, ...(step.by ?? [])] : null;
+    }
+    case "union":
+      return step.source?.name === name ? [] : null;
     case "sql":
     case "promote_header":
       // All the columns can be new, so nothing before this step is certain.
@@ -38,18 +59,30 @@ function inputsOf(step: Step, name: string): string[] | null {
     case "cast":
     case "parse_date":
     case "parse_number":
-    case "fill_null":
     case "trim":
     case "change_case":
     case "replace":
+    case "replace_pattern":
     case "split_rows":
     case "blank_values":
     case "map_values":
     case "unify":
     case "mask":
       return step.column === name ? [name] : null;
-    default:
-      // The other steps change the rows, not the values.
+    case "select":
+    case "drop":
+    case "filter":
+    case "sort":
+    case "dedupe":
+    case "join":
+    case "drop_nulls":
+    case "limit":
+    case "sample":
+    case "partition":
+    case "remove_rows":
+    case "skip_rows":
+    case "remove_totals":
+      // These steps change the rows, not the values. A new kind of step must select a case.
       return null;
   }
 }

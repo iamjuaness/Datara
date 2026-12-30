@@ -28,7 +28,11 @@ export function guessSeparator(texts: string[]): string {
 
 /** The first values of the form: the step to edit, the hint of the profile, or a guess from the texts. */
 function start(column: string, initial: Step | undefined, hint: ColumnProfile["split"], columns: string[], texts: string[]): SplitStep {
-  if (initial?.op === "split" || initial?.op === "split_rows") return initial;
+  if (initial?.op === "split" || initial?.op === "split_rows") {
+    if (initial.column === column) return initial;
+    // The names belong to the first column.
+    return initial.op === "split" ? { ...initial, column, names: undefined } : { ...initial, column };
+  }
   if (hint) return splitStep(column, hint, columns) as SplitStep;
   const separator = guessSeparator(texts);
   const parts = Math.min(MAX_PARTS, Math.max(2, ...texts.slice(0, 50).map((t) => t.trim().split(separator).length)));
@@ -62,6 +66,7 @@ export function SplitForm({
   const profile = useProfile(datasetId, null);
   const columnSelect = (
     <Select label="Column" value={column} onChange={setColumn}>
+      {column && !columns.texts.includes(column) && <option value={column}>{column} (not a text column)</option>}
       {columns.texts.map((name) => (
         <option key={name} value={name}>
           {name}
@@ -79,10 +84,10 @@ export function SplitForm({
     <Fields
       key={column}
       first={start(column, initial, hint, columns.all, texts)}
+      editing={initial !== undefined}
       suggested={!initial && hint != null}
       columnSelect={columnSelect}
       columns={columns.all}
-      submitLabel={initial ? "Save step" : "Split column"}
       preview={(step) => <Preview datasetId={datasetId} versionId={versionId} steps={steps} step={step} />}
       onSubmit={onSubmit}
     />
@@ -91,18 +96,19 @@ export function SplitForm({
 
 function Fields({
   first,
+  editing,
   suggested,
   columnSelect,
   columns,
-  submitLabel,
   preview,
   onSubmit,
 }: {
   first: SplitStep;
+  /** `true` if `first` is a step of the recipe. */
+  editing: boolean;
   suggested: boolean;
   columnSelect: React.ReactNode;
   columns: string[];
-  submitLabel: string;
   preview: (step: Step) => React.ReactNode;
   onSubmit: (step: Step) => void;
 }) {
@@ -126,6 +132,7 @@ function Fields({
     kind === "rows"
       ? { op: "split_rows", column, separator }
       : { op: "split", column, separator: kind === "names" ? "" : separator, parts: count, mode: kind === "names" ? surnames : isNameMode(mode) ? "first" : mode, names: shown.map((n) => n.trim()), remove };
+  const [opened] = useState(() => JSON.stringify(step));
   const taken = shown.find((name, i) => shown.indexOf(name) !== i || (columns.includes(name.trim()) && !(remove && name.trim() === column)));
   const error =
     kind !== "names" && separator === ""
@@ -138,7 +145,8 @@ function Fields({
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!error) onSubmit(step);
+    // An old step can have fewer options. It stays equal if the user changes nothing.
+    if (!error) onSubmit(editing && JSON.stringify(step) === opened ? first : step);
   }
 
   return (
@@ -215,7 +223,7 @@ function Fields({
         preview(step)
       )}
       <Button type="submit" className="self-start" disabled={error !== null}>
-        {submitLabel}
+        {editing ? "Save step" : "Split column"}
       </Button>
     </form>
   );
