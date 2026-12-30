@@ -59,6 +59,12 @@ Cada etapa es un pull request con pruebas, documentación y una página de acept
 | 25 | Plantilla del flujo de ML | 6. Competencias y asistentes | Un notebook completo de machine learning para cualquier tabla |
 | 26 | Kaggle | 6. Competencias y asistentes | De la descarga de los datos al envío |
 | 27 | Asistentes por MCP | 6. Competencias y asistentes | Un asistente trabaja en Datara y el usuario lo ve |
+| 28 | Pasos de preparación completos | 7. Laboratorio completo | Preparar datos con el método que el analista elige |
+| 29 | Laboratorio | 7. Laboratorio completo | El estado, las decisiones y las conclusiones en un lugar |
+| 30 | Sugerencias que el analista modifica | 7. Laboratorio completo | Datara recomienda y el analista decide cómo |
+| 31 | Laboratorio de modelos | 7. Laboratorio completo | Los modelos y los ajustes que el analista elige |
+| 32 | Pronóstico y estadística avanzada | 7. Laboratorio completo | Proyecciones probadas y métodos de investigación |
+| 33 | Salida a otras herramientas | 7. Laboratorio completo | Continuar en Power BI, Tableau, Excel, Python o R |
 
 Los siete espacios de trabajo de la visión no son siete aplicaciones. Son las vistas actuales, que crecen con cada etapa: Data, SQL, Analyze, Notebook, Report, Flows y Deliver.
 
@@ -571,7 +577,145 @@ Objetivo: pedir a un asistente, por ejemplo Claude, que trabaje en Datara mientr
 3. Un proyecto privado da solo la estructura de sus tablas.
 4. La ventana muestra el cambio sin recargar.
 
-## 18. Prueba final del producto
+## 18. Etapa 28 — Pasos de preparación completos
+
+Objetivo: preparar los datos sin escribir código, con el método que el analista elige.
+
+**Alcance**
+
+- Llenar vacíos por grupo: media, mediana, valor frecuente, valor vecino o interpolación, con una o más columnas de grupo.
+- Una columna de números puede ser un grupo con rangos, por ejemplo la edad en 0, 18, 30, 45 y 60.
+- Una columna que marca las filas que Datara llenó.
+- Valores lejanos con cuatro métodos (IQR, puntaje z, MAD, percentiles) y cuatro acciones (quitar la fila, limitar, dejar vacío, marcar), también por grupo.
+- Pasos nuevos: tabla dinámica, cálculos sobre filas vecinas, rangos, códigos para categorías, escala, texto con patrón, muestra al azar y partes de una tabla.
+- Dividir una tabla en varias: entrenamiento y prueba, por los valores de una columna o por una fecha.
+- Orden por varias columnas. Uniones con varias claves, con todas las filas, o con las filas sin pareja, y el número de filas con pareja antes de aplicar.
+- Agregar filas de otra tabla con columnas distintas, y una columna con el origen de cada fila.
+
+**Reglas**
+
+- Una receta de una versión anterior da el mismo resultado.
+- Un paso con azar guarda su semilla. El resultado es igual cada vez.
+- Editar un paso no pierde ninguna de sus opciones.
+
+**Criterios de aceptación**
+
+1. La media por edad y género llena cada vacío con la media de su grupo. Un grupo sin datos usa la media de la columna, o queda vacío.
+2. Las partes de entrenamiento y prueba no comparten filas y suman la tabla completa.
+3. Cada paso nuevo tiene un formulario, una frase que lo describe y una prueba del motor.
+4. Abrir y guardar un paso sin cambios da el mismo paso.
+
+## 19. Etapa 29 — Laboratorio
+
+Objetivo: que el proyecto se sienta como un laboratorio, con su estado, sus decisiones y sus conclusiones en un lugar.
+
+**Alcance**
+
+- Vista **Lab**: la pregunta, las fases del análisis con su estado, las próximas acciones, la bitácora y las conclusiones.
+- Navegación por fases: preparar, analizar y concluir.
+- Bitácora: cada decisión con su fecha, su autor y su motivo. El analista agrega notas. El informe puede incluirla.
+- Los pasos sin aplicar se guardan con el proyecto y se pueden deshacer.
+- Buscador de acciones con **Ctrl+K**, atajos y su lista.
+- Contraste, foco y tamaños según WCAG 2.2 AA en los dos temas.
+
+**Criterios de aceptación**
+
+1. Cerrar y abrir el proyecto conserva los pasos sin aplicar y la bitácora.
+2. El buscador abre una vista, una tabla o una acción solo con el teclado.
+3. Los textos y los controles cumplen el contraste AA en los dos temas.
+4. Un archivo `.dtr` lleva la bitácora, y un archivo anterior se abre.
+
+## 20. Etapa 30 — Sugerencias que el analista modifica
+
+Objetivo: que Datara recomiende, explique y acepte el cambio del analista en la misma sugerencia.
+
+**Alcance**
+
+- Una sola tarjeta de sugerencia en todas las vistas: qué, por qué con los números de la columna, cómo, y la vista previa de las celdas antes y después.
+- El analista cambia el método, los grupos y los valores dentro de la tarjeta. El motivo y la vista previa cambian con él.
+- Datara propone columnas de grupo para un vacío y muestra cuánto explican de la columna.
+- Aplicar, o descartar con un motivo. Las dos decisiones van a la bitácora, con la sugerencia original.
+
+**Reglas**
+
+- Nada cambia antes de la aprobación del analista.
+- La tarjeta dice quién hizo la propuesta: Datara, la IA o el analista.
+
+**Criterios de aceptación**
+
+1. Datara propone la media, el analista la cambia por la media por edad y género en la tarjeta, ve la vista previa y la aplica.
+2. La bitácora muestra la propuesta, el cambio y el motivo.
+3. Una sugerencia de la IA se puede modificar igual.
+4. Una sugerencia descartada no vuelve con los mismos datos.
+
+## 21. Etapa 31 — Laboratorio de modelos
+
+Objetivo: que el analista elija qué modelos comparar y con qué ajustes.
+
+**Alcance**
+
+- Uno, varios o todos los algoritmos. Algoritmos nuevos: Lasso, Elastic Net, árbol de decisión, AdaBoost, red neuronal pequeña, análisis discriminante y combinación por capas.
+- Ajustes a mano de cada algoritmo, número de partes de la validación y tamaño de la prueba.
+- Preparación dentro del modelo: vacíos con mediana, media, vecinos o modelo iterativo, escala y categorías.
+- Elegir otro candidato de la comparación.
+- Segmentos con K-means, mezcla gaussiana, jerárquico o HDBSCAN. Filas raras con Isolation Forest, LOF o One-Class SVM, y su porcentaje.
+- Gráficos de error, de calibración y del efecto de una columna.
+
+**Criterios de aceptación**
+
+1. Una comparación con tres algoritmos elegidos muestra solo esos tres.
+2. Un ajuste hecho a mano aparece en el resultado y en el registro de experimentos.
+3. La preparación aprende solo de las filas de entrenamiento.
+4. Un modelo anterior sigue visible y predice.
+
+## 22. Etapa 32 — Pronóstico y estadística avanzada
+
+Objetivo: proyectar con el mejor modelo probado, y cubrir los métodos que un analista usa en investigación.
+
+**Alcance**
+
+- Pronóstico con uno o varios modelos: último valor, estacional, tendencia, suavizado, ARIMA, Theta, componentes, árboles con rezagos y Croston.
+- Datara prueba cada modelo en varios periodos pasados y muestra una tabla con el error. El analista elige otro.
+- Periodo por hora, día, semana, mes, trimestre o año, estación, intervalo, periodos vacíos como cero, y series por grupo.
+- El pronóstico se guarda como tabla.
+- Métodos nuevos: ANOVA de dos factores, ANCOVA, medidas repetidas, Friedman, Poisson, regresión por cuantiles, modelo mixto, descomposición y estacionariedad de una serie, diferencias en diferencias, ajuste por propensión, RFM, cohortes y reglas de asociación.
+
+**Reglas**
+
+- La comparación de pronósticos usa solo periodos que el modelo no vio.
+- Un método causal dice sus supuestos y qué no puede probar.
+
+**Criterios de aceptación**
+
+1. Una serie con estación da un modelo con estación en el primer lugar. El error es menor que el del último valor.
+2. Los resultados son iguales a los de statsmodels, SciPy o scikit-learn con los mismos datos.
+3. El pronóstico guardado sirve para un gráfico del informe.
+4. Los análisis de una versión anterior siguen visibles.
+
+## 23. Etapa 33 — Salida a otras herramientas
+
+Objetivo: continuar el trabajo en otra aplicación sin hacerlo otra vez.
+
+**Alcance**
+
+- Proyecto de Power BI (`.pbip`) con las tablas, las relaciones y las medidas que tienen traducción a DAX.
+- Fuente de datos de Tableau (`.tds`) con sus archivos.
+- Un libro de Excel con todas las tablas y el diccionario.
+- Código de los pasos en Python (pandas) y R. Informe en Quarto.
+- Tablas en Stata, JSON, SQLite y Feather.
+
+**Reglas**
+
+- La exportación dice qué no tiene traducción. Datara no cambia un cálculo en silencio.
+- Un proyecto privado se exporta solo a una carpeta del usuario, como siempre.
+
+**Criterios de aceptación**
+
+1. El código de Python da la misma tabla que Datara.
+2. Los archivos de Power BI y Tableau tienen un formato válido, y las medidas sin traducción aparecen en una lista.
+3. Cada formato se lee otra vez con los mismos valores.
+
+## 24. Prueba final del producto
 
 Datara está lista para trabajar cuando una persona completa estos escenarios sin otra aplicación:
 
