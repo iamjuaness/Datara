@@ -1,22 +1,26 @@
 @import "tailwindcss";
 
 /* Design tokens. Use these names in components (for example `bg-surface`, `text-text-muted`).
-   Do not use raw colors in components. */
+   Do not use raw colors in components. `styles.test.ts` checks the contrast of the pairs. */
 @theme {
   --color-bg: #f3f2f1;
   --color-surface: #ffffff;
   --color-surface-raised: #edebe9;
   --color-border: #d8d5d2;
+  /* The edge of a field that the user fills. A `border` separates, but it is too weak for a control. */
+  --color-control-border: #85817d;
   --color-text: #201f1e;
   --color-text-muted: #605e5c;
   --color-accent: #2563c4;
   --color-accent-hover: #1d53a8;
   --color-accent-soft: #e4edfa;
+  /* Links, icons and marks. `accent` is the background of a white text. */
+  --color-accent-text: #1f58b0;
   --color-danger: #c4314b;
   --color-danger-text: #a4262c;
   --color-success: #107c10;
   --color-warning: #8a5a00;
-  --color-focus: #2563c4;
+  --color-focus: #0f172a;
   --color-code-keyword: #7c2fb8;
   --color-code-string: #0b6b2e;
   --color-code-number: #a3470b;
@@ -32,16 +36,18 @@
   --color-surface: #161a20;
   --color-surface-raised: #222831;
   --color-border: #2f3742;
+  --color-control-border: #727e93;
   --color-text: #e6e9ef;
   --color-text-muted: #9aa3b2;
   --color-accent: #2f6fd0;
-  --color-accent-hover: #3b7ddd;
+  --color-accent-hover: #2862ba;
   --color-accent-soft: #1c2f4d;
+  --color-accent-text: #8ab4ff;
   --color-danger: #d1453d;
   --color-danger-text: #f0817a;
   --color-success: #3fb27f;
   --color-warning: #e0b04c;
-  --color-focus: #7aa7ff;
+  --color-focus: #a9c7ff;
   --color-code-keyword: #c792ea;
   --color-code-string: #8fd19e;
   --color-code-number: #f0a870;
@@ -60,9 +66,33 @@
     @apply bg-bg font-sans text-sm text-text antialiased;
   }
 
+  /* The space around the ring shows it on a button of any color. */
   :focus-visible {
-    @apply outline-2 -outline-offset-1 outline-focus;
+    @apply outline-2 outline-offset-2 outline-focus;
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* The ring goes inside when the parent cuts what is outside, for example in a list that scrolls. */
+@utility focus-inset {
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
+/* Each field of the app gets the edge of a control, also where the component says `border-border`. */
+:is(input, select, textarea).border-border {
+  border-color: var(--color-control-border);
 }
 
 /* The pages of an export are behind a cover. On paper, only the pages show. */
