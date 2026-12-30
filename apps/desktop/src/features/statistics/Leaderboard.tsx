@@ -12,7 +12,7 @@ const HELP: Record<string, string> = {
 };
 
 /** The errors of each model in the tests with past periods. The user selects another model without the form. */
-export function Leaderboard({ table, choice, grouped, busy, onUse }: { table: StatTable; choice: string | null; grouped: boolean; busy: boolean; onUse: (model: string | null) => void }) {
+export function Leaderboard({ table, choice, grouped, busy, onUse }: { table: StatTable; choice: string | null; grouped: boolean; busy: boolean; onUse?: (model: string | null) => void }) {
   const at = (row: string[], name: string) => row[table.columns.indexOf(name)] ?? "";
   const measures = table.columns.filter((c) => !["Model", "Choice", "Note"].includes(c));
   return (
@@ -57,7 +57,7 @@ export function Leaderboard({ table, choice, grouped, busy, onUse }: { table: St
                   <td className="px-2 py-1">
                     <span className="flex items-center gap-2">
                       {role !== "left out" && <span>{role.replace(/^./, (c) => c.toUpperCase())}</span>}
-                      {role !== "left out" && !used && (
+                      {onUse && role !== "left out" && !used && (
                         <Button variant="secondary" size="sm" aria-label={`Use ${label}`} disabled={busy} onClick={() => onUse(model)}>
                           Use
                         </Button>
@@ -72,7 +72,7 @@ export function Leaderboard({ table, choice, grouped, busy, onUse }: { table: St
           </tbody>
         </table>
       </div>
-      {grouped && choice && (
+      {onUse && grouped && choice && (
         <Button variant="secondary" size="sm" className="self-start" disabled={busy} onClick={() => onUse(null)}>
           Use the best model of each series
         </Button>

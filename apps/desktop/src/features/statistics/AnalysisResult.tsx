@@ -59,7 +59,7 @@ export function AnalysisResult({
   analysis,
   corrected,
   tests,
-  busy,
+  busy = false,
   onAgain,
   onUse,
   onSave,
@@ -72,12 +72,12 @@ export function AnalysisResult({
   /** The number of tests of the correction. */
   tests: number;
   /** A test runs now, so a new one must wait. */
-  busy: boolean;
+  busy?: boolean;
   onAgain: () => void;
   /** Makes the forecast again with another model. `null` is the recommended one. */
-  onUse: (model: ForecastModel | null) => void;
+  onUse?: (model: ForecastModel | null) => void;
   /** Saves the forecast as a table of the project. */
-  onSave: () => void;
+  onSave?: () => void;
   onDelete: () => void;
   onFinding: () => void;
 }) {
@@ -99,7 +99,7 @@ export function AnalysisResult({
         <Button variant="ghost" size="sm" aria-label={`Run ${analysis.title} again`} title="Run again on the current data" onClick={onAgain}>
           <RotateCw size={14} aria-hidden />
         </Button>
-        {test.test === "forecast" && result.table && (
+        {onSave && test.test === "forecast" && result.table && (
           <Button variant="secondary" size="sm" onClick={onSave}>
             Save as table
           </Button>
@@ -158,7 +158,7 @@ export function AnalysisResult({
         </div>
       )}
       {result.table && !ONLY_CHART.includes(test.test) && <ResultTable table={result.table} />}
-      {test.test === "forecast" && models && <Leaderboard table={models} choice={test.choice} grouped={test.group !== null} busy={busy} onUse={(model) => onUse(model as ForecastModel | null)} />}
+      {test.test === "forecast" && models && <Leaderboard table={models} choice={test.choice} grouped={test.group !== null} busy={busy} onUse={onUse && ((model) => onUse(model as ForecastModel | null))} />}
       {study?.details && !models && (
         <section aria-label={DETAILS[test.test]} className="flex flex-col gap-1">
           <h4 className="font-medium">{DETAILS[test.test]}</h4>

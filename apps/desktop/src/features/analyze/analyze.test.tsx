@@ -80,7 +80,7 @@ describe("the Analyze view", () => {
 
   it("compares the models of a forecast, uses another one and saves the table", async () => {
     const calls = mockBackend(undefined, [dataset]);
-    const ran = () => calls.filter((c) => c.cmd === "statistics_run").map((c) => c.args.test);
+    const ran = () => calls.filter((c) => c.cmd === "statistics_run").map((c) => (c.args as unknown as { test: unknown }).test);
     await openTool("Statistics");
     const form = within(await screen.findByRole("form", { name: "Ask a question" }));
     fireEvent.change(form.getByLabelText("Question"), { target: { value: "forecast" } });
@@ -121,7 +121,7 @@ describe("the Analyze view", () => {
     fireEvent.change(form.getByLabelText("Rows below the line (%)"), { target: { value: "90" } });
     if (!(form.getByLabelText("producto") as HTMLInputElement).checked) fireEvent.click(form.getByLabelText("producto"));
     fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
-    await waitFor(() => expect(calls.find((c) => c.cmd === "statistics_run")?.args.test).toEqual({ test: "quantiles", target: "precio", features: ["producto"], quantile: 0.9 }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "statistics_run")?.args).toMatchObject({ test: { test: "quantiles", target: "precio", features: ["producto"], quantile: 0.9 } }));
     fireEvent.change(form.getByLabelText("Find a question"), { target: { value: "zzz" } });
     expect(form.getByText(/No question has these words/)).toBeInTheDocument();
   });
