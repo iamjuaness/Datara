@@ -11,7 +11,7 @@ import { FINDINGS } from "../report/edit";
 import { withFindings } from "../guide/findings";
 import { EMPTY_LAB, labSchema, withResearch } from "./doc";
 import { afterApply } from "./drafts";
-import { byAssistant, versionEntry } from "./jobEntries";
+import { byAssistant, jobEntry, versionEntry } from "./jobEntries";
 import { addEntries, changeNote, MAX_ENTRIES, removeNote, type Entry } from "./journal";
 import { evidenceOf, nextActions, phases, type Progress, type TableState } from "./progress";
 
@@ -52,6 +52,13 @@ describe("the journal", () => {
     expect(of("v3")).toMatchObject({ kind: "changed", title: "Changed the steps of sales" });
     expect(of("v3").detail?.split("\n")).toEqual([expect.stringMatching(/^Before: .*b/), expect.stringMatching(/^Now: .*c/)]);
     expect(of("v4")).toEqual({ kind: "restored", title: "Restored version 2 of sales" });
+  });
+
+  it("writes the conclusion of a test without the marks of the column names", async () => {
+    const client = { fetchQuery: async () => [{ id: "a1", title: "T", result: { conclusion: "`x` changes `y`." } }] };
+    const done = { operation: "statistics.test", label: "Test", result_ref: "a1", project_id: "p" };
+    const written = await jobEntry(client as never, done as Job, [{ id: "d" } as Dataset]);
+    expect(written.detail).toBe("x changes y.");
   });
 
   it("knows the jobs that an assistant started", () => {
