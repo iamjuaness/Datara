@@ -21,9 +21,48 @@ To change a visual, select it. Then drag fields to the wells of the **Visualizat
 For sales, finance, marketing, operations or people, a template gives more. Read [Start from a template](#start-from-a-template).
 To share the report, select **Home > Export**. Read [Give the report to another person](#give-the-report-to-another-person).
 
+No data now? On the start page, select **Open the sample project**. It has the orders of a shop with the usual problems, and it works without internet.
+
+## Work in the lab
+
+A project opens in the **Lab** view. It shows the complete analysis in one place.
+
+| Part | What it shows |
+| --- | --- |
+| The question | What you want to know. Select it to change it. |
+| The phases | The state of **Sources**, **Prepare**, **Explore**, **Model** and **Conclude**. Select a phase to go there. |
+| **Next actions** | A maximum of three actions, each one with its reason and a button that opens the correct place |
+| **Journal** | What happened in the project |
+| **Problems** | The quality rules that fail and the active alerts |
+| **Conclusions** | The conclusions and the findings of the report, with a link to the chart, the test or the model |
+
+### Read and write the journal
+
+Datara writes each import, change, test, model and refresh in the journal. Each entry has its date, its author and its reason, if Datara knows the reason.
+The author is you, Datara, the AI or the assistant.
+
+1. To write a decision or something to remember, select **Add a note**.
+2. To see only one type of entry or one author, use the list next to the button.
+
+You can change and delete your notes. The other entries are facts, so they stay.
+The journal keeps 2,000 entries. The oldest refreshes go first, then the oldest entries.
+To give the journal to the reader of the report, select **Add the journal** in the export window.
+
+### Continue later
+
+Datara saves the steps that you did not apply. The title bar shows **Steps not applied** until you apply or discard them.
+In the **Data** view, **Undo** and **Redo** work for the steps. After **Apply changes**, **Undo** gives the earlier steps, and you can apply them again.
+Datara keeps the list of the undo only while the project is open.
+
+### Use the keyboard
+
+Press **Ctrl+K** to search a view, a table, a page of the report, a notebook or an action. Use the arrows and **Enter** to open it.
+Press **Ctrl+1** to **Ctrl+9** to open a view. Press **?** to see all the shortcuts.
+The shortcuts do not work while you type.
+
 ## Follow the guide
 
-A project opens in the **Guide** view. It has the steps of a data analyst, and it shows which steps are complete.
+The **Guide** view has the steps of a data analyst, and it shows which steps are complete.
 
 | Step | What you do | What Datara does |
 | --- | --- | --- |
@@ -120,7 +159,8 @@ A code such as `05001` keeps its zeros.
 
 ## Move a project to another computer
 
-A project file has the extension `.dtr`. It has the tables with all their versions, the steps, the model, the report, the notebook, the rules and the dictionary.
+A project file has the extension `.dtr`. It has the tables with all their versions, the steps, the relationships, the report, the notebook, the rules and the dictionary.
+It also has the lab: the question, the journal and the steps that you did not apply.
 
 1. Open the project and select the **Save the project as a file** button at the top left. On the start page, use the menu of the project.
 2. Copy the `.dtr` file to the other computer.
@@ -136,7 +176,7 @@ These parts are not in the file:
 - **The trained models.** Their results are there. To use a model again, train it again, because a saved model can run code.
 - **The schedule and the record of the refreshes.**
 
-**Caution:** the file has all the versions of the tables, also the values before **Hide personal data**. To share only the results, export the report.
+**Caution:** the file has all the versions of the tables, also the values before **Hide personal data**. It has your notes too. To share only the results, export the report.
 
 ### Keep a copy of your work
 
@@ -252,6 +292,8 @@ The last pages have the method and the sources. Datara writes them from the real
 - the dictionary
 - the limits that Datara finds: blanks, removed rows, rules that fail and personal data
 
+To add the journal of the project, select **Add the journal**. **Caution:** the journal has your notes. Read them before you give the report.
+
 To export only the pages, remove the two check marks.
 
 ## Refresh the tables without your help
@@ -296,10 +338,10 @@ The check finds wrong numbers. It does not find a wrong interpretation, so read 
 
 | Datara | Power BI | Tableau |
 | --- | --- | --- |
-| **Guide** view | No equal | No equal |
+| **Lab** view, **Guide** view | No equal | No equal |
 | **Report** view | Report view | Dashboard and worksheet |
 | **Data** view, **Applied steps** | Power Query | Data Source page and Tableau Prep |
-| **Model** view | Model view | Relationships |
+| **Relationships** view | Model view | Relationships |
 | **Flow** view | Lineage view, Scheduled refresh | Tableau Prep flow, Extract refresh |
 | **Data > Dictionary** | Description of a column in the model | Description of a field in the catalog |
 | **Export > PowerPoint presentation** | Export to PowerPoint | Download > PowerPoint |
@@ -327,7 +369,7 @@ The check finds wrong numbers. It does not find a wrong interpretation, so read 
 | Total for each group | Drag a number and a text column to a visual | `SUM([Sales])` | `SELECT Region, SUM(Sales) FROM orders GROUP BY Region` |
 | Profit ratio | **Quick measure**, then change the formula | `DIVIDE(SUM([Profit]), SUM([Sales]))` | `SELECT SUM(Profit) / SUM(Sales) FROM orders` |
 | Group of ages | **Data > New column** | `=IF([Age] >= 18; "Adult"; "Child")` | `SELECT *, CASE WHEN Age >= 18 THEN 'Adult' ELSE 'Child' END FROM people` |
-| Two tables | **Merge tables**, or a relationship in **Model** | `RELATED(Customers[Region])` | `JOIN customers USING (customer_id)` |
+| Two tables | **Merge tables**, or a relationship in **Relationships** | `RELATED(Customers[Region])` | `JOIN customers USING (customer_id)` |
 | Fill blanks | **Fill blanks** in the menu of the column | `COALESCE([Age], 0)` | `COALESCE(Age, 0)` |
 
 ## Write formulas
@@ -661,7 +703,7 @@ You see each change in the window. MCP is the protocol that connects an assistan
 
 ### Connect the assistant
 
-1. On the start page, find **Assistant** and select **Let an assistant use Datara**.
+1. On the start page, select **Settings**. Under **Assistant**, select **Let an assistant use Datara**.
 2. For Claude Code, copy the command and run it in a terminal.
 3. For Claude Desktop, copy the text to its file of MCP servers. Then start Claude Desktop again.
 4. Keep Datara open while the assistant works.
