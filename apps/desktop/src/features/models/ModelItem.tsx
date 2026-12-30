@@ -1,22 +1,18 @@
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from "lucide-react";
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Button, cn, Select, TextField } from "../../components/ui";
 import { useTheme } from "../../lib/theme";
 import { EChart } from "../report/EChart";
 import { formatMetric, plain } from "../report/format";
 import { COLORS } from "../report/palette";
-import { usePredictOne, type Model, type ModelReport, type ModelSpec } from "./api";
+import { usePredictOne, type Candidate, type Model, type ModelReport, type ModelSpec } from "./api";
 import { predictionOption } from "./chart";
 import { Checks } from "./Checks";
 import { countsAt, settingsText, usualPoint } from "./decide";
 import { Decision } from "./Decision";
-import { ALGORITHMS, hasTarget, lowerIsBetter } from "./goals";
-
-/** The name of a model in the comparison. The segments have their number as the name. */
-const candidateName = (name: string) => {
-  const [algorithm, tuned] = name.split(":");
-  return name === "baseline" ? "Simple rule" : `${ALGORITHMS[algorithm as ModelSpec["algorithm"]] ?? name}${tuned ? ", with a search" : ""}`;
-};
+import { ALGORITHMS, candidateName, hasTarget, lowerIsBetter } from "./goals";
+import { ModelCharts } from "./ModelCharts";
+import { Part } from "./Part";
 
 const LEVELS = {
   good: { predicts: "Good model", groups: "Clear segments", icon: CircleCheck, color: "text-success" },
@@ -38,6 +34,8 @@ export function ModelItem({
   open,
   onPredict,
   onCheck,
+  onUse,
+  disabled = false,
   onDelete,
   onFinding,
 }: {
@@ -46,6 +44,10 @@ export function ModelItem({
   /** `threshold` is the limit of the user, or `null` for the usual decision of the model. */
   onPredict: (threshold: number | null, outOfFold: boolean) => void;
   onCheck: () => void;
+  /** Trains a candidate of the comparison alone. */
+  onUse: (candidate: Candidate) => void;
+  /** `true` while a job runs. */
+  disabled?: boolean;
   onDelete: () => void;
   onFinding: () => void;
 }) {
@@ -120,31 +122,32 @@ export function ModelItem({
           ))}
         </ul>
       )}
+      {(report?.findings?.length ?? 0) > 0 && (
+        <section aria-label={`Conclusions about ${model.name}`}>
+          <h4 className="font-medium">What you can say, and what not</h4>
+          <ul className="mt-1 flex list-disc flex-col gap-1 pl-5">
+            {report!.findings!.map((finding) => (
+              <li key={finding}>{plain(finding)}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       <Checks checks={report?.checks ?? []} name={model.name} />
       <details open={open}>
         <summary className="cursor-pointer font-medium">Details of the model</summary>
         <div className="mt-3 grid gap-5 lg:grid-cols-2">
           {result.table && <ResultTable model={model} wide={!hasTarget(spec.task)} />}
-          {report && report.candidates.length > 0 && <Comparison report={report} name={model.name} />}
+          {report && report.candidates.length > 0 && <Comparison report={report} name={model.name} disabled={disabled} onUse={hasTarget(spec.task) ? onUse : undefined} />}
           {report?.confusion && <Confusion {...report.confusion} name={model.name} />}
           {curve && report.positive && <Decision curve={curve} positive={report.positive} name={model.name} point={point ?? usualPoint(curve)} onPoint={setPoint} />}
           {report && report.points.length > 0 && <Points report={report} spec={spec} name={model.name} />}
+          {report?.charts && <ModelCharts charts={report.charts} name={model.name} />}
         </div>
         {!report && <p className="mt-2 text-xs text-text-muted">{plain(result.conclusion)}</p>}
         {settingsText(model) && <p className="mt-3 text-xs text-text-muted">Settings to repeat the training: {settingsText(model)}.</p>}
       </details>
       {report && report.inputs.length > 0 && <TryIt model={model} inputs={report.inputs} />}
     </li>
-  );
-}
-
-function Part({ title, text, wide, children }: { title: string; text?: string; wide?: boolean; children: ReactNode }) {
-  return (
-    <section className={cn("flex min-w-0 flex-col gap-1.5", wide && "lg:col-span-2")}>
-      <h4 className="font-medium">{title}</h4>
-      {text && <p className="text-xs text-text-muted">{text}</p>}
-      {children}
-    </section>
   );
 }
 
@@ -211,7 +214,9 @@ function ResultTable({ model: { name, spec, result }, wide }: { model: Model; wi
   );
 }
 
-function Comparison({ report, name }: { report: ModelReport; name: string }) {
+function Comparison({ report, name, disabled, onUse }: { report: ModelReport; name: string; disabled: boolean; onUse?: (candidate: Candidate) => void }) {
+  // A comparison before stage 31 does not have the settings of its candidates.
+  const usable = onUse !== undefined && report.candidates.some((c) => !c.chosen && Object.keys(c.settings ?? {}).length > 0);
   const most = Math.max(...report.candidates.map((c) => c.score));
   const timed = report.candidates.some((c) => c.seconds !== null);
   const own = report.candidates.some((c) => c.train != null);
@@ -222,7 +227,7 @@ function Comparison({ report, name }: { report: ModelReport; name: string }) {
       text={
         timed
           ? `Datara trained and scored each model some times, each time with different rows. It uses the simplest model with a score near the best one.${lower ? " A lower score is better." : ""}${own ? " A model with a much better score on its own rows learned them by heart." : ""}`
-          : "Datara tried different numbers of segments. It uses the one with the best separation."
+          : "Datara tried different divisions of the rows. The separation goes from -1 to 1, and a higher value is better."
       }
     >
       <table aria-label={`Comparison of ${name}`} className="text-sm">
@@ -232,6 +237,11 @@ function Comparison({ report, name }: { report: ModelReport; name: string }) {
             <th className={HEAD}>{report.score_name}</th>
             {own && <th className={HEAD}>On its own rows</th>}
             {timed && <th className={HEAD}>Seconds</th>}
+            {usable && (
+              <th className={HEAD}>
+                <span className="sr-only">Use</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -246,6 +256,22 @@ function Comparison({ report, name }: { report: ModelReport; name: string }) {
               </td>
               {own && <td className="px-2 py-1 font-mono">{c.train == null ? "—" : formatMetric(c.train)}</td>}
               {timed && <td className="px-2 py-1 font-mono">{c.seconds}</td>}
+              {usable && (
+                <td className="px-2 py-1">
+                  {!c.chosen && Object.keys(c.settings ?? {}).length > 0 && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={disabled}
+                      aria-label={`Use this model: ${candidateName(c.algorithm)}`}
+                      title="Trains this model with the same data, columns, test rows and settings, and keeps the present one"
+                      onClick={() => onUse!(c)}
+                    >
+                      Use this model
+                    </Button>
+                  )}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

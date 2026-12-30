@@ -301,7 +301,33 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 | `normality` | `column` | Shapiro-Wilk test (5 000 values or fewer) or D'Agostino K² test. 8 or more values. |
 | `regression` | `target`, `features` | Linear regression with an intercept, 1 to 10 features. A feature is a number or a category. Rows with a null are not used. |
 | `discover` | `measure`, `dimensions`, `date` (or `null`) | Ranks up to 15 patterns of `measure`: a leader, a concentration and a mean gap for each of 1 to 10 dimensions, and a monthly trend and the last month change for the date. The table has `Finding`, `Detail` and `Strength` (0 to 1). |
-| `forecast` | `date`, `value`, `horizon` | Holt-Winters forecast of the sum of `value` by period of `date`, 1 to 365 periods. The table has the history and the forecast with a 95% interval. |
+| `forecast` | `date`, `value`, `horizon` and the settings below | Compares models with past periods and forecasts 1 to 365 periods. |
+| `decomposition` | `date`, `value`, `period`, `aggregation`, `season` (or `null`) | STL: the trend, the season and the rest of a series. `details` has the effect of each place in the season. |
+| `stationarity` | `date`, `value`, `period`, `aggregation` | ADF and KPSS tests. The table has the autocorrelation of each earlier period. |
+| `two_factors` | `column`, `first`, `second`, `method`: `auto`, `classic` or `robust` | Two-factor ANOVA with interaction, sums of type 2. `robust` uses HC3. `auto` selects it if the variances are different. |
+| `ancova` | `column`, `group`, `covariates`, `method`: `auto`, `classic` or `robust` | Compares the groups with equal covariates. The table has the adjusted means. It also tests equal slopes. |
+| `repeated` | `columns` (3 to 20), `method`: `auto`, `means` or `ranks` | ANOVA of repeated measures with the correction of Greenhouse and Geisser, or the Friedman test. |
+| `equal_variance` | `column`, `group` | Brown-Forsythe test, and the normality of each group. |
+| `counts` | `target`, `features`, `method`: `auto`, `poisson` or `negative_binomial` | Regression of a count. `auto` uses the negative binomial if the variance is too large. |
+| `quantiles` | `target`, `features`, `quantile` (0.05 to 0.95) | Quantile regression. `details` has the coefficients at five quantiles. |
+| `mixed` | `target`, `features`, `group` | Linear mixed model with a random intercept for each group. |
+| `difference` | `value`, `treated`, `after`, `unit` (or `null`), `date` (or `null`) | Difference in differences. With `unit`, the errors are clustered. With `date`, it tests the trends before the action. |
+| `treatment` | `treated`, `outcome`, `features`, `method`: `auto`, `weights` or `doubly_robust` | Mean effect with propensity weights (IPW), or with weights and a regression (AIPW, the usual one). The table has the balance. |
+| `rfm` | `customer`, `date`, `amount` | Segments of the customers. One row is one order. |
+| `cohorts` | `customer`, `date`, `period`: `month`, `week` or `quarter` | The part of the customers of each start period that comes back. |
+| `rules` | `order`, `item`, `support` (0.0005 to 0.5) | Association rules of 2 and 3 items. Each row is one item of an order. |
+
+The settings of a `forecast` are optional. A forecast before stage 32 has none, and it still runs:
+
+- `models`: a list of `naive`, `seasonal_naive`, `drift`, `simple`, `croston`, `theta`, `fourier`, `holt`, `holt_winters`, `holt_winters_mul`, `ets`, `arima`, `boosting` and `blend`. An empty list is a fast set.
+- `choice`: the model that makes the forecast. `null` is the recommended one.
+- `period`: `auto`, `hour`, `day`, `week`, `month`, `quarter` or `year`. The other questions about a series use the same values.
+- `aggregation`: `sum`, `mean`, `last` or `count`, the value of a period.
+- `season`: the periods of one season, from 1 (no season) to 400. `null` is the usual season of the period.
+- `level`: 80, 90 or 95. `gaps`: `auto`, `zero` or `interpolate`. `last_period`: `auto`, `keep` or `drop`.
+- `group`: a column. Each value gets its own series, with a maximum of 20.
+
+The table of a forecast has `Date`, `Kind` (`history`, `backtest` or `forecast`), `Value`, `Lower N%`, `Upper N%`, `Series` and `Model`. `details` has the errors of each model. `Choice` is `recommended`, `selected` or `left out`, and `Note` has the reason. A forecast before stage 32 has only the first five columns, and no `details`.
 
 `Analysis` is `{ "id", "dataset_id", "version_id", "title", "test", "steps", "result", "created_at" }`.
 `result` is `{ "metrics": [{ "name", "value": number | null }], "table": { "columns", "rows": string[][] } | null, "conclusion", "study"?: Study }`. The conclusion uses the level 0.05.
@@ -313,20 +339,28 @@ Argument names are camelCase. Tauri converts them to the snake_case parameters o
 - `details` is a second table, for example the comparison of each pair of groups.
 - An analysis before stage 18 has no `study`. Its `t_test` or `anova` comes back as `compare`.
 
-`ModelSpec` is `{ "task": "regression" | "classification" | "survival" | "segments" | "anomalies", "algorithm", "target", "event"?: string, "features": string[], "date"?: string, "group"?: string, "metric"?: string, "tune"?: boolean }`, with 1 to 1000 features (spec 11.15 and 11.22, and stage 24). `segments` and `anomalies` have an empty `target`. With `auto`, the worker compares all algorithms. With `date`, the newest 20% of the rows are the test rows. With `tune`, the worker also searches better settings for the three best algorithms.
+`ModelSpec` is `{ "task": "regression" | "classification" | "survival" | "segments" | "anomalies", "algorithm", "target", "event"?: string, "features": string[], "date"?: string, "group"?: string, "metric"?: string, "tune"?: boolean, "algorithms"?: string[], "settings"?: { [algorithm]: { [name]: string } }, "folds"?: number, "test_share"?: number, "preparation"?: Preparation, "clusters"?: number, "unusual_percent"?: string }`, with 1 to 1000 features (spec 11.15 and 11.22, and stages 24 and 31). `segments` and `anomalies` have an empty `target`. With `auto`, the worker compares the usual algorithms. With `date`, the newest rows are the test rows. With `tune`, the worker also searches better settings for the three best algorithms.
 
-- `algorithm` is `auto`, `linear`, `naive_bayes`, `neighbors`, `random_forest`, `extra_trees`, `gradient_boosting`, `svm`, `lightgbm`, `xgboost`, `catboost` or `blend`. The packages of `lightgbm`, `xgboost` and `catboost` come from the packages of the notebook. Without them, `auto` leaves out these algorithms.
+- `algorithm` is `auto` or a name of `runtimes/python/worker/algorithms.json`. This file has the tasks, the row limits and the settings of each algorithm. The frontend and the worker read the same file.
+- The packages of `lightgbm`, `xgboost` and `catboost` come from the packages of the notebook. Without them, `auto` leaves out these algorithms.
+- `algorithms` has the algorithms to compare. It goes only with `auto`, `blend` or `stack`. With `blend` or `stack`, the worker uses that join of the algorithms.
+- `settings` has the settings by hand as texts. A name or a value that is not in the table gives `VALIDATION_FAILED`. With `tune`, the search starts from them.
+- `folds` is from 3 to 10. Without it, the worker uses 5, or 3 with more than 5000 rows or with a date. `test_share` is from 10 to 40, and 20 is the usual percent.
+- `Preparation` is `{ "blanks"?: "median" | "mean" | "neighbors" | "iterative" | "keep", "blank_marks"?: boolean, "scale"?: "standard" | "robust" | "none", "categories"?: "one_hot" | "ordinal", "levels"?: number }`. Without a value, each algorithm uses its recommendation. The preparation learns only from the training rows.
+- `clusters` is the number of segments, from 2 to 20. `unusual_percent` is a decimal text from 0.1 to 50. Without it, the worker uses 1.
 - `survival` predicts the risk of an event. `target` is the time, and `event` is the column that tells if the event happened. The score is the C-index.
 - `group` keeps the rows with the same value together, in the training or in the test. It does not go with `date`.
 - `metric` is `r2`, `mae`, `rmse` or `rmsle` for a number, and `accuracy`, `balanced_accuracy`, `f1_macro`, `roc_auc` or `log_loss` for a class. Without it, Datara selects the score.
 
 `Model` is `{ "id", "project_id", "dataset_id", "version_id", "name", "spec", "steps", "result", "created_at" }`. `result` is a `StatResult` with the scores on 20% of the rows, the permutation importance of each feature and a `report`. A model of an older version of Datara has no `report`.
 
-`ModelReport` is `{ "algorithm": string | null, "level": "good" | "fair" | "weak" | null, "score_name", "candidates": Candidate[], "notes": string[], "confusion": { "labels", "counts" } | null, "positive": string | null, "points": [number, number][], "inputs": ModelInput[], "score": number | null, "test_rows": string | null, "curve": Curve | null, "settings": [string, string][], "checks": ModelCheck[] }`:
+`ModelReport` is `{ "algorithm": string | null, "level": "good" | "fair" | "weak" | null, "score_name", "candidates": Candidate[], "notes": string[], "confusion": { "labels", "counts" } | null, "positive": string | null, "points": [number, number][], "inputs": ModelInput[], "score": number | null, "test_rows": string | null, "curve": Curve | null, "settings": [string, string][], "charts": ModelChart[], "findings": string[], "checks": ModelCheck[] }`:
 
-- `candidates` has `{ "algorithm", "score", "spread": number | null, "train": number | null, "seconds": number | null, "chosen" }` for the simple rule (`baseline`) and for each algorithm of the comparison. `train` is the score on the rows of the training. The name of a candidate with better settings ends with `:tuned`.
+- `candidates` has `{ "algorithm", "score", "spread": number | null, "train": number | null, "seconds": number | null, "chosen", "settings"?: { [algorithm]: { [name]: string } } }` for the simple rule (`baseline`) and for each algorithm of the comparison. `train` is the score on the rows of the training. The name of a candidate with better settings ends with `:tuned`. `settings` has its algorithms, so a new `ModelSpec` can train it alone.
 - `confusion` counts the test rows. A row is a real class and a column is a predicted class.
-- `points` has the real value and the prediction of some test rows.
+- `points` has the real value and the prediction of some test rows. After stage 31 it is empty, and `charts` has them.
+- `charts` has `{ "kind": "predicted" | "residuals" | "calibration" | "learning" | "effect", "title", "x", "y", "labels": string[], "series": [{ "name", "points": [number, number][] }], "conclusion" }`. `x` and `y` are the names of the axes. With `labels`, the x of a point is the position of its text. A series has a maximum of 300 points.
+- `findings` has the conclusions of the training, and what the analyst must not conclude.
 - `inputs` has `{ "name", "kind": "number" | "category" | "date", "value", "options" }` for the form of `model_predict_one`.
 - `score` is the value of `score_name` on the test rows. It is comparable only with a model that has the same `target`, `score_name` and `test_rows`.
 - `curve` is `{ "positives", "negatives", "points": [limit, correct alarms, false alarms][] }` for a target with two classes. It has a maximum of 100 points, and the highest limit is first.

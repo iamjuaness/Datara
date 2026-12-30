@@ -8,6 +8,8 @@ const MAX_CATEGORIES = 50;
 
 /** The columns that fit each part of an analysis, the best first. The user can select other columns. */
 export type Roles = {
+  /** `null` without the facts of the table. */
+  rows: number | null;
   all: string[];
   numbers: string[];
   groups: string[];
@@ -24,7 +26,7 @@ export type Roles = {
 
 export function rolesOf(table: Table, facts: TableFacts | null): Roles {
   const all = table.columns.map((c) => c.name);
-  if (!facts) return { all, numbers: [], groups: [], pairs: [], dates: [], period: "day", features: [], target: null };
+  if (!facts) return { rows: null, all, numbers: [], groups: [], pairs: [], dates: [], period: "day", features: [], target: null };
   const own = { ...facts, columns: facts.columns.filter((c) => c.dataset === table.id) };
   const values = valuesOf(table, facts);
   const isNumber = (name: string) => own.columns.some((c) => c.name === name && isNumberType(c.type));
@@ -33,6 +35,7 @@ export function rolesOf(table: Table, facts: TableFacts | null): Roles {
   const best = values[0];
   const dates = datesOf(table, facts);
   return {
+    rows: facts.rows,
     all,
     // A column with 0 and 1 is a number too.
     numbers: [...names(false), ...names(true).filter(isNumber)],

@@ -1,6 +1,6 @@
 # Datara Python Worker
 
-The worker runs the statistics tests and the models of Datara (spec 7, 11.14, 11.15 and 11.22).
+The worker runs the statistics tests and the models of Datara (spec 7, 11.14, 11.15 and 11.22, and stage 31).
 It also reads PostgreSQL, MySQL, SQL Server and Oracle (`docs/specifications/professional-evolution.md`, stage 14).
 
 ## Protocol
@@ -23,6 +23,19 @@ Each answer has `metrics`, `table`, `conclusion` and `study`. The function `answ
 
 - A question selects its method from the data and gives the reason. A parameter can change the method.
 - `tests/test_research.py` compares the numbers with SciPy and statsmodels.
+- `methods.py` has the methods of stage 32: factors, counts, causes and customers. `tests/test_methods.py` has its tests.
+- `forecasts.py` has the forecast and the other questions about a series. `tests/test_forecasts.py` has its tests.
+
+### Forecast
+
+`MODELS` has the models, from the simplest one. Each model is a function. It gets the past, and gives the next values and their standard errors.
+
+1. `read_series` joins the rows of each period, and gives one series for each group.
+2. `compare_models` predicts from a maximum of 5 cut-offs. Each cut-off predicts other periods. No step of a test reads a period after its cut-off: not the gap line, not the choice of the blend, not the interval width.
+3. `Round.recommended` is the simplest model with an error of a maximum of 5% more than the best one.
+4. `width_of` makes the interval wider if the real errors were larger than the errors that the model expects.
+
+The time limit is 120 seconds for all the series. To add a model, add a function to `MODELS`, a value to `ForecastModel` in Rust, and a text to `FORECAST_MODELS` in the frontend.
 - `common.py` has the text and number functions of all the files.
 
 ## Models
@@ -30,10 +43,22 @@ Each answer has `metrics`, `table`, `conclusion` and `study`. The function `answ
 `models.py` has the operations `models.train`, `models.predict`, `models.predict_one` and `models.check`.
 A model is a `.joblib` file with the pipeline and with the data that a check and an explanation need.
 
+| File | Contents |
+| --- | --- |
+| `algorithms.json` | The algorithms with their tasks, row limits and settings. The app reads the same file. |
+| `catalog.py` | Reads the settings and the preparation of a request and checks them |
+| `estimators.py` | The classes that a model file names. Do not rename them. |
+| `groups.py` | The segments and the unusual rows |
+| `insights.py` | The charts and the conclusions of a model |
+
+- To add an algorithm, write it in `algorithms.json`, in `simple_model` and in `search_space`. Then add it to `Algorithm` in `crates/domain/src/model.rs`.
+- Add each new file to `resources` in `apps/desktop/src-tauri/tauri.conf.json`. A test checks the list.
+- A slow algorithm has `max_rows` in `algorithms.json`. With more rows, it learns from a sample.
+- The learning curve trains the model three more times, with a maximum of 10,000 rows. A training of more than 60 seconds has no learning curve.
 - The search of settings stops after 30 tries or 60 seconds for each algorithm.
 - An explanation has the Shapley values, from 80 runs that start at 40 training rows. The parts add up to the prediction.
 - A check uses the population stability index without its usual noise. A change must be larger than the chance (99.9%). The limits are 0.1 and 0.25.
-- `tests/test_models.py` compares the numbers with scikit-learn.
+- `tests/test_models.py` and `tests/test_lab.py` compare the numbers with scikit-learn.
 
 ## Databases
 
