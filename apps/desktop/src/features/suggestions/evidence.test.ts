@@ -25,6 +25,11 @@ describe("the evidence of a suggestion", () => {
     expect(evidence({ op: "fill_null", column: "age", strategy: "mean" }, profile)).toBe("age has 2 blank values in 10 rows (20%). Mean 30, median 28, standard deviation 12.");
   });
 
+  it("uses the singular for one value", () => {
+    const one = { ...profile, columns: [column({ distinct_count: 1 })] };
+    expect(evidence({ op: "drop", columns: ["age"] }, one)).toContain("It has 1 different value.");
+  });
+
   it("gives the part of a column that the groups explain", () => {
     // Values 1, 3 in one group and 5, 7 in the other: the mean is 4, the total sum of squares is 20 and
     // the part between the groups is 2·(2-4)² + 2·(6-4)² = 16.
