@@ -211,6 +211,29 @@ export const analysis = {
   created_at: "2026-12-19T10:00:00Z",
 };
 
+/** A forecast that compared three models. The mock gives it for each forecast, with the test of the user. */
+const forecastResult = {
+  metrics: [{ name: "MASE", value: 0.8 }],
+  table: {
+    columns: ["Date", "Kind", "Value", "Lower 95%", "Upper 95%", "Series", "Model"],
+    rows: [["2026-01-01", "history", "10", "", "", "", ""], ["2026-02-01", "history", "12", "", "", "", ""], ["2026-02-01", "backtest", "11", "", "", "", "theta"], ["2026-03-01", "forecast", "13", "9", "17", "", "theta"]],
+  },
+  conclusion: "The total of precio in the next 1 months is approximately 13.",
+  study: {
+    ...analysis.result.study,
+    method: "Forecast with Theta",
+    details: {
+      columns: ["Model", "MAE", "RMSE", "MAPE (%)", "sMAPE (%)", "MASE", "Inside the interval (%)", "Choice", "Note"],
+      rows: [
+        ["arima", "0.9", "1.1", "8", "8", "0.78", "93", "", ""],
+        ["theta", "1", "1.2", "9", "9", "0.8", "95", "recommended", ""],
+        ["naive", "2", "2.4", "18", "18", "1.6", "95", "", ""],
+        ["croston", "", "", "", "", "", "", "left out", "It is for series with many zeros."],
+      ],
+    },
+  },
+};
+
 const plugin = { id: "json-lines", name: "JSON Lines", version: "1.0.0", extensions: ["jsonl"], content_hash: "sha256:aa" };
 
 export const model = {
@@ -536,7 +559,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
       case "statistics_run":
         jobs = [{ ...job, operation: "statistics.test", label: "t-test", status: "running", progress: 0.3, message: "Running the test" }];
         setTimeout(() => {
-          analyses = [analysis];
+          const { test } = args as { test: { test: string } };
+          analyses = [test.test === "forecast" ? { ...analysis, title: "Forecast of precio", test, result: forecastResult } : analysis];
           const done = { ...jobs[0], status: "completed", progress: 1, result_ref: analysis.id };
           jobs = [done];
           void emit("job:completed", done);

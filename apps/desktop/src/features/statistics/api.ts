@@ -5,6 +5,10 @@ import { stepSchema, type Step } from "../datasets/api";
 import { jobSchema, jobsKey } from "../jobs/api";
 
 const comparison = z.enum(["auto", "means", "ranks"]);
+const variances = z.enum(["auto", "classic", "robust"]);
+const period = z.enum(["auto", "hour", "day", "week", "month", "quarter", "year"]);
+const aggregation = z.enum(["sum", "mean", "last", "count"]);
+const forecastModel = z.enum(["naive", "seasonal_naive", "drift", "simple", "croston", "theta", "fourier", "holt", "holt_winters", "holt_winters_mul", "ets", "arima", "boosting", "blend"]);
 
 // Keep in sync with crates/domain/src/statistics.rs.
 export const testSchema = z.discriminatedUnion("test", [
@@ -19,7 +23,36 @@ export const testSchema = z.discriminatedUnion("test", [
   z.object({ test: z.literal("chi_square"), left: z.string(), right: z.string() }),
   z.object({ test: z.literal("normality"), column: z.string() }),
   z.object({ test: z.literal("regression"), target: z.string(), features: z.array(z.string()) }),
-  z.object({ test: z.literal("forecast"), date: z.string(), value: z.string(), horizon: z.number().int() }),
+  z.object({
+    test: z.literal("forecast"),
+    date: z.string(),
+    value: z.string(),
+    horizon: z.number().int(),
+    // The forecasts before stage 32 have none of these.
+    models: z.array(forecastModel).default([]),
+    choice: forecastModel.nullable().default(null),
+    period: period.default("auto"),
+    aggregation: aggregation.default("sum"),
+    season: z.number().int().nullable().default(null),
+    level: z.number().int().default(95),
+    gaps: z.enum(["auto", "zero", "interpolate"]).default("auto"),
+    last_period: z.enum(["auto", "keep", "drop"]).default("auto"),
+    group: z.string().nullable().default(null),
+  }),
+  z.object({ test: z.literal("decomposition"), date: z.string(), value: z.string(), period, aggregation, season: z.number().int().nullable() }),
+  z.object({ test: z.literal("stationarity"), date: z.string(), value: z.string(), period, aggregation }),
+  z.object({ test: z.literal("two_factors"), column: z.string(), first: z.string(), second: z.string(), method: variances }),
+  z.object({ test: z.literal("ancova"), column: z.string(), group: z.string(), covariates: z.array(z.string()), method: variances }),
+  z.object({ test: z.literal("repeated"), columns: z.array(z.string()), method: comparison }),
+  z.object({ test: z.literal("equal_variance"), column: z.string(), group: z.string() }),
+  z.object({ test: z.literal("counts"), target: z.string(), features: z.array(z.string()), method: z.enum(["auto", "poisson", "negative_binomial"]) }),
+  z.object({ test: z.literal("quantiles"), target: z.string(), features: z.array(z.string()), quantile: z.number() }),
+  z.object({ test: z.literal("mixed"), target: z.string(), features: z.array(z.string()), group: z.string() }),
+  z.object({ test: z.literal("difference"), value: z.string(), treated: z.string(), after: z.string(), unit: z.string().nullable(), date: z.string().nullable() }),
+  z.object({ test: z.literal("treatment"), treated: z.string(), outcome: z.string(), features: z.array(z.string()), method: z.enum(["auto", "weights", "doubly_robust"]) }),
+  z.object({ test: z.literal("rfm"), customer: z.string(), date: z.string(), amount: z.string() }),
+  z.object({ test: z.literal("cohorts"), customer: z.string(), date: z.string(), period }),
+  z.object({ test: z.literal("rules"), order: z.string(), item: z.string(), support: z.number() }),
   z.object({
     test: z.literal("discover"),
     measure: z.string(),

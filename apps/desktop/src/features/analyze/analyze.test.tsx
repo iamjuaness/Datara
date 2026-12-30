@@ -78,6 +78,54 @@ describe("the Analyze view", () => {
     );
   });
 
+  it("compares the models of a forecast, uses another one and saves the table", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    const ran = () => calls.filter((c) => c.cmd === "statistics_run").map((c) => c.args.test);
+    await openTool("Statistics");
+    const form = within(await screen.findByRole("form", { name: "Ask a question" }));
+    fireEvent.change(form.getByLabelText("Question"), { target: { value: "forecast" } });
+    fireEvent.change(form.getByLabelText("Date column"), { target: { value: "producto" } });
+    fireEvent.change(form.getByLabelText("Value column"), { target: { value: "precio" } });
+    fireEvent.change(form.getByLabelText("Periods to forecast"), { target: { value: "1" } });
+    fireEvent.change(form.getByLabelText("Period"), { target: { value: "month" } });
+    fireEvent.change(form.getByLabelText("Interval"), { target: { value: "90" } });
+    fireEvent.click(form.getByLabelText(/^Theta/));
+    fireEvent.click(form.getByLabelText(/^ARIMA/));
+    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
+    const board = within(await screen.findByRole("region", { name: "Comparison of the models" }));
+    const test = { test: "forecast", date: "producto", value: "precio", horizon: 1, period: "month", aggregation: "sum", models: ["theta", "arima"], choice: null, group: null, season: null, level: 90, gaps: "auto", last_period: "auto" };
+    expect(ran()).toEqual([test]);
+    expect(within(board.getByRole("row", { name: /^Theta/ })).getByText("Recommended")).toBeInTheDocument();
+    expect(board.getByText("Left out: It is for series with many zeros.")).toBeInTheDocument();
+    expect(board.queryByRole("button", { name: "Use Theta" })).not.toBeInTheDocument();
+    expect(board.queryByRole("button", { name: "Use Croston (SBA)" })).not.toBeInTheDocument();
+
+    // The same forecast with another model, without the form.
+    fireEvent.click(board.getByRole("button", { name: "Use ARIMA" }));
+    await waitFor(() => expect(ran()).toEqual([test, { ...test, choice: "arima" }]));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save as table" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "dataset_derive")?.args).toMatchObject({ datasetId: dataset.id, name: "Forecast of precio" }));
+  });
+
+  it("finds a new question by its words and runs it", async () => {
+    const calls = mockBackend(undefined, [dataset]);
+    await openTool("Statistics");
+    const form = within(await screen.findByRole("form", { name: "Ask a question" }));
+    fireEvent.change(form.getByLabelText("Find a question"), { target: { value: "expensive houses" } });
+    expect(form.getByLabelText("Question")).toHaveValue("quantiles");
+    expect(within(form.getByLabelText("Question")).getAllByRole("option")).toHaveLength(1);
+    fireEvent.change(form.getByLabelText("Rows below the line (%)"), { target: { value: "99" } });
+    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
+    expect(await form.findByRole("alert")).toHaveTextContent("enter a number from 5 to 95");
+    fireEvent.change(form.getByLabelText("Rows below the line (%)"), { target: { value: "90" } });
+    if (!(form.getByLabelText("producto") as HTMLInputElement).checked) fireEvent.click(form.getByLabelText("producto"));
+    fireEvent.click(form.getByRole("button", { name: "Get the answer" }));
+    await waitFor(() => expect(calls.find((c) => c.cmd === "statistics_run")?.args.test).toEqual({ test: "quantiles", target: "precio", features: ["producto"], quantile: 0.9 }));
+    fireEvent.change(form.getByLabelText("Find a question"), { target: { value: "zzz" } });
+    expect(form.getByText(/No question has these words/)).toBeInTheDocument();
+  });
+
   it("asks the AI Analyst, shows the result of its SQL and opens the query", async () => {
     const calls = mockBackend(undefined, [dataset]);
     await openTool("Ask AI");
