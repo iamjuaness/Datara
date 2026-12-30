@@ -173,7 +173,7 @@ class NearImputer(KNNImputer):
 class Nearest(BaseEstimator):
     """Gives a new row the segment of its nearest row, for the methods that only know their own rows.
 
-    With `noise`, a row that is farther than the rows of a segment are from each other has no segment: -1.
+    With `noise`, a row that is farther than 99% of the rows of a segment are from each other has no segment: -1.
     """
 
     def __init__(self, noise=False):
@@ -184,7 +184,8 @@ class Nearest(BaseEstimator):
         self.limit_ = np.inf
         if self.noise:
             inside = x[self.labels_ >= 0]
-            self.limit_ = float(NearestNeighbors().fit(inside).kneighbors(n_neighbors=1)[0].max())
+            # Not the maximum: HDBSCAN can keep one far row in a segment, and then no new row is far.
+            self.limit_ = float(np.quantile(NearestNeighbors().fit(inside).kneighbors(n_neighbors=1)[0], 0.99))
         return self
 
     def predict(self, x):

@@ -46,4 +46,5 @@ The tests of the worker are in `runtimes/python/worker/tests/test_lab.py`. The t
 - The linear discriminant gives no more weight to a rare class.
 - The learning curve uses a maximum of 10,000 rows for its steps. A training of more than 60 seconds has no learning curve.
 - Hierarchical and HDBSCAN learn from 5,000 rows. The other rows get the segment of the most similar row.
+- With HDBSCAN, about 1% of the usual new rows get no segment. The limit of distance does not use the farthest rows of a segment.
 - The effect of a column does not show columns that work together. If two columns change together, it can use rows that do not exist.

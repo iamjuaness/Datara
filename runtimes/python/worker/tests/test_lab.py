@@ -300,7 +300,9 @@ def test_the_rows_that_are_far_have_no_segment(tmp_path, random):
     spec = {"task": "segments", "features": ["x", "y"], "model_path": model, "algorithm": "hdbscan"}
     result = call("models.train", path, **spec, settings={"hdbscan": {"min_cluster_size": "20", "min_samples": "3"}})
     assert result["table"]["rows"][-1][0] == "No segment" and "are in no segment" in result["conclusion"]
-    call("models.predict", save(tmp_path, away), model_path=model, output_path=out)
+    # HDBSCAN keeps the row between the groups in a segment. A new row near it is still far from the segments.
+    new = away.assign(x=[145.0, 300.0], y=[145.0, 10.0])
+    call("models.predict", save(tmp_path, new, "new"), model_path=model, output_path=out)
     assert list(pd.read_parquet(out)["segment"]) == ["No segment"] * 2
     assert "Leave the number blank" in call("models.train", path, **spec, clusters=3)
 
