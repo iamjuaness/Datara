@@ -18,7 +18,7 @@ import { useWorkspace } from "../workspace/context";
 import { StatusBar } from "../workspace/StatusBar";
 import { rolesOf, type Roles } from "./roles";
 
-const TOOLS: { id: string; label: string; text: string; icon: LucideIcon }[] = [
+export const TOOLS: { id: string; label: string; text: string; icon: LucideIcon }[] = [
   { id: "profile", label: "Profile and quality", text: "Columns, blanks, duplicates, outliers", icon: ClipboardCheck },
   { id: "research", label: "Research", text: "Hypotheses that Datara tests for you", icon: Lightbulb },
   { id: "statistics", label: "Statistics", text: "Questions, experiments, forecast", icon: ChartScatter },
@@ -81,7 +81,7 @@ export function AnalyzeView() {
               onClick={() => setToolId(tool.id)}
               className={cn("flex items-center gap-3 rounded-md px-2 py-2 text-left", tool.id === toolId ? "bg-accent-soft" : "hover:bg-surface-raised")}
             >
-              <tool.icon size={18} aria-hidden className="shrink-0 text-accent" />
+              <tool.icon size={18} aria-hidden className="shrink-0 text-accent-text" />
               <span>
                 <span className="block font-medium">{tool.label}</span>
                 <span className="block text-xs text-text-muted">{tool.text}</span>

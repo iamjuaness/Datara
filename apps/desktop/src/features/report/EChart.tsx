@@ -74,7 +74,9 @@ export function EChart({
   }, []);
 
   useEffect(() => {
-    if (ref.current) echarts.getInstanceByDom(ref.current)?.setOption(option, true);
+    // jsdom has no `matchMedia`.
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (ref.current) echarts.getInstanceByDom(ref.current)?.setOption(still ? { ...option, animation: false } : option, true);
   }, [option]);
 
   return <div ref={ref} role="img" aria-label={label} className="h-full min-h-0 w-full" />;

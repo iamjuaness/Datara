@@ -145,6 +145,15 @@ pub async fn import_unzip(
     Ok(imports.unzip(project_id, &path, names).await?)
 }
 
+/// Writes the sample table to the project, and returns its path for the import dialog (stage 29).
+#[tauri::command]
+pub async fn import_sample(
+    imports: State<'_, Imports>,
+    project_id: ProjectId,
+) -> Result<PathBuf, IpcError> {
+    Ok(imports.sample(project_id).await?)
+}
+
 /// Finds the tables in a workbook or in a text file that the user selected (spec 11.21).
 #[tauri::command]
 pub async fn import_layout(
@@ -346,6 +355,7 @@ mod tests {
                 import_web,
                 import_zip_files,
                 import_unzip,
+                import_sample,
                 import_layout,
                 import_preview,
                 import_dataset,
@@ -830,6 +840,43 @@ mod tests {
         fs::write(&bad, "text").unwrap();
         let err = invoke(&app, "import_zip_files", json!({ "path": bad })).unwrap_err();
         assert_eq!(err["code"], "IMPORT_FAILED");
+    }
+
+    #[test]
+    fn the_sample_table_has_the_usual_problems() {
+        let app = app();
+        let project_id = create_project(&app);
+        let path = invoke(&app, "import_sample", json!({ "projectId": project_id })).unwrap();
+        let path = std::path::Path::new(path.as_str().unwrap());
+        let options = json!({ "delimiter": null, "hasHeader": true, "decimalComma": false, "nullValues": [] });
+        let table = import(&app, &project_id, path, options);
+        assert_eq!(
+            json!([table["name"], table["row_count"], table["column_count"]]),
+            json!(["shop_orders", 305, 10])
+        );
+        // Days above 12 show the order of the day and the month, so the import makes the dates.
+        let detail = invoke(&app, "dataset_get", json!({ "datasetId": table["id"] })).unwrap();
+        assert_eq!(
+            detail["columns"][1],
+            json!({ "name": "order_date", "data_type": "Date" })
+        );
+        let args = json!({ "datasetId": table["id"], "versionId": null });
+        finished(
+            &app,
+            &invoke(&app, "dataset_profile_run", args.clone()).unwrap(),
+        );
+        let profile = invoke(&app, "dataset_profile", args).unwrap();
+        let mut kinds: Vec<&str> = profile["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["kind"].as_str().unwrap())
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        for kind in ["duplicate_rows", "nulls", "variants", "whitespace"] {
+            assert!(kinds.contains(&kind), "{kinds:?}");
+        }
     }
 
     /// A file of `tests/fixtures` (spec 12.3).

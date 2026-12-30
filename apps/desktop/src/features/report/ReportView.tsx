@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { Button, Menu, type MenuItem } from "../../components/ui";
+import { Button, Menu, Pane, type MenuItem } from "../../components/ui";
 import { dataUrlBytes, useExportPng } from "./api";
 import { EmptyProject } from "../data/EmptyProject";
 import { columnRef, type ModelMeasure } from "../model/doc";
@@ -54,7 +54,6 @@ import { freePlace, GRID, moved } from "./geometry";
 import { addPage, duplicatePage, PageTabs } from "./PageTabs";
 import { readPrior, shiftOf } from "./compare";
 import { COLORS } from "./palette";
-import { Pane } from "./Pane";
 import { isNumberType, type Question } from "./query";
 import { withMeasures, withPages } from "./quickReport";
 import { QuickReportDialog } from "./QuickReportDialog";
@@ -496,12 +495,12 @@ export function ReportView() {
     <>
       {others.length > 0 && (
         <Menu items={others.map((p) => ({ label: p.name, onSelect: () => openMark(p.id) }))}>
-          <button type="button" className="text-accent underline">
+          <button type="button" className="text-accent-text underline">
             Open the mark on another page
           </button>
         </Menu>
       )}
-      <button type="button" className="text-accent underline" onClick={() => setCross(null)}>
+      <button type="button" className="text-accent-text underline" onClick={() => setCross(null)}>
         Clear the selected mark
       </button>
     </>
@@ -513,11 +512,11 @@ export function ReportView() {
         This page shows only <strong>{opened.text}</strong>
       </span>
       {from && (
-        <button type="button" className="shrink-0 text-accent underline" onClick={() => openPage(from.id)}>
+        <button type="button" className="shrink-0 text-accent-text underline" onClick={() => openPage(from.id)}>
           Back to {from.name}
         </button>
       )}
-      <button type="button" className="shrink-0 text-accent underline" onClick={() => setOpened(null)}>
+      <button type="button" className="shrink-0 text-accent-text underline" onClick={() => setOpened(null)}>
         Show all the rows
       </button>
     </p>
@@ -570,7 +569,7 @@ export function ReportView() {
           {waiting.map((t) => t.name).join(", ")}: the report does not show the last steps yet.
           <button
             type="button"
-            className="text-accent underline"
+            className="text-accent-text underline"
             onClick={() => {
               selectTable(waiting[0].id);
               go("data");
@@ -627,10 +626,10 @@ export function ReportView() {
           )}
           {pages}
         </div>
-        <Pane title="Filters" icon={ListFilter} width="w-52" open={panes.filters} onToggle={() => setPanes({ ...panes, filters: !panes.filters })}>
+        <Pane title="Filters" icon={ListFilter} width={208} open={panes.filters} onToggle={() => setPanes({ ...panes, filters: !panes.filters })}>
           <FiltersPane filters={filterLists} onChange={setFilters} />
         </Pane>
-        <Pane title="Visualizations" icon={VISUAL_ICONS.column} width="w-56" open={panes.visual} onToggle={() => setPanes({ ...panes, visual: !panes.visual })}>
+        <Pane title="Visualizations" icon={VISUAL_ICONS.column} width={224} open={panes.visual} onToggle={() => setPanes({ ...panes, visual: !panes.visual })}>
           <VisualPane
             visual={visual}
             onKind={(kind) => (visual ? edit((v) => convert(v, kind, tables)) : insert(kind))}
@@ -638,7 +637,7 @@ export function ReportView() {
             onMeasure={setMeasure}
           />
         </Pane>
-        <Pane title="Data" icon={Database} width="w-52" open={panes.data} onToggle={() => setPanes({ ...panes, data: !panes.data })}>
+        <Pane title="Data" icon={Database} width={208} open={panes.data} onToggle={() => setPanes({ ...panes, data: !panes.data })}>
           <FieldsPane visual={visual} onToggle={toggleField} onMeasure={setMeasure} />
         </Pane>
       </div>

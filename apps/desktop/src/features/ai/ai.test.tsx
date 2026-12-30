@@ -224,7 +224,7 @@ describe("the AI view", () => {
   it("makes a plan, shows the check, creates the dashboard and keeps only verified conclusions", async () => {
     localStorage.setItem("datara.ai.provider", "ollama");
     const calls = mockBackend("C:\\data\\ventas.csv", [dataset]);
-    renderApp(`/projects/${saved.id}`);
+    renderApp(`/projects/${saved.id}/guide`);
     fireEvent.click(await screen.findByRole("button", { name: "Let the AI do it" }));
     fireEvent.change(screen.getByLabelText("What must the dashboard answer?"), { target: { value: "Which product sells most?" } });
     const make = screen.getByRole("button", { name: "Make a plan" });

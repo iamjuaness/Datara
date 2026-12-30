@@ -713,6 +713,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_lab_goes_with_the_project_and_an_older_file_has_none() {
+        let app = app().await;
+        let id = app.project().await;
+        let table = app.text("SELECT id FROM datasets").await;
+        app.sql(&format!(
+            "INSERT INTO project_documents VALUES ('{id}', 'lab',
+             '{{\"journal\":[{{\"title\":\"Nota\"}}],\"drafts\":{{\"{table}\":[]}}}}', '2026-12-26T10:00:00.000000Z')"
+        ))
+        .await;
+        let file = app.file("lab.dtr");
+        app.archive.save(id, &file).await.unwrap();
+        let copy = app.archive.open(&file).await.unwrap().id;
+        let table = app
+            .text(&format!(
+                "SELECT id FROM datasets WHERE project_id = '{copy}'"
+            ))
+            .await;
+        let lab = app
+            .text(&format!(
+                "SELECT body FROM project_documents WHERE project_id = '{copy}' AND kind = 'lab'"
+            ))
+            .await;
+        // The steps belong to the new table.
+        assert_eq!(
+            lab,
+            format!(r#"{{"journal":[{{"title":"Nota"}}],"drafts":{{"{table}":[]}}}}"#)
+        );
+
+        change(&file, |rows, _| {
+            rows["schema"] = 18.into();
+            let documents = rows["tables"]["project_documents"].as_array_mut().unwrap();
+            documents.retain(|d| d["kind"] != "lab");
+        });
+        let old = app.archive.open(&file).await.unwrap().id;
+        let kinds =
+            format!("SELECT group_concat(kind) FROM project_documents WHERE project_id = '{old}'");
+        assert_eq!(app.text(&kinds).await, "report");
+    }
+
+    #[tokio::test]
     async fn a_damaged_file_leaves_nothing() {
         let app = app().await;
         let id = app.project().await;

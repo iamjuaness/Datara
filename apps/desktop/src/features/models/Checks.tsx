@@ -58,7 +58,7 @@ export function Checks({ checks, name }: { checks: ModelCheck[]; name: string })
       ))}
       {older.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-accent">Earlier checks ({older.length})</summary>
+          <summary className="cursor-pointer text-accent-text">Earlier checks ({older.length})</summary>
           <div className="mt-2 flex flex-col gap-2">
             {older.map((check) => (
               <CheckLine key={check.created_at} check={check} />
