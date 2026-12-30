@@ -27,5 +27,6 @@ The tests that use Python need `uv`.
 - Nobody ran the R script.
 - Nobody rendered the Quarto document.
 - The Python test has one set of steps, not each option of each step.
+- A table with many steps needs more than 2 MB of stack in a debug build. The app gives its threads 8 MB. No test has the limit.
 - Stata has no empty text that is different from a blank, and no `NaN`.
 - The tests of the interface use a fake backend. Nobody used the dialog in the window of Datara.
