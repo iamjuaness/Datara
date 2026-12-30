@@ -23,11 +23,15 @@ import {
   Merge,
   PaintBucket,
   Pencil,
+  Plus,
   RefreshCw,
+  Regex,
   Replace,
   Rows3,
+  Ruler,
   Scissors,
   Search,
+  SplitSquareHorizontal,
   ShieldCheck,
   Sigma,
   Table,
@@ -41,6 +45,7 @@ import { useApplyRecipe, useDatasetPage, useVersions, type DatasetDetail, type S
 import { lineage, type Lineage } from "../datasets/lineage";
 import { OPS, StepForm, type Op } from "../datasets/StepForm";
 import { SplitForm } from "./SplitForm";
+import { SplitTableDialog } from "./SplitTableDialog";
 import { COLUMN_TYPES, describe, FILL_STRATEGIES, type FillStrategy, MAX_REMOVED_ROWS, MAX_STEPS, TEXT_CASES, TYPE_NAMES, type TextCase } from "../datasets/steps";
 import { FormulaInput } from "../formulas/FormulaInput";
 import { columnRef } from "../model/doc";
@@ -101,6 +106,7 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
   const [rows, setRows] = useState<number[]>([]);
   const [dialog, setDialog] = useState<StepDialog | null>(null);
   const [rules, setRules] = useState(false);
+  const [parting, setParting] = useState(false);
   const [dictionary, setDictionary] = useState(false);
   const [values, setValues] = useState<string | null>(null);
   const [formula, setFormula] = useState<ColumnDraft | null>(null);
@@ -178,7 +184,11 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
     const specific: MenuItem[] = isDateType(data_type)
       ? [{ label: "Extract", icon: CalendarDays, items: dateItems(name) }]
       : isNumberType(data_type)
-        ? [{ label: "Remove outliers", icon: Eraser, onSelect: () => add({ op: "remove_outliers", column: name }) }]
+        ? [
+            { label: "Correct outliers…", icon: Eraser, onSelect: () => ask("remove_outliers", name) },
+            { label: "Make ranges…", icon: Ruler, onSelect: () => ask("bin", name) },
+            { label: "Change the scale…", icon: Ruler, onSelect: () => ask("scale", name) },
+          ]
         : text
           ? [
               { label: "Trim spaces", icon: Scissors, onSelect: () => add({ op: "trim", column: name }) },
@@ -187,6 +197,9 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
               { label: "Correct values…", icon: Pencil, onSelect: () => ask("map_values", name) },
               { label: "Make values blank…", icon: Eraser, onSelect: () => ask("blank_values", name) },
               { label: "Remove rows with totals", icon: Eraser, onSelect: () => add({ op: "remove_totals", column: name }) },
+              { label: "Take a part (pattern)…", icon: Regex, onSelect: () => ask("extract", name) },
+              { label: "Replace a part (pattern)…", icon: Regex, onSelect: () => ask("replace_pattern", name) },
+              { label: "Change to codes…", icon: Hash, onSelect: () => ask("encode", name) },
               { label: "Split column…", icon: Columns3, onSelect: () => ask("split", name) },
               { label: "Merge with", icon: Merge, items: names.filter((n) => n !== name).map((n) => ({ label: n, onSelect: () => merge(name, n) })) },
               { label: "Read as dates…", icon: CalendarDays, onSelect: () => ask("parse_date", name) },
@@ -203,7 +216,8 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       { label: "Rename…", icon: Pencil, onSelect: () => ask("rename", name) },
       { label: "Change type", icon: Hash, items: types },
       { label: "Replace values…", icon: Replace, onSelect: () => ask("replace", name) },
-      { label: "Fill blanks", icon: PaintBucket, items: fillItems(name, isNumberType(data_type)) },
+      { label: "Fill blanks", icon: PaintBucket, items: fillItems(name, data_type) },
+      { label: "Calculate over rows…", icon: Sigma, onSelect: () => ask("window", name) },
       { label: "Hide personal data…", icon: EyeOff, onSelect: () => ask("mask", name) },
       ...specific,
       "separator",
@@ -226,13 +240,14 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       onSelect: () => add({ op: "add_column", name: `${name} ${DATE_PARTS[part].toLowerCase()}`, formula: DATE_FORMULAS[part](columnRef(name)) }),
     }));
   }
-  function fillItems(name: string, number: boolean): MenuItem[] {
+  function fillItems(name: string, type: string): MenuItem[] {
+    const number = isNumberType(type);
     const strategies = Object.entries(FILL_STRATEGIES) as [FillStrategy, string][];
     return [
       ...strategies
-        .filter(([s]) => s !== "value" && (number || (s !== "mean" && s !== "median")))
+        .filter(([s]) => s !== "value" && (number || (s !== "mean" && s !== "median")) && (s !== "interpolate" || number || isDateType(type)))
         .map(([strategy, label]) => ({ label, onSelect: () => add({ op: "fill_null", column: name, strategy, value: null }) })),
-      { label: "A value…", onSelect: () => ask("fill_null", name) },
+      { label: "A value, or by group…", onSelect: () => ask("fill_null", name) },
     ];
   }
   function caseItems(name: string): MenuItem[] {
@@ -331,7 +346,16 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
         {
           name: "Table",
           items: [
-            { label: "Unpivot", icon: Table, disabled: full, onClick: () => setDialog({ op: "unpivot" }) },
+            {
+              label: "Change shape",
+              icon: Table,
+              menu: [
+                { label: "Turn values into columns (pivot)…", disabled: full, onSelect: () => setDialog({ op: "pivot" }) },
+                { label: "Turn columns into rows (unpivot)…", disabled: full, onSelect: () => setDialog({ op: "unpivot" }) },
+                "separator",
+                { label: "Split the table…", icon: SplitSquareHorizontal, onSelect: () => setParting(true) },
+              ],
+            },
             { label: "Sort", icon: ArrowDownNarrowWide, disabled: full, onClick: () => ask("sort") },
           ],
         },
@@ -351,7 +375,16 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
             { label: "Change case", icon: CaseSensitive, disabled: full, onClick: () => ask("change_case") },
             { label: "Unify spelling", icon: CaseSensitive, disabled: full, onClick: () => ask("unify"), hint: "Give one spelling to the values that differ only in case, accents and spaces" },
             { label: "Split column", icon: Columns3, disabled: full, onClick: () => ask("split"), hint: "Divide names, codes or lists into columns or rows" },
-            { label: "Correct values", icon: Pencil, disabled: full, onClick: () => ask("map_values"), hint: "Give the correct text to some values" },
+            {
+              label: "Correct text",
+              icon: Pencil,
+              disabled: full,
+              menu: [
+                { label: "Correct values…", onSelect: () => ask("map_values") },
+                { label: "Take a part (pattern)…", onSelect: () => ask("extract") },
+                { label: "Replace a part (pattern)…", onSelect: () => ask("replace_pattern") },
+              ],
+            },
           ],
         },
         {
@@ -363,7 +396,18 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
         },
         {
           name: "Number",
-          items: [{ label: "Remove outliers", icon: Eraser, disabled: full, onClick: () => ask("remove_outliers") }],
+          items: [
+            {
+              label: "Number tools",
+              icon: Ruler,
+              disabled: full,
+              menu: [
+                { label: "Correct outliers…", onSelect: () => ask("remove_outliers") },
+                { label: "Make ranges…", onSelect: () => ask("bin") },
+                { label: "Change the scale…", onSelect: () => ask("scale") },
+              ],
+            },
+          ],
         },
         { name: "Advanced", items: [{ label: "SQL step", icon: FunctionSquare, disabled: full, onClick: () => ask("sql") }] },
       ],
@@ -383,6 +427,17 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
               hint: "Select a column first",
               onClick: () => chosen && add({ op: "add_column", name: `${chosen} copy`, formula: columnRef(chosen) }),
             },
+          ],
+        },
+        {
+          name: "From rows",
+          items: [{ label: "Calculate over rows", icon: Sigma, disabled: full, onClick: () => ask("window"), hint: "Rank, running total, moving average, or the change from the row before" }],
+        },
+        {
+          name: "From values",
+          items: [
+            { label: "Ranges", icon: Ruler, disabled: full, onClick: () => ask("bin"), hint: "Put numbers in ranges, for example 18-30" },
+            { label: "Codes", icon: Hash, disabled: full, onClick: () => ask("encode"), hint: "Change categories to numbers for a model" },
           ],
         },
         {
@@ -516,6 +571,10 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
         <aside aria-label="Query settings" className="flex w-64 shrink-0 flex-col border-l border-border bg-surface">
           <div className="flex items-center px-3 py-2">
             <h2 className="font-semibold">Applied steps</h2>
+            <Button variant="ghost" size="sm" className="ml-2" disabled={full} title="Show all the steps, with a search" onClick={() => ask("filter")}>
+              <Plus size={12} aria-hidden />
+              Add step
+            </Button>
             <VersionHistory dataset={dataset} versions={versions} />
           </div>
           <ol aria-label="Applied steps" className="min-h-0 flex-1 overflow-y-auto px-1.5 text-xs">
@@ -592,7 +651,10 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
       {dialog && (
         <Dialog open onOpenChange={(open) => !open && setDialog(null)}>
           <DialogContent title={dialog.index === undefined ? OPS[dialog.op] : `Edit step ${dialog.index + 1}`} size="lg">
-            {dialog.op === "split" || dialog.op === "split_rows" ? (
+            {page.isPlaceholderData ? (
+              // The rows of another step can have other columns.
+              <p role="status">Reading the columns…</p>
+            ) : dialog.op === "split" || dialog.op === "split_rows" ? (
               <SplitForm
                 datasetId={dataset.id}
                 versionId={versionId}
@@ -604,19 +666,21 @@ function TableEditor({ dataset, line, versions }: { dataset: DatasetDetail; line
               />
             ) : (
             <StepForm
-              columns={names}
-              numbers={columns.filter((c) => isNumberType(c.data_type)).map((c) => c.name)}
+              columns={columns}
+              source={{ datasetId: dataset.id, versionId, steps: shown, name: dataset.name }}
               datasets={datasets.filter((d) => d.id !== dataset.id).map((d) => ({ id: d.id, name: d.name }))}
               op={dialog.op}
               column={dialog.column}
               initial={dialog.index === undefined ? undefined : steps[dialog.index]}
               submitLabel={dialog.index === undefined ? "Add step" : "Save step"}
               onAdd={saveStep}
+              onSplit={(op) => setDialog({ ...dialog, op })}
             />
             )}
           </DialogContent>
         </Dialog>
       )}
+      {parting && <SplitTableDialog dataset={dataset} onClose={() => setParting(false)} />}
       {rules && <RulesDialog dataset={dataset} onClose={() => setRules(false)} />}
       {dictionary && (
         <DictionaryDialog

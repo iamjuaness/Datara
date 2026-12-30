@@ -4,6 +4,7 @@ import { answersOf, FIELDS, testOf, type Field } from "./fields";
 import { findQuestions, QUESTIONS, sampleSizeOfMeans, type Kind } from "./questions";
 
 const roles: Roles = {
+  rows: 100,
   all: ["order_id", "day", "sales", "units", "price", "city", "paid", "late"],
   numbers: ["sales", "units", "price"],
   groups: ["city", "paid", "late"],

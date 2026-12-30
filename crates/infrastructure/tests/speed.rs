@@ -116,6 +116,7 @@ async fn one_million_rows() {
         Step::Sort {
             column: "net".into(),
             descending: true,
+            then: vec![],
         },
     ];
     let group = |by: &str| {

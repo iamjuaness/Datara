@@ -106,7 +106,52 @@ Open the **Data** view and select a table.
 - To divide a column, select **Split column…** in its menu. Datara suggests how, and it shows the first rows.
 - To join two columns, select **Merge with** in the menu of the first one.
 - To correct some values, select **Correct values…** and write one correction in each line, for example `Calli → Cali`.
+- To see all the steps, select **Add step** in **Applied steps**. Type a word in **Find a step**, for example `mean` or `pivot`.
+- To change a step, select its pencil in **Applied steps**.
 - To go back, remove the step from **Applied steps**. The source file never changes.
+
+### Fill blanks with the value of a group
+
+A mean of the complete column can be wrong for some rows. This procedure uses the mean of similar rows, for example by gender and age.
+
+1. Open the menu of the column and select **Fill blanks > A value, or by group…**.
+2. In **Fill with**, select **The mean**.
+3. Below **Use the value of the same group**, select the column of the gender.
+4. Select **Add ranges of a number column**. Select the column of the age and write the limits, for example `18, 30, 45, 60`.
+5. Select what a group without values gets: the value of the complete column, or a blank.
+6. To know later which cells Datara filled, write a name in **Column that marks the filled cells**.
+7. Select **Add step**.
+
+### Correct outliers
+
+Select **Correct outliers…** in the menu of a number column. Examine an outlier before you remove it, because it can be a correct value.
+
+| Method | Use it when |
+| --- | --- |
+| Interquartile range | You do not know the form of the values. This is the usual method. |
+| Z-score | The values have the form of a bell. |
+| MAD | The column has many outliers. |
+| Percentiles | You want to change the ends of the values. This method always finds outliers. |
+
+Datara can remove the row, change the value to the limit, make it blank, or mark it in a new column.
+
+### Merge two tables
+
+The form of **Merge with another table** shows how many rows have a match before you add the step.
+If the other table has a key more than one time, the merge repeats rows. The form tells it, because a sum then counts the same row again.
+To find the rows that have no pair, select **Rows without a match** in **Keep**.
+
+### Split a table
+
+1. Open the menu of the table and select **Split the table…**.
+2. Select how to split it:
+   - **Train and test** makes two random parts, for a model. The same seed gives the same parts.
+   - **One table for each value of a column** makes a maximum of 20 tables.
+   - **Before and from a date or a number** makes two tables. The limit goes in the second one.
+3. Examine the number of rows of each table, and change the names.
+4. Select **Make 2 tables**. The first table does not change.
+
+If one of the tables fails, the dialog tells the cause. **Try the failed tables again** does not make the other tables again.
 
 ## Read a database
 
@@ -371,6 +416,7 @@ The check finds wrong numbers. It does not find a wrong interpretation, so read 
 | Group of ages | **Data > New column** | `=IF([Age] >= 18; "Adult"; "Child")` | `SELECT *, CASE WHEN Age >= 18 THEN 'Adult' ELSE 'Child' END FROM people` |
 | Two tables | **Merge tables**, or a relationship in **Relationships** | `RELATED(Customers[Region])` | `JOIN customers USING (customer_id)` |
 | Fill blanks | **Fill blanks** in the menu of the column | `COALESCE([Age], 0)` | `COALESCE(Age, 0)` |
+| Ranges of a number | **Make ranges…** in the menu of the column | `=IF([Age] < 18; "Under 18"; "18 or more")` | `CASE WHEN Age < 18 THEN 'Under 18' ELSE '18 or more' END` |
 
 ## Write formulas
 

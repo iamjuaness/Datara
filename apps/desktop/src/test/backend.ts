@@ -299,6 +299,12 @@ function hasStep(args: Args, op: string): boolean {
   return (args.page?.steps ?? []).some((s) => (s as { op: string }).op === op);
 }
 
+/** The table has 120 rows. A merge finds 90 of them in the other table, and repeats some of them. */
+function rowCount(args: Args): number {
+  const last = args.page?.steps?.at(-1) as { op: string; how?: string } | undefined;
+  return last?.op !== "join" ? 120 : last.how === "semi" ? 90 : 150;
+}
+
 /** The result of the last summary: "Café" and "Té" for a group and 1.5 for each value. */
 function summary(args: Args) {
   const steps = (args.page?.steps ?? []) as { op: string; by?: string[]; aggregations?: { function: string; column: string | null }[] }[];
@@ -461,7 +467,7 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
             ["Café", "1.5"],
             ["Té", null],
           ],
-          total_rows: 120,
+          total_rows: rowCount(args as Args),
         };
       case "dataset_delete":
         datasets = [];
@@ -611,6 +617,9 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
       case "dataset_refresh":
         jobs = [{ ...job, operation: "dataset.refresh", label: "Refresh ventas from ventas.csv", status: "running", progress: 0.05, message: "Reading the source file" }];
         return jobs[0];
+      case "dataset_derive":
+        if ((args as { name?: string }).name?.includes("broken")) throw { code: "VALIDATION_FAILED", message: "The disk is full.", trace_id: "t" };
+        return { ...job, operation: "dataset.derive", status: "completed", progress: 1, result_ref: dataset.id };
       case "dataset_apply_recipe":
         jobs = [{ ...job, operation: "dataset.transform", label: "Transform ventas", status: "running", progress: 0.1, message: "Applying the recipe" }];
         setTimeout(() => {

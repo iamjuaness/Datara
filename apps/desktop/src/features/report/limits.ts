@@ -2,7 +2,7 @@ import { describeRule } from "../data/RulesDialog";
 import type { PersonalKind, Profile, QualityRule, RuleResult, Step } from "../datasets/api";
 
 /** The steps that make other rows, so the number of rows before and after does not compare. */
-const RESHAPE: Step["op"][] = ["aggregate", "join", "union", "unpivot", "split_rows", "sql"];
+const RESHAPE: Step["op"][] = ["aggregate", "join", "union", "pivot", "unpivot", "split_rows", "sql"];
 
 const number = (n: number) => n.toLocaleString("en");
 const percent = (part: number, all: number) => `${((part / all) * 100).toFixed(1)}%`;
