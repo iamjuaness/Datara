@@ -14,6 +14,15 @@ pub enum ExportFormat {
     Csv,
     Parquet,
     Xlsx,
+    /// Stata. SPSS, SAS and R also open this file.
+    Dta,
+    /// One JSON list with an object for each row.
+    Json,
+    /// One JSON object in each line.
+    Jsonl,
+    /// Feather, the file form of Apache Arrow.
+    Feather,
+    Sqlite,
 }
 
 impl ExportFormat {
@@ -24,6 +33,26 @@ impl ExportFormat {
             Self::Csv => "csv",
             Self::Parquet => "parquet",
             Self::Xlsx => "xlsx",
+            Self::Dta => "dta",
+            Self::Json => "json",
+            Self::Jsonl => "jsonl",
+            Self::Feather => "feather",
+            Self::Sqlite => "sqlite",
+        }
+    }
+
+    /// The name of the format in a message.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Csv => "CSV",
+            Self::Parquet => "Parquet",
+            Self::Xlsx => "XLSX",
+            Self::Dta => "Stata",
+            Self::Json => "JSON",
+            Self::Jsonl => "JSON Lines",
+            Self::Feather => "Feather",
+            Self::Sqlite => "SQLite",
         }
     }
 }

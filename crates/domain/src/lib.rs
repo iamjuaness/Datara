@@ -8,6 +8,7 @@ pub mod dataset;
 pub mod error;
 pub mod flow;
 pub mod formula;
+pub mod handoff;
 pub mod import;
 pub mod job;
 pub mod kaggle;

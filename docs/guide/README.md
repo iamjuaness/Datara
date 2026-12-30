@@ -341,6 +341,30 @@ To add the journal of the project, select **Add the journal**. **Caution:** the 
 
 To export only the pages, remove the two check marks.
 
+## Take the project to another tool
+
+Use this to continue the work in a different program.
+
+1. Select **Take the project to another tool** in the top bar.
+2. Select the tool, the name and the tables.
+3. Read the list **Not translated**. Make these parts again in the other tool.
+4. Select **Choose folder and export** or **Choose file and export**.
+
+| Tool | Result |
+| --- | --- |
+| Power BI | A project (`.pbip`) with the tables, the relationships and the measures. The report is empty. |
+| Tableau | A data source (`.tds`) with CSV files. |
+| Excel | One workbook with the tables, the dictionary and the applied steps. |
+| Python and R | Two scripts that repeat the steps on the original data. |
+| Quarto | A report (`.qmd`). |
+| SQLite | One database. |
+| Data files | One file for each table: CSV, Parquet, XLSX, Stata, JSON, JSON Lines, Feather or SQLite. |
+
+Datara never replaces a folder. It adds a number to the name of the new folder.
+A hidden column stays hidden.
+
+**Caution:** the folder of the Python and R scripts has the original rows. These rows can have values that a later step removes. Do not share the folder if these values are private.
+
 ## Refresh the tables without your help
 
 The **Flow** view shows where the data come from. The files, the servers and the web addresses are at the left. Each table is at the right of the tables that it reads.
