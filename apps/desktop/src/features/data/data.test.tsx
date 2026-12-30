@@ -151,6 +151,10 @@ describe("the Data view", () => {
 
     await command("producto", "Filter with a condition…");
     const dialog = within(await screen.findByRole("dialog"));
+    // The title follows the step that the user selects in the list.
+    fireEvent.change(dialog.getByRole("listbox", { name: "Step" }), { target: { value: "sort" } });
+    expect(dialog.getByRole("heading")).toHaveTextContent("Sort rows");
+    fireEvent.change(dialog.getByRole("listbox", { name: "Step" }), { target: { value: "filter" } });
     fireEvent.click(dialog.getByRole("button", { name: "Add step" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("Enter a value.");
     fireEvent.change(dialog.getByLabelText("Value"), { target: { value: "Té" } });

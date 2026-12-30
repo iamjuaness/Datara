@@ -108,7 +108,7 @@ export function StepForm({
   initial,
   submitLabel = "Add step",
   onAdd,
-  onSplit,
+  onOp,
 }: {
   /** The columns before the step. */
   columns: StepColumns;
@@ -122,8 +122,8 @@ export function StepForm({
   initial?: Step;
   submitLabel?: string;
   onAdd: (step: Step) => void;
-  /** Opens the form with a preview that splits a column. */
-  onSplit?: (op: Op) => void;
+  /** Tells the dialog which step the user selected. A step that splits a column has another form. */
+  onOp?: (op: Op) => void;
 }) {
   const other = datasets.at(0)?.id ?? "";
   // The form changes only the fields that the user edits, so a step keeps all its other options.
@@ -134,10 +134,8 @@ export function StepForm({
 
   function choose(op: Op) {
     if (op === step.op) return;
-    if (op === "split" || op === "split_rows") {
-      onSplit?.(op);
-      return;
-    }
+    onOp?.(op);
+    if (op === "split" || op === "split_rows") return;
     // The steps of a table without a column selected start with the column of the step before.
     setStep(initial?.op === op ? initial : newStep(op, columns, "column" in step && step.column ? step.column : column, other));
     setError(null);

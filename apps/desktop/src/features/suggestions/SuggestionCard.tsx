@@ -118,7 +118,7 @@ function Details({ source, profile, step, onChange }: { source: Source; profile:
             onChange(next);
             setEditing(false);
           }}
-          onSplit={() => undefined}
+          
         />
       ) : (
         <Button size="sm" variant="secondary" className="self-start" onClick={() => setEditing(true)}>
