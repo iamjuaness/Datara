@@ -124,7 +124,7 @@ function RibbonButton({ item, plain, ...props }: { item: RibbonItem; plain?: boo
         item.active && "bg-accent-soft",
       )}
     >
-      <item.icon size={18} aria-hidden className="shrink-0 text-accent" />
+      <item.icon size={18} aria-hidden className="shrink-0 text-accent-text" />
       <span className="flex max-w-20 items-center gap-0.5 text-center">
         {item.label}
         {item.menu && <ChevronDown size={10} aria-hidden />}

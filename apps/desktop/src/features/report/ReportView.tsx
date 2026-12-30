@@ -495,12 +495,12 @@ export function ReportView() {
     <>
       {others.length > 0 && (
         <Menu items={others.map((p) => ({ label: p.name, onSelect: () => openMark(p.id) }))}>
-          <button type="button" className="text-accent underline">
+          <button type="button" className="text-accent-text underline">
             Open the mark on another page
           </button>
         </Menu>
       )}
-      <button type="button" className="text-accent underline" onClick={() => setCross(null)}>
+      <button type="button" className="text-accent-text underline" onClick={() => setCross(null)}>
         Clear the selected mark
       </button>
     </>
@@ -512,11 +512,11 @@ export function ReportView() {
         This page shows only <strong>{opened.text}</strong>
       </span>
       {from && (
-        <button type="button" className="shrink-0 text-accent underline" onClick={() => openPage(from.id)}>
+        <button type="button" className="shrink-0 text-accent-text underline" onClick={() => openPage(from.id)}>
           Back to {from.name}
         </button>
       )}
-      <button type="button" className="shrink-0 text-accent underline" onClick={() => setOpened(null)}>
+      <button type="button" className="shrink-0 text-accent-text underline" onClick={() => setOpened(null)}>
         Show all the rows
       </button>
     </p>
@@ -569,7 +569,7 @@ export function ReportView() {
           {waiting.map((t) => t.name).join(", ")}: the report does not show the last steps yet.
           <button
             type="button"
-            className="text-accent underline"
+            className="text-accent-text underline"
             onClick={() => {
               selectTable(waiting[0].id);
               go("data");

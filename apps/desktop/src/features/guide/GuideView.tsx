@@ -94,7 +94,7 @@ export function GuideView() {
         <div className={cn("min-w-0 flex-1 overflow-y-auto p-6", ai === "open" && "hidden")}>
           <div className="mx-auto flex max-w-5xl flex-col gap-4">
             <header className="flex items-start gap-3">
-              <step.icon size={22} aria-hidden className="mt-0.5 shrink-0 text-accent" />
+              <step.icon size={22} aria-hidden className="mt-0.5 shrink-0 text-accent-text" />
               <div>
                 <h2 className="text-lg font-semibold">{step.title}</h2>
                 <p className="text-text-muted">{step.text}</p>

@@ -98,7 +98,7 @@ export function HomePage() {
       </header>
 
       <section aria-label="Start" className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-6">
-        <FileChartColumn size={36} aria-hidden className="text-accent" />
+        <FileChartColumn size={36} aria-hidden className="text-accent-text" />
         <div className="min-w-60 flex-1">
           <h2 className="text-base font-semibold">Start with your data</h2>
           <p className="text-text-muted">Select a CSV, Excel, JSON, Parquet, SQLite or ZIP file, or drop it on this window.</p>

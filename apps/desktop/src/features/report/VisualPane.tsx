@@ -94,7 +94,7 @@ export function VisualPane({
               aria-label={VISUAL_NAMES[kind]}
               aria-pressed={visual?.kind === kind}
               onClick={() => onKind(kind)}
-              className={cn("flex h-8 items-center justify-center rounded", visual?.kind === kind ? "bg-accent-soft text-accent outline-1 outline-accent" : "text-text-muted hover:bg-surface-raised hover:text-text")}
+              className={cn("flex h-8 items-center justify-center rounded", visual?.kind === kind ? "bg-accent-soft text-accent-text outline-1 outline-accent" : "text-text-muted hover:bg-surface-raised hover:text-text")}
             >
               <Icon size={17} aria-hidden />
             </button>
@@ -424,7 +424,7 @@ function Format({ visual, onChange }: { visual: Visual; onChange: Change }) {
             <input type="color" aria-label="Color" value={options.color ?? "#257de0"} onChange={(e) => set({ color: e.target.value }, "color")} className="h-6 w-9 rounded border border-border bg-surface" />
             Color
             {options.color && (
-              <button type="button" className="text-accent underline" onClick={() => set({ color: undefined })}>
+              <button type="button" className="text-accent-text underline" onClick={() => set({ color: undefined })}>
                 Reset
               </button>
             )}

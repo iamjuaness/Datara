@@ -109,7 +109,7 @@ export function FieldsPane({
                   {measures.map((m) =>
                     item(
                       { dataset: m.dataset, column: m.name, measure: true },
-                      <Sigma size={12} aria-hidden className="shrink-0 text-accent" />,
+                      <Sigma size={12} aria-hidden className="shrink-0 text-accent-text" />,
                       <Menu
                         align="end"
                         items={[
@@ -134,7 +134,7 @@ export function FieldsPane({
             </section>
           );
         })}
-        <button type="button" className={cn(row, "mt-2 text-accent")} onClick={getData}>
+        <button type="button" className={cn(row, "mt-2 text-accent-text")} onClick={getData}>
           <Plus size={12} aria-hidden />
           Add data
         </button>

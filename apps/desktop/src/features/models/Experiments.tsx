@@ -35,7 +35,7 @@ export function Experiments({ models, disabled, onAgain }: { models: Model[]; di
                 return (
                   <tr key={model.id} className={cn("border-t border-border", best && "bg-accent-soft")}>
                     <td className="px-2 py-1">
-                      {best && <Trophy size={14} aria-label="Best of its group" className="mr-1 inline align-text-bottom text-accent" />}
+                      {best && <Trophy size={14} aria-label="Best of its group" className="mr-1 inline align-text-bottom text-accent-text" />}
                       {model.name}
                     </td>
                     <td className="px-2 py-1">{spec.target}</td>

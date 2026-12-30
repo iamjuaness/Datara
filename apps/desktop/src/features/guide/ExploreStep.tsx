@@ -104,7 +104,7 @@ export function ExploreStep({ profiles, onClean }: { profiles: Record<string, Ta
         </ul>
       </WorkspaceContext>
       <Card title="Answer a question with tests" description="Datara proposes hypotheses about your columns, tests the ones that you select and tells you if a difference can be chance.">
-        <Link to={`/projects/${project.id}/analyze?tool=research`} className="inline-flex items-center gap-2 text-accent hover:underline">
+        <Link to={`/projects/${project.id}/analyze?tool=research`} className="inline-flex items-center gap-2 text-accent-text hover:underline">
           <Lightbulb size={16} aria-hidden />
           Open the research
         </Link>
@@ -117,7 +117,7 @@ export function ExploreStep({ profiles, onClean }: { profiles: Record<string, Ta
             </li>
           ))}
         </ul>
-        <Link to={`/projects/${project.id}/analyze?tool=models`} className="inline-flex items-center gap-2 text-accent hover:underline">
+        <Link to={`/projects/${project.id}/analyze?tool=models`} className="inline-flex items-center gap-2 text-accent-text hover:underline">
           <FlaskConical size={16} aria-hidden />
           Open machine learning
         </Link>

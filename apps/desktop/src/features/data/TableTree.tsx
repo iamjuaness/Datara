@@ -16,7 +16,7 @@ export function TableTree({ onTable, onColumn }: { onTable: (name: string) => vo
           </summary>
           <ul className="pl-4">
             <li>
-              <button type="button" className="rounded px-1.5 py-0.5 text-accent hover:bg-surface-raised" onClick={() => onTable(t.name)}>
+              <button type="button" className="rounded px-1.5 py-0.5 text-accent-text hover:bg-surface-raised" onClick={() => onTable(t.name)}>
                 Insert the table name
               </button>
             </li>

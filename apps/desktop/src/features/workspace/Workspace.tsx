@@ -94,7 +94,7 @@ export function Workspace() {
         ) : (
           <p className="text-text-muted">Opening the project…</p>
         )}
-        <Link to="/" className="text-accent underline">
+        <Link to="/" className="text-accent-text underline">
           Go to the start page
         </Link>
       </div>

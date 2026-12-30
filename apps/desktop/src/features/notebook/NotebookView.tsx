@@ -340,7 +340,7 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
                       type="button"
                       aria-label={`Save ${v.name} as a table`}
                       title="Save as a table of the project"
-                      className="rounded p-1 text-accent hover:bg-border"
+                      className="rounded p-1 text-accent-text hover:bg-border"
                       disabled={busy}
                       onClick={() => setDialog({ variable: v.name })}
                     >
