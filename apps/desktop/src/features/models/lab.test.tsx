@@ -101,7 +101,8 @@ describe("ModelLab", () => {
     fireEvent.click(screen.getByLabelText("Only the models that I select"));
     expect(screen.getByLabelText("Linear")).toBeChecked();
     expect(screen.getByLabelText("Naive Bayes")).toBeDisabled();
-    expect(screen.getByText("It cannot predict a number.")).toBeInTheDocument();
+    // Naive Bayes and the linear discriminant.
+    expect(screen.getAllByText("It cannot predict a number.")).toHaveLength(2);
     fireEvent.click(screen.getByLabelText("Lasso"));
     // The models stay in order from the simplest.
     expect(onDesign.mock.lastCall![0].algorithms.slice(0, 2)).toEqual(["linear", "lasso"]);
@@ -117,7 +118,7 @@ describe("ModelLab", () => {
     expect(screen.getAllByText("Changed by you")).toHaveLength(4);
     expect(designSpec(onDesign.mock.lastCall![0], "regression")).toMatchObject({ settings: { lasso: { alpha: "0.5" } }, preparation: { blanks: "keep" }, test_share: 30 });
 
-    for (const part of ["models", "settings", "test", "preparation"]) fireEvent.click(screen.getByRole("button", { name: `Use the recommendation for ${part}` }));
+    for (const part of ["settings", "models", "test", "preparation"]) fireEvent.click(screen.getByRole("button", { name: `Use the recommendation for ${part}` }));
     expect(screen.getByText("(the recommendation is ready)")).toBeInTheDocument();
     expect(designSpec(onDesign.mock.lastCall![0], "regression")).toEqual({ algorithm: "auto" });
   });
