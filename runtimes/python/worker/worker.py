@@ -19,16 +19,17 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 sys.path += sys.argv[1:] if __name__ == "__main__" else []
 
 import databases  # noqa: E402
+import forecasts  # noqa: E402
+import methods  # noqa: E402
 import models  # noqa: E402
 import research  # noqa: E402
-from common import ALPHA, UserError, metric, p_text, percent, text, total_text  # noqa: E402
+from common import ALPHA, UserError, metric, p_text, percent, text  # noqa: E402
 
 PROTOCOL_VERSION = "1.0"
 # The process uses some hundred MB, so it stops when the user does something else.
 IDLE_SECONDS = 600
 MAX_HORIZON = 365
 MIN_POINTS = 10
-MAX_HISTORY_ROWS = 200
 # The median step between two dates, in days, and the pandas frequency and season of each.
 FREQUENCIES = ((1.5, "D", 7, "day"), (8.0, "W", 52, "week"), (32.0, "MS", 12, "month"))
 
@@ -99,46 +100,6 @@ def history_of(data, date: str, value: str, horizon: int):
         return seasonal if math.isfinite(seasonal.bic) and seasonal.bic < plain.bic else plain
 
     return series, fit, unit, period
-
-
-def forecast(data, date: str, value: str, horizon: int):
-    import numpy as np
-
-    series, fit, unit, period = history_of(data, date, value, horizon)
-
-    # Check the method on the last periods before the forecast of the future.
-    test_size = max(1, min(horizon, len(series) // 5))
-    check = fit(series.iloc[:-test_size]).forecast(test_size)
-    actual = series.iloc[-test_size:].to_numpy()
-    errors = actual - check.to_numpy()
-    mae = float(np.mean(np.abs(errors)))
-    nonzero = actual != 0
-    mape = float(np.mean(np.abs(errors[nonzero] / actual[nonzero])) * 100) if nonzero.any() else None
-
-    model = fit(series)
-    future = model.forecast(horizon)
-    spread = float(np.std(model.resid, ddof=1))
-    rows = [[day.strftime("%Y-%m-%d"), "history", text(v, 6), "", ""] for day, v in series.iloc[-MAX_HISTORY_ROWS:].items()]
-    for h, (day, v) in enumerate(future.items(), start=1):
-        margin = 1.96 * spread * math.sqrt(h)
-        rows.append([day.strftime("%Y-%m-%d"), "forecast", text(v, 6), text(v - margin, 6), text(v + margin, 6)])
-    season = f"a season of {period} {unit}s" if model.model.seasonal else "no season"
-    return research.answer(
-        method="Holt-Winters forecast",
-        reason=f"It continues the level and the trend of the past, with {season}. The last periods have more weight.",
-        assumptions=[
-            research.assumption("Sufficient history", len(series) >= 24, f"{len(series)} {unit}s of history. The usual minimum is 24."),
-            research.assumption("The future is like the past", None, "The forecast does not know new prices, new competitors or new rules."),
-        ],
-        limits=["The last period can be incomplete. If it is, remove it before the forecast.", "The 95% interval is an approximation."],
-        metrics=[
-            metric("Periods of history", len(series)),
-            metric("Mean absolute error on the last periods", mae),
-            metric("Mean absolute percentage error (%)", mape),
-        ],
-        table={"columns": ["Date", "Kind", "Value", "Lower 95%", "Upper 95%"], "rows": rows},
-        conclusion=f"The total of {value} in the next {horizon} {unit}s is approximately {total_text(future.sum())}. The forecast uses {season}.",
-    )
 
 
 MAX_DIMENSIONS = 10
@@ -265,11 +226,9 @@ def discover(data, measure: str, dimensions: list[str], date: str | None):
 
 def run(test: dict[str, Any], path: str) -> dict[str, Any]:
     kind = test.get("test")
-    if kind in ("forecast", "simulation"):
+    if kind == "simulation":
         horizon = int(test["horizon"])
         data = read_table(path, [test["date"], test["value"]])
-        if kind == "forecast":
-            return forecast(data, test["date"], test["value"], horizon)
         series, fit, unit, _ = history_of(data, test["date"], test["value"], horizon)
         return research.simulation(series, fit, unit, test["value"], horizon, test.get("target"))
     if kind == "discover":
@@ -291,6 +250,21 @@ def run(test: dict[str, Any], path: str) -> dict[str, Any]:
         "ab_test": (research.ab_test, ["variant", "outcome"]),
         "survival": (research.survival, ["duration", "event", "group"]),
         "components": (research.components, ["columns"]),
+        "forecast": (forecasts.forecast, ["date", "value", "group"]),
+        "two_factors": (methods.two_factors, ["column", "first", "second"]),
+        "ancova": (methods.ancova, ["column", "group", "covariates"]),
+        "repeated": (methods.repeated_measures, ["columns"]),
+        "counts": (methods.counts, ["target", "features"]),
+        "quantiles": (methods.quantiles, ["target", "features"]),
+        "mixed": (methods.mixed, ["target", "features", "group"]),
+        "equal_variance": (methods.equal_variance, ["column", "group"]),
+        "difference": (methods.difference_in_differences, ["value", "treated", "after", "unit", "date"]),
+        "treatment": (methods.treatment, ["treated", "outcome", "features"]),
+        "rfm": (methods.rfm, ["customer", "date", "amount"]),
+        "cohorts": (methods.cohorts, ["customer", "date"]),
+        "rules": (methods.rules, ["order", "item"]),
+        "decomposition": (forecasts.decomposition, ["date", "value"]),
+        "stationarity": (forecasts.stationarity, ["date", "value"]),
     }
     if kind not in questions:
         raise UserError(f"The operation `{kind}` is not known.")
