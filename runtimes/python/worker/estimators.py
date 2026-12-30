@@ -102,6 +102,9 @@ class Stack(BaseEstimator):
         kind = TimeSeriesSplit(3) if self.ordered else (StratifiedKFold if classes else KFold)(3, shuffle=True, random_state=42)
         answers, rows = [], []
         for learn, rest in kind.split(x, y):
+            # With a date, the oldest rows of a rare class can have only one class.
+            if classes and len(np.unique(y.iloc[learn])) < 2:
+                continue
             answers.append(self._answers([clone(model).fit(x.iloc[learn], y.iloc[learn]) for model in self.models], x.iloc[rest]))
             rows.append(rest)
         self.final.fit(np.concatenate(answers), y.iloc[np.concatenate(rows)])

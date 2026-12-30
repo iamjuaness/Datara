@@ -9,8 +9,8 @@ The tests of the worker are in `runtimes/python/worker/tests/test_lab.py`. The t
 | - | --------- | ----- |
 | 1 | A comparison with three selected algorithms shows only those three. | `test_the_comparison_has_only_the_selected_algorithms`. The simple rule is also in the table, because each score needs it. |
 | 2 | A setting by hand is in the result and in the experiments. | `test_a_setting_by_hand_is_in_the_model_and_in_the_result` reads the setting in the model file and in the report. The table **Experiments** shows the same list of settings. |
-| 3 | The preparation learns only from the training rows. | `test_the_preparation_learns_only_from_the_training_rows` puts very large values and a new category in the test rows. `test_each_part_of_a_comparison_makes_its_own_preparation` checks each part of the validation. |
-| 4 | An earlier model stays visible and predicts. | `test_a_model_of_an_earlier_version_still_predicts` and `still shows a model of an earlier version` |
+| 3 | The preparation learns only from the training rows. | `test_the_preparation_learns_only_from_the_training_rows` puts very large values and a new category in the test rows. `test_each_part_of_a_comparison_makes_its_own_preparation` checks each part of the validation. `test_the_parts_of_a_large_table_keep_the_order_of_the_dates` checks that a date keeps the newest rows out of the learning. |
+| 4 | An earlier model stays visible and predicts. | `test_a_model_of_an_earlier_version_still_predicts` (`tests/test_models.py`) and `still shows a model of an earlier version` (`models.test.tsx`) |
 
 ## One table of algorithms
 

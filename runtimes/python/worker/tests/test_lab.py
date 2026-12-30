@@ -138,6 +138,17 @@ def test_each_part_of_a_comparison_makes_its_own_preparation(random, monkeypatch
         np.testing.assert_array_equal(rows, x[["size", "age"]].iloc[learn].to_numpy())
 
 
+def test_the_parts_of_a_large_table_keep_the_order_of_the_dates(tmp_path, random, monkeypatch):
+    """The file is not in the order of the dates, and the table is larger than the training limit."""
+    seen, original = [], models.folds_of
+    monkeypatch.setattr(models, "folds_of", lambda x, *rest: seen.append(x) or original(x, *rest))
+    monkeypatch.setattr(models, "TRAIN_ROWS", 150)
+    frame = prices(random).assign(day=pd.date_range("2024-01-01", periods=300)).sample(frac=1, random_state=1).reset_index(drop=True)
+    fit(tmp_path, frame, "price", FEATURES, task="regression", algorithm="auto", algorithms=["linear", "decision_tree"], date="day")
+    days = frame.loc[seen[0].index, "day"]
+    assert len(days) == 150 and days.is_monotonic_increasing
+
+
 def test_the_choices_of_the_preparation_reach_the_model(tmp_path, random):
     frame = prices(random).assign(shop=lambda f: random.choice(list("abcdefghij"), len(f)))
     frame.loc[::9, "size"] = np.nan
@@ -235,6 +246,13 @@ def test_the_stack_is_equal_to_the_one_of_scikit_learn(random):
     assert estimators.Stack(parts, final).fit(x, kind).predict_proba(x) == pytest.approx(expected.predict_proba(x), abs=1e-4)
     # With a date, the small model does not learn from the oldest rows, because no model predicted them.
     assert estimators.Stack(parts, final, ordered=True).fit(x, kind).predict(x).shape == (200,)
+
+
+def test_the_stack_accepts_old_rows_with_only_one_class(random):
+    x = pd.DataFrame(random.normal(0, 1, (200, 2)), columns=list("ab"))
+    y = pd.Series(np.where((x["a"] > 0) & (np.arange(200) >= 60), "yes", "no"))
+    stack = estimators.Stack([LogisticRegression()], make_pipeline(StandardScaler(), LogisticRegression()), ordered=True)
+    assert set(stack.fit(x, y).predict(x)) == {"no", "yes"}
 
 
 def test_a_candidate_can_train_alone_with_its_settings(tmp_path, random, monkeypatch):
