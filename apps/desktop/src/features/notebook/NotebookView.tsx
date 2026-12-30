@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { save } from "@tauri-apps/plugin-dialog";
 import { BrainCircuit, ChevronDown, CloudUpload, FileDown, FolderOpen, Package, Play, Plus, RotateCcw, Square, SquareTerminal, StepForward, TableProperties, Type } from "lucide-react";
 import { Activity, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { quoted, type Insert, type Names } from "../../components/CodeEditor";
 import { Button, cn, Dialog, DialogContent, Menu, TextField } from "../../components/ui";
@@ -83,6 +84,14 @@ function Page({ notebooks, runner }: { notebooks: Notebook[]; runner: Runner }) 
   const { project, datasets, tables, tableId, notebook, notify } = useWorkspace();
   const table = tables.find((t) => t.id === tableId);
   const [currentId, setCurrentId] = useState<string | null>(null);
+  // The search of the project opens a notebook with the address.
+  const location = useLocation();
+  const target = new URLSearchParams(location.search).get("notebook");
+  const [followed, setFollowed] = useState<string | null>(null);
+  if (target && followed !== location.key) {
+    setFollowed(location.key);
+    setCurrentId(target);
+  }
   const current = notebooks.find((n) => n.id === currentId) ?? notebooks[0];
   const { cells } = current;
   const [selectedId, setSelectedId] = useState<string | null>(null);

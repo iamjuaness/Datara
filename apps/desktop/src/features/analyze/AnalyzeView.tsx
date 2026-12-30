@@ -18,7 +18,7 @@ import { useWorkspace } from "../workspace/context";
 import { StatusBar } from "../workspace/StatusBar";
 import { rolesOf, type Roles } from "./roles";
 
-const TOOLS: { id: string; label: string; text: string; icon: LucideIcon }[] = [
+export const TOOLS: { id: string; label: string; text: string; icon: LucideIcon }[] = [
   { id: "profile", label: "Profile and quality", text: "Columns, blanks, duplicates, outliers", icon: ClipboardCheck },
   { id: "research", label: "Research", text: "Hypotheses that Datara tests for you", icon: Lightbulb },
   { id: "statistics", label: "Statistics", text: "Questions, experiments, forecast", icon: ChartScatter },

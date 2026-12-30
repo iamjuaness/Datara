@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, ClipboardCheck, ChartColumn, Database, Globe, HelpCircle, Lightbulb, Sparkles, Target, Upload, WandSparkles, Waypoints, type LucideIcon } from "lucide-react";
+import { ArrowRight, Check, ClipboardCheck, ChartColumn, HelpCircle, Lightbulb, Sparkles, Target, Upload, WandSparkles, Waypoints, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { Button, Card, cn } from "../../components/ui";
 import type { Table } from "../model/doc";
 import { FINDINGS } from "../report/edit";
@@ -9,62 +9,41 @@ import { useFacts } from "../report/facts";
 import { withMeasures, withPages } from "../report/quickReport";
 import { QuickReportDialog } from "../report/QuickReportDialog";
 import { AiBuilder } from "../ai/AiBuilder";
-import { useWorkspace, type Workspace } from "../workspace/context";
+import { stepStatus, useProgress } from "../lab/progress";
+import { Sources } from "../lab/Sources";
+import { useWorkspace } from "../workspace/context";
 import { StatusBar } from "../workspace/StatusBar";
 import { recommendCharts } from "./charts";
 import { CheckStep } from "./CheckStep";
-import { corrections } from "./cleaning";
 import { CleanStep } from "./CleanStep";
 import { ConnectStep } from "./ConnectStep";
 import { ExploreStep } from "./ExploreStep";
 import { findingsOf, withFindings } from "./findings";
-import { useProfiles, type TableProfile } from "./useProfiles";
+import type { TableProfile } from "./useProfiles";
 
-type StepId = "ask" | "data" | "clean" | "model" | "explore" | "report" | "check";
+type StepId = keyof ReturnType<typeof stepStatus>;
 
 /** The steps of an analysis: the common part of the methods of data analysts and data engineers (spec 11.21). */
 const STEPS: { id: StepId; label: string; title: string; text: string; icon: LucideIcon }[] = [
   { id: "ask", label: "Ask", title: "What do you want to know?", text: "A clear question decides which data and which charts you need.", icon: HelpCircle },
   { id: "data", label: "Get data", title: "Get the data", text: "Open CSV, Excel, JSON, Parquet or SQLite files, a database or a web address. A file with titles, notes or many tables is not a problem.", icon: Upload },
-  { id: "clean", label: "Clean", title: "Clean the data", text: "Datara found these possible problems. The source file never changes, and you can undo each correction.", icon: Sparkles },
+  { id: "clean", label: "Clean", title: "Clean the data", text: "Datara found these possible problems. The source file never changes. To go back, select Undo in the Data view.", icon: Sparkles },
   { id: "model", label: "Connect", title: "Connect the tables", text: "A relationship lets one chart use the columns of two tables.", icon: Waypoints },
   { id: "explore", label: "Explore", title: "Explore the data", text: "Datara recommends these charts from the types, the number of values and the correlations of your data.", icon: Lightbulb },
   { id: "report", label: "Report", title: "Make the report", text: "Compare the results with a goal and write what you found.", icon: Target },
   { id: "check", label: "Check", title: "Check the process", text: "See the source, each step and each calculation, so that other people can trust the numbers.", icon: ClipboardCheck },
 ];
 
-/** The result of each step: a text, and `true` if the step is complete. */
-function statusOf({ datasets, model, report }: Workspace, profiles: Record<string, TableProfile>): Record<StepId, { done: boolean; text: string }> {
-  const visuals = report.doc.pages.flatMap((p) => p.visuals);
-  const read = datasets.flatMap((d) => profiles[d.id]?.profile ?? []);
-  const problems = read.flatMap(corrections).filter((c) => c.recommended).length;
-  const goals = visuals.filter((v) => v.wells.goal?.length || v.options.goal != null).length;
-  const links = model.doc.relationships.length;
-  const some = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-  const empty = datasets.length === 0;
-  return {
-    ask: { done: model.doc.question.trim() !== "", text: model.doc.question.trim() || "No question yet" },
-    data: { done: !empty, text: empty ? "No tables yet" : some(datasets.length, "table") },
-    clean: {
-      done: !empty && read.length === datasets.length && problems === 0,
-      text: empty ? "" : read.length < datasets.length ? "Datara looks for problems…" : problems === 0 ? "No important problems" : `${some(problems, "correction")} recommended`,
-    },
-    model: { done: datasets.length === 1 || links > 0, text: datasets.length === 1 ? "Not necessary with one table" : empty ? "" : some(links, "relationship") },
-    explore: { done: visuals.length > 0, text: empty ? "" : `${some(visuals.length, "visual")} in the report` },
-    report: { done: goals > 0, text: empty ? "" : goals > 0 ? `${some(goals, "visual")} with a goal` : "No goal yet" },
-    check: { done: false, text: "" },
-  };
-}
-
 /** Guides the user from a question to a verified report (spec 11.21). Each step also has its own view. */
 export function GuideView() {
-  const workspace = useWorkspace();
-  const { project, datasets, aiWork } = workspace;
-  const profiles = useProfiles(project.id, datasets);
-  const status = statusOf(workspace, profiles);
-  const [chosen, setChosen] = useState<StepId | null>(null);
+  const { project, datasets, aiWork } = useWorkspace();
+  const { progress, profiles } = useProgress();
+  const status = stepStatus(progress);
+  // The Lab opens a step with the address.
+  const [search] = useSearchParams();
+  const [chosen, setChosen] = useState<StepId | null>(() => STEPS.find((s) => s.id === search.get("step"))?.id ?? null);
   /** The AI view stays in the page after its first use, and opens again if it has work. */
-  const [ai, setAi] = useState<"never" | "open" | "hidden">(aiWork.phase || aiWork.plan ? "open" : "never");
+  const [ai, setAi] = useState<"never" | "open" | "hidden">(aiWork.phase || aiWork.plan ? (chosen ? "hidden" : "open") : "never");
   const [hadData, setHadData] = useState(datasets.length > 0);
   // The question is optional, so a project with data opens at its next step.
   const [first] = useState<StepId>(datasets.length === 0 ? "ask" : !status.explore.done ? "clean" : !status.report.done ? "report" : "check");
@@ -90,7 +69,7 @@ export function GuideView() {
               type="button"
               aria-current={s === step && ai !== "open" ? "step" : undefined}
               onClick={() => show(s.id)}
-              className={cn("flex items-start gap-3 rounded-md px-2 py-2 text-left", s === step && ai !== "open" ? "bg-accent-soft" : "hover:bg-surface-raised")}
+              className={cn("focus-inset flex items-start gap-3 rounded-md px-2 py-2 text-left", s === step && ai !== "open" ? "bg-accent-soft" : "hover:bg-surface-raised")}
             >
               <span className={cn("mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold", status[s.id].done ? "bg-accent text-white" : "border border-border text-text-muted")}>
                 {status[s.id].done ? <Check size={14} aria-label="Complete" /> : i + 1}
@@ -199,7 +178,7 @@ function Questions({ table }: { table: Table }) {
 }
 
 function DataStep() {
-  const { datasets, getData, getDatabase, getWeb, enterData, selectTable, project } = useWorkspace();
+  const { datasets, selectTable, project } = useWorkspace();
   const navigate = useNavigate();
   return (
     <Card>
@@ -227,23 +206,7 @@ function DataStep() {
           ))}
         </ul>
       )}
-      <div className="flex gap-2">
-        <Button onClick={getData} variant={datasets.length > 0 ? "secondary" : "primary"}>
-          <Upload size={16} aria-hidden />
-          Get data
-        </Button>
-        <Button variant="secondary" onClick={getDatabase}>
-          <Database size={16} aria-hidden />
-          Connect to a database
-        </Button>
-        <Button variant="secondary" onClick={getWeb}>
-          <Globe size={16} aria-hidden />
-          Read a web address
-        </Button>
-        <Button variant="secondary" onClick={enterData}>
-          Type or paste a table
-        </Button>
-      </div>
+      <Sources />
     </Card>
   );
 }

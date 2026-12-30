@@ -290,8 +290,8 @@ function summary(args: Args) {
   };
 }
 
-/** A fake backend with one project. `calls` records the commands with their arguments. */
-export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = [], initialJobs: Job[] = [], runs: unknown[] = []) {
+/** A fake backend with one project. `calls` records the commands with their arguments. Two calls with the same `documents` are two sessions. */
+export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof dataset)[] = [], initialJobs: Job[] = [], runs: unknown[] = [], documents: Record<string, unknown> = {}) {
   const calls: { cmd: string; args: Args }[] = [];
   let datasets = [...initial];
   let jobs = [...initialJobs];
@@ -307,7 +307,6 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
   let connections: (typeof connection)[] = [];
   let catalog: Catalog = { description: "", columns: [] };
   let flow: Record<string, unknown> = { inputs: {}, runs, schedule: null, next_at: null };
-  const documents: Record<string, unknown> = {};
   // The import job completes after the command returns, like the real backend.
   async function completeImport() {
     datasets = [dataset];
@@ -323,6 +322,8 @@ export function mockBackend(file = "C:\\data\\ventas.csv", initial: (typeof data
         return { name: "Datara", version: "0.1.0", tauri_version: "2.13.1", restored: null };
       case "project_get":
         return project;
+      case "project_list":
+        return [project];
       case "dataset_list":
         return datasets;
       case "plugin:dialog|open":

@@ -3,6 +3,9 @@ import type { DocumentState } from "../../lib/document";
 import type { AiWork } from "../ai/build";
 import type { DatasetDetail, Step } from "../datasets/api";
 import type { ModelDoc, Table } from "../model/doc";
+import type { LabDoc } from "../lab/doc";
+import type { NewEntry } from "../lab/journal";
+import type { Origin } from "../lab/useJobJournal";
 import type { Project } from "../projects/api";
 import type { NotebookDoc } from "../notebook/doc";
 import type { ReportDoc } from "../report/doc";
@@ -22,17 +25,22 @@ export type Workspace = {
   model: Loaded<ModelDoc>;
   report: Loaded<ReportDoc>;
   notebook: Loaded<NotebookDoc>;
+  /** The journal, the drafts and the research. Its own undo is not for the user. */
+  lab: Loaded<LabDoc>;
+  /** Writes an entry in the journal. The jobs write their own entries. */
+  log: (entry: NewEntry) => void;
   /** The selected table of the Data, SQL and Analyze views. */
   tableId: string | null;
   selectTable: (id: string) => void;
-  /** The changed steps of each table that the user did not apply yet. */
+  /** The changed steps of each table that the user did not apply yet. The project keeps them. */
   drafts: Record<string, Step[]>;
   setDraft: (datasetId: string, steps: Step[] | null) => void;
   /**
    * Saves the changed steps of a table as a new version. Without `steps`, it saves the draft. The result
-   * is `true` when the job is complete, and `false` if it failed.
+   * is `true` when the job is complete, and `false` if it failed. `origin` tells the journal who decided
+   * the steps, and why.
    */
-  applyDraft: (datasetId: string, baseVersionId: string, steps?: Step[]) => Promise<boolean>;
+  applyDraft: (datasetId: string, baseVersionId: string, steps?: Step[], origin?: Origin) => Promise<boolean>;
   /** The tables with a job that applies their steps. */
   applying: string[];
   /** Selects files and shows the import dialog. */
